@@ -1,5 +1,6 @@
 // The passkey section's words and what it asks of the Agent (#762). Run with tests/run.sh.
 import QtQuick
+import QtQuick.Controls as QQC2
 import QtTest
 import "../ui"
 import "../ui/passkeys.js" as Passkeys
@@ -24,6 +25,7 @@ TestCase {
         }
     }
     Component { id: component; PasskeysSection { width: 480 } }
+    Component { id: elsewhere; QQC2.TextField { y: 600 } }
 
     readonly property string two: JSON.stringify([
         { number: 1, website: "bank.example", name: "alice", displayName: "", createdAt: 1766700000 },
@@ -79,6 +81,34 @@ TestCase {
         verify(all(section, "passkeys-result")[0].text.indexOf("hidden again") > 0);
         section.settings.passkeysJson = two;
         verify(!all(section, "really-delete")[0].visible, "a new list asks anew");
+    }
+
+    function test_the_keyboard_is_never_left_on_something_that_disappeared() {
+        var section = make();
+        test.Window.window.requestActivate();
+        var pin = all(section, "passkeys-pin")[0];
+        pin.forceActiveFocus(Qt.TabFocusReason);
+        tryVerify(function () { return section.inUse; });
+        section.settings.passkeysJson = two;
+        tryVerify(function () { return all(section, "hide-accounts")[0].activeFocus; }, 1000, "the list opened");
+        all(section, "delete")[1].forceActiveFocus(Qt.TabFocusReason);
+        all(section, "delete")[1].clicked();
+        tryVerify(function () { return all(section, "cancel")[1].activeFocus; }, 1000, "it asks");
+        all(section, "cancel")[1].clicked();
+        tryVerify(function () { return all(section, "hide-accounts")[0].activeFocus; }, 1000, "it was cancelled");
+        section.settings.passkeysJson = "";
+        tryVerify(function () { return pin.activeFocus; }, 1000, "the list closed");
+    }
+
+    function test_the_section_takes_no_focus_from_another_one() {
+        var section = make();
+        var other = createTemporaryObject(elsewhere, test);
+        test.Window.window.requestActivate();
+        other.forceActiveFocus(Qt.TabFocusReason);
+        section.settings.passkeysJson = two;
+        section.settings.passkeysJson = "";
+        wait(50);
+        verify(other.activeFocus, "the person types there");
     }
 
     function test_an_unknown_list_is_never_shown_as_an_empty_one() {

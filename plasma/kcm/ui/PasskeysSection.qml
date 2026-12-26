@@ -17,7 +17,30 @@ ColumnLayout {
     // The passkey the person is asked about before it is deleted.
     property var asked: null
     spacing: Kirigami.Units.smallSpacing
-    onListChanged: if (list === null) asked = null
+    // Whether the keyboard was last used in this section. What it was on disappears when the list opens,
+    // changes or closes; the focus then goes to the next thing to do here, and otherwise stays where the
+    // person is typing.
+    property bool inUse: false
+    onListChanged: {
+        asked = null;
+        if (inUse) Qt.callLater(focusNext);
+    }
+
+    function focusNext() {
+        if (list !== null) hide.forceActiveFocus(Qt.TabFocusReason);
+        else if (pin.visible) pin.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    Connections {
+        target: section.Window.window
+        function onActiveFocusItemChanged() {
+            var item = section.Window.activeFocusItem;
+            // Not a control: Qt gives the focus to the window's own item when a control disappears.
+            if (item === null || !item.activeFocusOnTab) return;
+            while (item !== null && item !== section) item = item.parent;
+            section.inUse = item === section;
+        }
+    }
 
     QQC2.Label {
         objectName: "websites"
@@ -88,7 +111,13 @@ ColumnLayout {
             }
             RowLayout {
                 visible: row.isAsked
-                QQC2.Button { text: "Cancel"; onClicked: section.asked = null }
+                QQC2.Button {
+                    objectName: "cancel"
+                    text: "Cancel"
+                    // The Delete button that was pressed is off now; the safe answer takes the keyboard.
+                    onVisibleChanged: if (visible && section.inUse) forceActiveFocus(Qt.TabFocusReason)
+                    onClicked: { section.asked = null; Qt.callLater(section.focusNext); }
+                }
                 QQC2.Button {
                     objectName: "really-delete"
                     text: "Delete this passkey"
@@ -105,6 +134,7 @@ ColumnLayout {
         text: "No passkey is left on this list."
     }
     QQC2.Button {
+        id: hide
         objectName: "hide-accounts"
         visible: section.list !== null
         text: "Hide accounts"
