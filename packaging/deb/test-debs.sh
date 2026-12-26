@@ -36,6 +36,9 @@ executables="$lib/linuxhello-agent $lib/linuxhello-tpm-provider $lib/linuxhello-
 
 services="$(one linuxhello)" || { bad "the services package is there" "no single linuxhello_*.deb in $dir"; echo "$pass passed, $fail failed"; exit 1; }
 version="$(dpkg-deb --field "$services" Version)"
+[[ $version =~ \+git[0-9]{14}\.[0-9a-f]{7}- ]] \
+  && ok "the version has the commit's time, so a later build of one day is newer" \
+  || bad "the version has the commit's time, so a later build of one day is newer" "$version"
 
 # The settings page needs Plasma 6, which Ubuntu 24.04 does not have.
 packages="linuxhello libpam-linuxhello linuxhello-passkeys linuxhello-qml linuxhello-greeter linuxhello-setup linuxhello-desktop"

@@ -19,8 +19,9 @@
 #
 # Run it on the release the packages are for: the TPM provider, the PAM module and the window link
 # that release's libraries, and dpkg-shlibdeps reads the versions from it. The version is the crate
-# version, the commit's date and hash and the release, for example
-# 0.0.0+git20261224.897bd01-1~ubuntu26.04, so a newer commit is a newer package.
+# version, the commit's time (UTC) and hash and the release, for example
+# 0.0.0+git20261224093015.897bd01-1~ubuntu26.04, so a newer commit is a newer package. The date alone is
+# not enough: apt then compares the hashes of two builds of one day and can take the newer for the older.
 #
 # Fails closed: a missing tool or build output stops it. Files get the time of the last commit
 # (SOURCE_DATE_EPOCH), owner root and fixed modes.
@@ -54,7 +55,7 @@ done
 version="$(cargo metadata --format-version 1 --no-deps --locked |
   jq -r '.packages[] | select(.name == "linuxhello-agent") | .version')"
 [[ -n "$version" ]] || die "no version for linuxhello-agent"
-debversion="$version+git$(git log -1 --format=%cd --date=format:%Y%m%d).$(git rev-parse --short=7 HEAD)-1~ubuntu$VERSION_ID"
+debversion="$version+git$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git rev-parse --short=7 HEAD)-1~ubuntu$VERSION_ID"
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 export SOURCE_DATE_EPOCH
 
