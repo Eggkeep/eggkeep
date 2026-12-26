@@ -1421,6 +1421,92 @@ fn how_the_pin_ended_is_read_only_for_this_prompt_and_in_its_shape() {
     assert_eq!(read(&body("p1", "pin")[..4]), None, "another shape");
 }
 
+/// The Agent's `MethodEnded` for the fingerprint, as the module reads it from the bus.
+fn finger_ended(outcome: &str, reason: &str) -> Option<Signal> {
+    let word = |s: &str| Value::Str(s.into());
+    let body = [
+        word("p1"),
+        word("fingerprint"),
+        word(outcome),
+        word(reason),
+        Value::U32(0),
+    ];
+    read_signal(Some("MethodEnded"), &body, "p1")
+}
+
+#[test]
+fn a_reader_that_goes_away_is_said_once_before_the_pin_question() {
+    // #767: libfprint switches a reader off when it has listened for some minutes.
+    let gone = finger_ended("unavailable", "none");
+    assert_eq!(gone, Some(Signal::ReaderGone));
+    let (code, person, socket, _) = at_the_lock_screen(
+        &["", "2468"],
+        vec![gone, active(&["pin"]), result("success", "", 0)],
+    );
+    assert_eq!(code, Code::Success);
+    assert_eq!(person.shown, [format!("info: {READER_GONE_LINE}")]);
+    assert_eq!(person.asked.last().map(String::as_str), Some("PIN: "));
+    assert_eq!(socket.sent, [b"2468".to_vec()]);
+    // The line is no answer: an empty one still gives the password, and a wrong PIN is still refused.
+    let gone = || vec![Some(Signal::ReaderGone), active(&["pin"])];
+    let (code, person, socket, _) = at_the_lock_screen(&["", ""], gone());
+    assert_eq!(code, Code::Unavailable);
+    assert_eq!(person.shown.len(), 1);
+    assert!(socket.sent.is_empty());
+    let wrong = gone().into_iter().chain([pin_ended("failed", 0)]);
+    let (code, person, _, _) = at_the_lock_screen(&["", "1357"], wrong.collect());
+    assert_eq!(code, Code::Denied);
+    assert_eq!(person.shown.last().unwrap(), "error: Wrong PIN.");
+}
+
+#[test]
+fn a_reader_that_goes_away_after_the_pin_was_sent_is_not_mentioned() {
+    let (code, person, _, _) = at_the_lock_screen(
+        &["2468"],
+        vec![
+            Some(Signal::ReaderGone),
+            active(&["pin"]),
+            result("success", "", 0),
+        ],
+    );
+    assert_eq!(code, Code::Success);
+    assert!(person.shown.is_empty(), "{:?}", person.shown);
+    assert_eq!(person.asked.len(), 1);
+}
+
+#[test]
+fn a_finger_that_was_not_recognised_is_not_called_unavailable() {
+    assert_eq!(finger_ended("failed", "not-recognised"), None);
+    let (_, person, _, _) = at_the_lock_screen(
+        &["", "2468"],
+        vec![active(&["pin"]), result("success", "", 0)],
+    );
+    assert!(person.shown.is_empty(), "{:?}", person.shown);
+}
+
+#[test]
+fn a_reader_the_question_never_named_is_not_mentioned() {
+    let mut agent = Script {
+        signals: [
+            Some(Signal::ReaderGone),
+            active(&["pin"]),
+            result("success", "", 0),
+        ]
+        .into(),
+        ..Script::default()
+    };
+    let mut socket = Socket {
+        accept: true,
+        ..Socket::default()
+    };
+    let mut person = Person {
+        answers: [Some("2468")].into(),
+        ..Person::default()
+    };
+    assert_eq!(go(&mut agent, &mut socket, &mut person), Code::Success);
+    assert!(person.shown.is_empty(), "{:?}", person.shown);
+}
+
 #[test]
 fn a_silent_reader_without_a_pin_typed_is_still_unavailable() {
     // An empty answer: no PIN was sent, so a reader that never answers gives the password.

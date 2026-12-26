@@ -47,6 +47,11 @@ const REPLY_ACCEPTED: u8 = 0;
 /// person knows the account password comes next (`an_unreachable_agent_is_announced`).
 pub const UNAVAILABLE_LINE: &str = "Linux Hello is not available. Use your account password.";
 
+/// What the person is told when the fingerprint reader the question named cannot be used any more and
+/// the PIN still can: it was unplugged, or libfprint switched it off for a while to let it cool down
+/// (#767).
+const READER_GONE_LINE: &str = "The fingerprint sensor is not available now. Use your PIN.";
+
 /// The contexts a module argument may name (the policy schema's contexts, ADR-0023 amendment of
 /// 2026-11-19, point 3).
 pub const CONTEXTS: [&str; 4] = ["login", "unlock", "sudo", "session"];
@@ -141,6 +146,9 @@ pub enum Signal {
     /// How the PIN ended (`MethodEnded`): outcome, seconds until another try. It never signs a person
     /// in; only [`Signal::Result`] does (ADR-0014, second amendment of 2026-11-22).
     PinEnded(String, u32),
+    /// The fingerprint reader cannot be used any more (`MethodEnded`, outcome `unavailable`). It only
+    /// decides whether the person is told so.
+    ReaderGone,
     /// The outcome (`Result`): result, reason, seconds until another try.
     Result(String, String, u32),
     /// The prompt was closed (`Closed`).
@@ -315,7 +323,11 @@ fn read_signal(member: Option<&str>, body: &[Value], prompt: &str) -> Option<Sig
         (
             "MethodEnded",
             [Value::Str(id), Value::Str(method), Value::Str(outcome), Value::Str(_reason), Value::U32(secs)],
-        ) if id == prompt && method == "pin" => Some(Signal::PinEnded(outcome.clone(), *secs)),
+        ) if id == prompt => match (method.as_str(), outcome.as_str()) {
+            ("pin", _) => Some(Signal::PinEnded(outcome.clone(), *secs)),
+            ("fingerprint", "unavailable") => Some(Signal::ReaderGone),
+            _ => None,
+        },
         ("Closed", [Value::Str(id)]) if id == prompt => Some(Signal::Closed),
         _ => None,
     }
@@ -709,7 +721,9 @@ impl Attempt<'_> {
                     self.came = [signal].into();
                     return Ok(false);
                 }
-                Signal::Active(_) | Signal::PinEnded(..) => self.came.push_back(signal),
+                Signal::Active(_) | Signal::PinEnded(..) | Signal::ReaderGone => {
+                    self.came.push_back(signal);
+                }
             }
         }
         Ok(false)
@@ -804,6 +818,8 @@ impl Attempt<'_> {
         // then on nothing may end in the password, not even a reader that never answers
         // (`a_wrong_pin_then_a_silent_reader_never_falls_through_to_the_password`, P-32).
         let mut pin_refused = false;
+        // The reader that an earlier question named is gone, and the person does not know it yet.
+        let mut reader_gone = false;
         loop {
             let heard = match self.next(until) {
                 Ok(heard) => heard,
@@ -877,6 +893,13 @@ impl Attempt<'_> {
                 }
                 Signal::PinEnded(..) if pin_sent => return Ok(self.refused()),
                 Signal::PinEnded(..) => {}
+                // Only a reader that a question or an announcement named is worth a word
+                // (`a_reader_the_question_never_named_is_not_mentioned`).
+                Signal::ReaderGone => {
+                    reader_gone = answered
+                        .as_ref()
+                        .is_some_and(|named| named.iter().any(|m| m == "fingerprint"));
+                }
                 Signal::Closed | Signal::AgentLeft if pin_refused => return Ok(self.refused()),
                 Signal::Closed => return Ok(Ended::With(Code::Unavailable)),
                 // ADR-0023: when the Agent is not there the module answers unavailable, so that the
@@ -901,6 +924,11 @@ impl Attempt<'_> {
                         // throw that PIN away; one PIN per attempt (ADR-0023, amendment of 2026-11-21)
                         // (`a_method_that_ends_while_the_pin_is_checked_does_not_ask_again`, #441).
                     } else if pin_runs {
+                        // A question cannot be taken back, so this is the first moment to say it
+                        // (`a_reader_that_goes_away_is_said_once_before_the_pin_question`).
+                        if std::mem::take(&mut reader_gone) {
+                            self.conversation.info(READER_GONE_LINE);
+                        }
                         // The answer that came too late for the earlier attempt, or a new one.
                         let asked = match answer.take() {
                             Some(Answer::Pin(pin)) => self.send(&pin)?,
