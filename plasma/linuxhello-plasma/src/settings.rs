@@ -43,9 +43,10 @@ use core::pin::Pin;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
 
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use futures_lite::StreamExt;
 use linuxhello_dbus::{PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH};
@@ -55,6 +56,7 @@ use zbus::{Connection, MatchRule, Message, MessageStream};
 use zeroize::Zeroizing;
 
 use crate::bridge::qobject::AgentSettings;
+use crate::passkey::visible;
 
 /// The Agent's PIN socket (the same path as the Agent's and `linuxhello-ctl`'s).
 pub(crate) const PIN_SOCKET: &str = "/run/linuxhello/pin.sock";
@@ -117,7 +119,27 @@ pub struct AgentSettingsRust {
     /// The last set-up of the passkey file: empty, `running`, `ready`, or why not (`failure:
     /// not-recognised` for a wrong PIN, `failure: ` for a password that does not open the file, …).
     pub(crate) passkey_file_result: QString,
+    /// The person's passkeys in the TPM while their list is open, `[{"number", "website", "name",
+    /// "displayName", "createdAt"}, …]`; empty while it is closed.
+    pub(crate) passkeys_json: QString,
+    /// The last action on that list: empty, `opening`, `open`, `deleting`, `deleted`, `closed`, or why not
+    /// (`failure: not-recognised` for a wrong PIN, `Damaged`, …).
+    pub(crate) passkeys_result: QString,
+    /// Tells the thread that holds the open list what to do; `None` while there is none.
+    pub(crate) passkeys: Option<mpsc::Sender<ListOrder>>,
+    /// Which opening of the list the page shows: what an earlier one still says is not for it.
+    pub(crate) passkeys_opening: u64,
 }
+
+/// What the page asks of its open list of passkeys. Dropping the sender closes it.
+pub(crate) enum ListOrder {
+    /// Delete the passkey with this number.
+    Delete(u32),
+}
+
+/// How often the thread that holds the open list asks whether the Agent still has it open: a lock of the
+/// screen closes it there, and the names must then leave the page.
+const LIST_POLL: Duration = Duration::from_secs(3);
 
 /// What `refresh` read, as JSON texts for QML, and the first error met.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -495,6 +517,123 @@ pub(crate) async fn reset_flow(
     .await
 }
 
+/// Opens the caller's list of passkeys: `OpenPasskeyList` on a prompt, with the PIN on the PIN socket
+/// (ADR-0027, amendment of 2026-12-26). Returns the id of the prompt, which stays open: the list lives as
+/// long as it. On a failure the prompt is closed and the text is as for [`pin_flow`].
+///
+/// # Errors
+///
+/// As described; never the PIN.
+pub(crate) async fn open_passkeys_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    pin: Zeroizing<Vec<u8>>,
+) -> Result<PromptId, String> {
+    let (prompt, outcome) = open_flow(
+        connection,
+        socket,
+        uid,
+        "passkeys",
+        ("OpenPasskeyList", None),
+        &[pin],
+        &mut |_, _, _| {},
+    )
+    .await;
+    if let Err(why) = outcome {
+        close_passkeys(connection, &prompt).await;
+        return Err(why);
+    }
+    Ok(prompt)
+}
+
+/// The passkeys of the list that is open on `prompt`, as the JSON for QML. The names come from websites:
+/// they lose the characters that could pass for a part of the page
+/// (`the_names_of_a_passkey_reach_the_page_as_plain_text`).
+///
+/// # Errors
+///
+/// The Agent's error name: `Denied` once the list is closed.
+pub(crate) async fn read_passkeys(
+    connection: &Connection,
+    prompt: &PromptId,
+) -> Result<String, String> {
+    let reply = call(connection, "GetPasskeys", &(prompt.as_str(),))
+        .await
+        .map_err(|e| error_name(&e))?;
+    let listed: Vec<(u32, String, String, String, u64)> = reply
+        .body()
+        .deserialize()
+        .map_err(|_| "Unavailable".to_string())?;
+    let rows: Vec<serde_json::Value> = listed
+        .into_iter()
+        .map(|(number, website, name, display_name, created_at)| {
+            json!({
+                "number": number,
+                "website": visible(&website),
+                "name": visible(&name),
+                "displayName": visible(&display_name),
+                "createdAt": created_at,
+            })
+        })
+        .collect();
+    Ok(json!(rows).to_string())
+}
+
+/// Deletes the passkey `number` of the list that is open on `prompt`.
+///
+/// # Errors
+///
+/// The Agent's error name, such as `InvalidArgument` for one that is gone or `Denied` once the list is
+/// closed.
+pub(crate) async fn delete_passkey(
+    connection: &Connection,
+    prompt: &PromptId,
+    number: u32,
+) -> Result<(), String> {
+    call(connection, "DeletePasskey", &(prompt.as_str(), number))
+        .await
+        .map(|_| ())
+        .map_err(|e| error_name(&e))
+}
+
+/// Closes the list that is open on `prompt`.
+pub(crate) async fn close_passkeys(connection: &Connection, prompt: &PromptId) {
+    let _ = call(connection, "ClosePrompt", &(prompt.as_str(),)).await;
+}
+
+/// Holds the open list of `prompt`: gives `show` its passkeys as JSON and the word for what happened, does
+/// what `orders` say, and asks every `poll` whether it is still open. Returns when the page drops its
+/// sender or the Agent closed the list; `show` was then given an empty text, so that no name stays on the
+/// page (`the_names_leave_the_page_when_the_agent_closes_the_list`).
+pub(crate) async fn hold_passkeys(
+    connection: &Connection,
+    prompt: &PromptId,
+    orders: &mpsc::Receiver<ListOrder>,
+    poll: Duration,
+    show: &mut (dyn FnMut(&str, &str) + Send),
+) {
+    let mut word = "open".to_string();
+    loop {
+        match read_passkeys(connection, prompt).await {
+            Ok(json) => show(&json, &word),
+            Err(_) => break,
+        }
+        match orders.recv_timeout(poll) {
+            Ok(ListOrder::Delete(number)) => {
+                word = match delete_passkey(connection, prompt, number).await {
+                    Ok(()) => "deleted".to_string(),
+                    Err(why) => why,
+                };
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    close_passkeys(connection, prompt).await;
+    show("", "closed");
+}
+
 /// Runs `member` (with the argument after the prompt id, if any) on a new prompt of the caller's
 /// that `purpose` names, sends each of `pins` on the PIN socket after an `ExpectPin`, hands each
 /// `EnrolProgress` step of the prompt to `on_step`, and waits for the prompt's `Result`. `Ok(())`
@@ -509,16 +648,54 @@ async fn prompt_flow(
     socket: &Path,
     uid: u32,
     purpose: &str,
-    (member, argument): (&str, Option<&str>),
+    member: (&str, Option<&str>),
     pins: &[Zeroizing<Vec<u8>>],
     on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
 ) -> Result<(), String> {
+    let (prompt, outcome) =
+        open_flow(connection, socket, uid, purpose, member, pins, on_step).await;
+    let _ = call(connection, "ClosePrompt", &(prompt.as_str(),)).await;
+    outcome
+}
+
+/// The work of [`prompt_flow`] without closing the prompt, whose id it returns with the outcome.
+async fn open_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    purpose: &str,
+    member: (&str, Option<&str>),
+    pins: &[Zeroizing<Vec<u8>>],
+    on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
+) -> (PromptId, Result<(), String>) {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let session = format!("{}-{nanos}", std::process::id());
     let prompt = PromptId::derive("linuxhello-settings", purpose, &session);
-    let id = prompt.as_str();
+    let outcome = run_flow(
+        connection,
+        socket,
+        uid,
+        prompt.as_str(),
+        member,
+        pins,
+        on_step,
+    )
+    .await;
+    (prompt, outcome)
+}
+
+/// Opens the prompt `id`, calls `member` on it, sends the `pins` and waits for the `Result`.
+async fn run_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    id: &str,
+    (member, argument): (&str, Option<&str>),
+    pins: &[Zeroizing<Vec<u8>>],
+    on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
+) -> Result<(), String> {
     // Listen before anything starts, so that neither a step nor the outcome can be missed.
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -531,7 +708,7 @@ async fn prompt_flow(
     call(connection, "OpenPrompt", &(id, i64::from(uid)))
         .await
         .map_err(|e| error_name(&e))?;
-    let outcome = async {
+    async {
         call(connection, "Subscribe", &(id,))
             .await
             .map_err(|e| error_name(&e))?;
@@ -587,9 +764,7 @@ async fn prompt_flow(
             None => Err("NoAnswer".to_string()),
         }
     }
-    .await;
-    let _ = call(connection, "ClosePrompt", &(id,)).await;
-    outcome
+    .await
 }
 
 /// The uid of this process, the subject of a PIN change.
@@ -797,6 +972,89 @@ impl AgentSettings {
                 Box::pin(async move { delete_finger(connection, &finger).await })
             },
         );
+    }
+
+    /// Opens the caller's list of passkeys after the PIN: `passkeysJson` holds it until it closes, and
+    /// `passkeysResult` says how it went.
+    pub fn show_passkeys(mut self: Pin<&mut Self>, pin: &QString) {
+        let pin = Zeroizing::new(pin.to_string().into_bytes());
+        let (orders, taken) = mpsc::channel();
+        let opening = self.as_mut().next_opening(Some(orders));
+        self.as_mut().set_passkeys_result(QString::from("opening"));
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let result = futures_lite::future::block_on(async {
+                let connection = Connection::system().await.map_err(|e| error_name(&e))?;
+                let socket = PathBuf::from(PIN_SOCKET);
+                let prompt = open_passkeys_flow(&connection, &socket, my_uid(), pin).await?;
+                let mut last = String::new();
+                let mut show = |json: &str, word: &str| {
+                    if last == format!("{word}{json}") {
+                        return;
+                    }
+                    last = format!("{word}{json}");
+                    let (json, word) = (json.to_string(), word.to_string());
+                    let _ = qt.queue(move |mut object| {
+                        if object.passkeys_opening != opening {
+                            return;
+                        }
+                        object
+                            .as_mut()
+                            .set_passkeys_json(QString::from(json.as_str()));
+                        object
+                            .as_mut()
+                            .set_passkeys_result(QString::from(word.as_str()));
+                        // The websites without the accounts, which the page shows when the list is closed.
+                        if word == "deleted" {
+                            object.as_mut().refresh();
+                        }
+                    });
+                };
+                hold_passkeys(&connection, &prompt, &taken, LIST_POLL, &mut show).await;
+                Ok::<(), String>(())
+            });
+            if let Err(why) = result {
+                let _ = qt.queue(move |mut object| {
+                    if object.passkeys_opening == opening {
+                        object
+                            .as_mut()
+                            .set_passkeys_result(QString::from(why.as_str()));
+                    }
+                });
+            }
+        });
+    }
+
+    /// Deletes the passkey with this number from the open list; without an open list it does nothing.
+    pub fn delete_passkey(mut self: Pin<&mut Self>, number: i32) {
+        let Ok(number) = u32::try_from(number) else {
+            return;
+        };
+        let sent = self
+            .as_ref()
+            .passkeys
+            .as_ref()
+            .is_some_and(|orders| orders.send(ListOrder::Delete(number)).is_ok());
+        if sent {
+            self.as_mut().set_passkeys_result(QString::from("deleting"));
+        }
+    }
+
+    /// Notes a new opening of the list, whose thread takes `orders`, or with `None` that there is none, and
+    /// returns its number. The thread of the one before it ends, and what it still says is dropped.
+    fn next_opening(mut self: Pin<&mut Self>, orders: Option<mpsc::Sender<ListOrder>>) -> u64 {
+        let mut rust = self.as_mut().rust_mut();
+        let rust = rust.as_mut().get_mut();
+        rust.passkeys = orders;
+        rust.passkeys_opening += 1;
+        rust.passkeys_opening
+    }
+
+    /// Closes the open list; the names leave the page at once.
+    pub fn hide_passkeys(mut self: Pin<&mut Self>) {
+        self.as_mut().next_opening(None);
+        self.as_mut().set_passkeys_json(QString::default());
+        self.as_mut().set_passkeys_result(QString::default());
     }
 
     /// Starts the reset after a forgotten PIN; `resetResult` becomes `reset`, or why not.

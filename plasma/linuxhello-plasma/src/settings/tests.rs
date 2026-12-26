@@ -15,6 +15,7 @@ enum FakeError {
     Denied(String),
     Unavailable(String),
     Damaged(String),
+    InvalidArgument(String),
 }
 
 /// Every call the fake Agent got, as "Member args".
@@ -28,6 +29,8 @@ struct FakeAgent {
     face: Option<bool>,
     /// What `ListPasskeyWebsites` answers; `None` is `Damaged` (a list that cannot be trusted).
     websites: Option<Vec<String>>,
+    /// The numbers of the passkeys `GetPasskeys` lists; `None` while the list is closed.
+    passkeys: Arc<Mutex<Option<Vec<u32>>>>,
 }
 
 #[zbus::interface(name = "io.github.LinuxHello.Agent1")]
@@ -116,6 +119,44 @@ impl FakeAgent {
             .clone()
             .ok_or_else(|| FakeError::Damaged("the list".into()))
     }
+    async fn open_passkey_list(&self, id: &str) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("OpenPasskeyList {id}"));
+        *self.passkeys.lock().unwrap() = Some(vec![1, 2]);
+    }
+    async fn get_passkeys(
+        &self,
+        _id: &str,
+    ) -> Result<Vec<(u32, String, String, String, u64)>, FakeError> {
+        let open = self.passkeys.lock().unwrap().clone();
+        Ok(open
+            .ok_or_else(|| FakeError::Denied("closed".into()))?
+            .into_iter()
+            .map(|number| {
+                // A name that would turn the writing direction and hide a part of itself.
+                let name = format!("alice\u{202e}{number}\u{200b}");
+                (number, "mail.example".into(), name, String::new(), 10)
+            })
+            .collect())
+    }
+    async fn delete_passkey(&self, id: &str, number: u32) -> Result<(), FakeError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("DeletePasskey {id} {number}"));
+        let mut open = self.passkeys.lock().unwrap();
+        let list = open
+            .as_mut()
+            .ok_or_else(|| FakeError::Denied("closed".into()))?;
+        let place = list
+            .iter()
+            .position(|n| *n == number)
+            .ok_or_else(|| FakeError::InvalidArgument("gone".into()))?;
+        list.remove(place);
+        Ok(())
+    }
     async fn enrol_fingerprint(&self, id: &str, finger: &str) {
         self.calls
             .lock()
@@ -169,6 +210,7 @@ async fn setup_with(
                 deny_pin_state,
                 face,
                 websites,
+                passkeys: Arc::default(),
             },
         )
         .build()
@@ -733,4 +775,122 @@ fn deleting_a_finger_names_only_the_finger() {
 #[test]
 fn an_error_of_another_kind_is_unavailable() {
     assert_eq!(error_name(&zbus::Error::InvalidReply), "Unavailable");
+}
+
+/// Opens the list with the right PIN over a fake PIN socket, and gives the test the connection, the id of
+/// the open prompt and the record of the calls.
+fn with_open_list(name: &str, test: impl FnOnce(&Connection, &PromptId, &Calls, &Connection)) {
+    let daemon = Daemon::start();
+    let dir = std::env::temp_dir().join(format!("lh-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("pin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let pins = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut frame = Vec::new();
+        stream.read_to_end(&mut frame).unwrap();
+        stream.write_all(&[0]).unwrap();
+        frame[2..].to_vec()
+    });
+    let (agent, calls, client) = futures_lite::future::block_on(setup(&daemon, false));
+    let answer = answer_when_called(agent, Arc::clone(&calls), "ExpectPin", ("success", ""));
+    let pin = Zeroizing::new(b"246810".to_vec());
+    let opened =
+        futures_lite::future::block_on(open_passkeys_flow(&client, &socket, 1000, pin)).unwrap();
+    let agent = answer.join().unwrap();
+    assert_eq!(pins.join().unwrap(), b"246810");
+    test(&client, &opened, &calls, &agent);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The members called since the fake Agent started, without their arguments.
+fn members(calls: &Calls) -> Vec<String> {
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().all(|c| !c.contains("246810")), "{calls:?}");
+    calls
+        .iter()
+        .map(|c| c.split(' ').next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn the_names_of_a_passkey_reach_the_page_as_plain_text() {
+    with_open_list("names", |client, prompt, calls, _agent| {
+        assert_eq!(
+            members(calls),
+            ["OpenPrompt", "Subscribe", "OpenPasskeyList", "ExpectPin"],
+            "the prompt stays open, and the PIN was not on the bus"
+        );
+        let json = futures_lite::future::block_on(read_passkeys(client, prompt)).unwrap();
+        let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(rows[0]["name"], "alice1");
+        assert_eq!(rows[0]["website"], "mail.example");
+        assert_eq!(rows[1]["number"], 2);
+        assert_eq!(rows[1]["createdAt"], 10);
+    });
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn a_deleted_passkey_leaves_the_page_and_closing_the_page_closes_the_list() {
+    with_open_list("delete", |client, prompt, calls, _agent| {
+        let (orders, taken) = mpsc::channel();
+        orders.send(ListOrder::Delete(1)).unwrap();
+        orders.send(ListOrder::Delete(1)).unwrap();
+        drop(orders);
+        let mut shown = Vec::new();
+        futures_lite::future::block_on(hold_passkeys(
+            client,
+            prompt,
+            &taken,
+            Duration::from_millis(50),
+            &mut |json: &str, word: &str| {
+                shown.push((json.matches("number").count(), word.to_string()));
+            },
+        ));
+        let expected = [
+            (2, "open"),
+            (1, "deleted"),
+            (1, "InvalidArgument"),
+            (0, "closed"),
+        ];
+        assert_eq!(shown, expected.map(|(n, word)| (n, word.to_string())));
+        assert_eq!(members(calls).last().unwrap(), "ClosePrompt");
+    });
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn the_names_leave_the_page_when_the_agent_closes_the_list() {
+    with_open_list("closed", |client, prompt, _calls, agent| {
+        let (_orders, taken) = mpsc::channel();
+        let object = futures_lite::future::block_on(async {
+            agent
+                .object_server()
+                .interface::<_, FakeAgent>(AGENT_OBJECT_PATH)
+                .await
+                .unwrap()
+        });
+        let list =
+            futures_lite::future::block_on(async { Arc::clone(&object.get().await.passkeys) });
+        let mut shown = Vec::new();
+        futures_lite::future::block_on(hold_passkeys(
+            client,
+            prompt,
+            &taken,
+            Duration::from_millis(50),
+            &mut |json: &str, word: &str| {
+                // As when the screen locks: the Agent closes the list while the page shows it.
+                *list.lock().unwrap() = None;
+                shown.push((json.is_empty(), word.to_string()));
+            },
+        ));
+        let expected = [(false, "open"), (true, "closed")];
+        assert_eq!(
+            shown,
+            expected.map(|(empty, word)| (empty, word.to_string()))
+        );
+    });
 }
