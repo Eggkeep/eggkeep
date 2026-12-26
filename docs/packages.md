@@ -49,7 +49,7 @@ That is all. The setup wizard opens at your next login and leads you through the
 - The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 shows no other text. Type your PIN there. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, press Enter in the empty field, once more three seconds later if you have a finger enrolled, and then type it.
 - In a terminal that you open from Plasma's menu, `sudo` takes no finger while you are also signed in over the network (SSH), because Linux Hello cannot tell which of the two started it. The PIN works.
 - Passkeys work in your browser: [Try a passkey](prototype.md#try-a-passkey).
-- On Ubuntu 26.04 there is a page in System Settings under *System*, *Linux Hello*.
+- On Ubuntu 26.04 there is a page in System Settings under *System*, *Linux Hello*. There you can also see which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
 
 Keep a terminal open with `sudo -s` until you have seen `sudo -k; sudo true` work in another one.
 

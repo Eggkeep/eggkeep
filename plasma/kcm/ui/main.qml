@@ -43,6 +43,9 @@ KCM.SimpleKCM {
         PinSection { Layout.fillWidth: true; settings: settings; visible: link.reachable }
         // Also after a reset, when no PIN is set: it then says what is lost.
         ResetSection { Layout.fillWidth: true; settings: settings; visible: link.reachable && (pinSet || settings.resetResult === "reset") }
+        // Only with a PIN: without one there is no passkey and nothing that could open the list.
+        Kirigami.Heading { text: "Passkeys on this computer"; level: 3; visible: passkeys.visible }
+        PasskeysSection { id: passkeys; Layout.fillWidth: true; settings: settings; visible: link.reachable && Pin.isSet(settings.pinJson) === true }
         // Only with a PIN: the Agent asks for it before it takes the password.
         Kirigami.Heading { text: "Passkeys you can copy"; level: 3; visible: passkeyFile.visible }
         PasskeyFileSection { id: passkeyFile; Layout.fillWidth: true; settings: settings; visible: link.reachable && Pin.isSet(settings.pinJson) === true }

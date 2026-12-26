@@ -91,7 +91,7 @@ pub(crate) async fn waiting(connection: &Connection) -> Result<(u64, String), St
 
 /// `name` without the characters that are not visible or that turn the writing direction, with which
 /// a name could pass for another one or for a part of the window.
-fn visible(name: &str) -> String {
+pub(crate) fn visible(name: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'

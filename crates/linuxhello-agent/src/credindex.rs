@@ -199,6 +199,43 @@ impl CredentialIndex {
         Ok(ids)
     }
 
+    /// The resident passkeys of `uid` that the TPM holds, in the order of the relying party ids, the newest
+    /// first within one.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Untrusted`] for an index that cannot be trusted.
+    pub fn tpm_records(&self, uid: u32) -> Result<Vec<Record>, IndexError> {
+        let mut records = self.load(uid)?;
+        records.retain(|r| r.provider == "tpm");
+        // Stable: of two made in the same second, the one written later comes first.
+        records.reverse();
+        records.sort_by(|a, b| (&a.rp_id, b.created_at).cmp(&(&b.rp_id, a.created_at)));
+        Ok(records)
+    }
+
+    /// Deletes the record of `uid` with `handle`, which holds the only copy the Agent has of that passkey's
+    /// wrapped key, and returns it; `None` when there is no such record. The other records stay as they are
+    /// (`deleting_one_passkey_leaves_the_others`).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Untrusted`] for an index that cannot be trusted, [`IndexError::Write`] when the new
+    /// file could not be written; nothing is deleted then.
+    pub fn remove(&self, uid: u32, handle: &[u8; 16]) -> Result<Option<Record>, IndexError> {
+        let _one = self
+            .writing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut records = self.load(uid)?;
+        let Some(place) = records.iter().position(|r| &r.handle == handle) else {
+            return Ok(None);
+        };
+        let removed = records.remove(place);
+        self.save(uid, &records).map_err(|_| IndexError::Write)?;
+        Ok(Some(removed))
+    }
+
     /// Deletes the index of `uid`, and with it the only copy of the wrapped keys of the user's
     /// resident passkeys (step 1 of the reset of ADR-0027, point 5). The file is not read, so an
     /// index that cannot be trusted is deleted too; a link is removed, not followed. An index that
@@ -415,6 +452,44 @@ mod tests {
             .for_rp(1002, &rp_id_hash("github.com"))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn deleting_one_passkey_leaves_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = index(&dir);
+        index.put(1000, record("github.com", 1, 1, 10)).unwrap();
+        index.put(1000, record("github.com", 2, 2, 20)).unwrap();
+        index.put(1000, record("example.com", 1, 3, 5)).unwrap();
+        index.put(1001, record("github.com", 1, 1, 10)).unwrap();
+        let handles = |uid| -> Vec<u8> {
+            let records = index.tpm_records(uid).unwrap();
+            records.iter().map(|r| r.handle[0]).collect()
+        };
+        assert_eq!(handles(1000), [3, 2, 1], "by website, the newest first");
+        let removed = index.remove(1000, &[2; 16]).unwrap();
+        assert_eq!(removed, Some(record("github.com", 2, 2, 20)));
+        assert_eq!(handles(1000), [3, 1]);
+        assert_eq!(index.remove(1000, &[2; 16]), Ok(None), "it is gone");
+        index.remove(1000, &[1; 16]).unwrap();
+        index.remove(1000, &[3; 16]).unwrap();
+        assert!(handles(1000).is_empty());
+        assert_eq!(handles(1001), [1], "another user's is untouched");
+    }
+
+    #[test]
+    fn a_passkey_list_that_cannot_be_written_deletes_nothing() {
+        if rustix::process::getuid().is_root() {
+            return; // root writes into a directory without write permission
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let index = index(&dir);
+        index.put(1000, record("github.com", 1, 1, 10)).unwrap();
+        let folder = dir.path().join("1000");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(index.remove(1000, &[1; 16]), Err(IndexError::Write));
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(index.tpm_records(1000).unwrap().len(), 1);
     }
 
     #[test]

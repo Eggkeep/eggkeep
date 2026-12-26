@@ -61,6 +61,8 @@ pub mod qobject {
         #[qproperty(QString, policy_result)]
         #[qproperty(QString, passkey_file_json)]
         #[qproperty(QString, passkey_file_result)]
+        #[qproperty(QString, passkeys_json)]
+        #[qproperty(QString, passkeys_result)]
         type AgentSettings = super::AgentSettingsRust;
 
         #[qinvokable]
@@ -92,6 +94,15 @@ pub mod qobject {
 
         #[qinvokable]
         fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString);
+
+        #[qinvokable]
+        fn show_passkeys(self: Pin<&mut AgentSettings>, pin: &QString);
+
+        #[qinvokable]
+        fn delete_passkey(self: Pin<&mut AgentSettings>, number: i32);
+
+        #[qinvokable]
+        fn hide_passkeys(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
         fn reset(self: Pin<&mut AgentSettings>);
