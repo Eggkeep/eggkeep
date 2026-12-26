@@ -317,6 +317,48 @@ fn a_reader_that_goes_away_is_unavailable() {
     }
 }
 
+/// Waits until the fake has started what `call` starts, then takes it off the bus as a crash does.
+async fn die_after(fprintd: zbus::Connection, log: &Log, call: &str) {
+    for _ in 0..200 {
+        if log.lines().iter().any(|line| line.starts_with(call)) {
+            break;
+        }
+        async_io::Timer::after(Duration::from_millis(20)).await;
+    }
+    async_io::Timer::after(Duration::from_millis(100)).await;
+    fprintd.close().await.unwrap();
+}
+
+#[test]
+fn an_fprintd_that_dies_during_a_scan_ends_it_as_unavailable() {
+    // #770: the scan went on until the whole attempt ran out of time.
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![])).await;
+        let cancel = Cancel::default();
+        let mut method = FingerprintMethod::new("anna").on_bus(daemon.address.clone());
+        let flag = cancel.clone();
+        let (sender, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(method.run(&flag)));
+        die_after(fprintd, &log, "VerifyStart").await;
+        let end = ended.recv_timeout(Duration::from_secs(3));
+        cancel.cancel();
+        assert_eq!(end, Ok(MethodEnd::Unavailable));
+    });
+}
+
+#[test]
+fn a_match_that_comes_just_before_fprintd_dies_counts() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let mut method = FingerprintMethod::new("anna").on_bus(daemon.address.clone());
+        let handle = std::thread::spawn(move || method.run(&Cancel::default()));
+        die_after(fprintd, &log, "VerifyStart").await;
+        assert_eq!(handle.join().unwrap(), MethodEnd::Success);
+    });
+}
+
 #[test]
 fn cancelling_stops_the_scan_and_gives_the_reader_back() {
     let daemon = Daemon::start();
@@ -651,6 +693,31 @@ fn enrolment_reports_each_touch() {
             "Release"
         ]
     );
+}
+
+#[test]
+fn an_fprintd_that_dies_during_an_enrolment_ends_it_as_device_gone() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fake, log) = fake_fprintd(&daemon, Setup::with(vec![])).await;
+        let fprintd = Fprintd::on_bus(daemon.address.clone());
+        let cancel = Cancel::default();
+        let flag = cancel.clone();
+        let (sender, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = futures_lite::future::block_on(fprintd.enrol(
+                "anna",
+                "right-index-finger",
+                &flag,
+                &mut |_, _| {},
+            ));
+            sender.send((outcome.result, outcome.reason))
+        });
+        die_after(fake, &log, "EnrollStart").await;
+        let end = ended.recv_timeout(Duration::from_secs(3));
+        cancel.cancel();
+        assert_eq!(end, Ok((PromptResult::Failure, PromptReason::DeviceGone)));
+    });
 }
 
 #[test]
