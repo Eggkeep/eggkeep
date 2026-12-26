@@ -33,6 +33,14 @@ session    required   pam_limits.so
 @include common-auth
 @include common-account
 PAM
+  cat > "$dir/sddm" <<'PAM'
+#%PAM-1.0
+auth    requisite       pam_nologin.so
+auth    required        pam_succeed_if.so user != root quiet_success
+@include common-auth
+-auth   optional        pam_kwallet5.so
+@include common-account
+PAM
   rm -f "$dir"/*.linuxhello-orig "$dir/kde"
 }
 
@@ -90,6 +98,26 @@ check "disable --all leaves nothing of the lock screen behind" '[ -z "$(ls "$dir
 reset
 printf 'auth required pam_linuxhello.so context=sudo\n@include common-auth\n' > "$dir/sudo"; cp "$dir/sudo" "$dir/before"
 check "a line somebody else wrote is refused and left alone" '! "$cmd" enable sudo 2>/dev/null && cmp -s "$dir/sudo" "$dir/before"'
+
+# SDDM answers every question with the text typed before (ADR-0023, amendment of 2026-12-26, third part).
+reset; cp "$dir/sddm" "$dir/sddm.before"
+"$cmd" enable sddm >/dev/null
+check "sddm: the password first, then accounts of this computer only, then Linux Hello, then Ubuntu's own stack" \
+  '[ "$(line_of "$dir/sddm" pam_unix.so)" = 4 ] && [ "$(line_of "$dir/sddm" pam_localuser.so)" = 5 ] && [ "$(line_of "$dir/sddm" pam_linuxhello.so)" = 6 ] && [ "$(line_of "$dir/sddm" common-auth)" = 7 ]'
+check "sddm: a right password goes on to Ubuntu's own stack, so that KDE Wallet gets it too" 'grep -qF "auth [success=2 default=ignore] pam_unix.so nullok # linux-hello" "$dir/sddm"'
+check "sddm: an account of another directory never meets Linux Hello" 'grep -qF "auth [success=ignore default=1] pam_localuser.so # linux-hello" "$dir/sddm"'
+check "sddm: Linux Hello refuses and gives way as everywhere else" 'grep -qF "auth [success=done authinfo_unavail=ignore module_unknown=ignore default=die] pam_linuxhello.so context=login # linux-hello" "$dir/sddm"'
+"$cmd" enable sddm >/dev/null
+check "sddm: enable twice leaves three lines" '[ "$(grep -c "# linux-hello" "$dir/sddm")" = 3 ]'
+"$cmd" status > "$dir/status"
+check "sddm: status names it" 'grep -qx "sddm    enabled" "$dir/status"'
+"$cmd" disable sddm >/dev/null
+check "sddm: disable gives back the file as it was" 'cmp -s "$dir/sddm" "$dir/sddm.before" && [ ! -e "$dir/sddm.linuxhello-orig" ]'
+"$cmd" enable sddm >/dev/null; "$cmd" disable --all >/dev/null
+check "sddm: disable --all removes it too" 'cmp -s "$dir/sddm" "$dir/sddm.before"'
+rm "$dir/sddm"
+check "sddm: a computer without SDDM is refused" '! "$cmd" enable sddm 2>/dev/null'
+check "sddm: and disabling it there is no failure" '"$cmd" disable sddm'
 
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]

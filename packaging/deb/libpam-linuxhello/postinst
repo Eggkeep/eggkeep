@@ -3,7 +3,7 @@
 set -e
 
 if [ "$1" = configure ] && [ -z "$2" ]; then
-  if ! grep -qsF "pam_linuxhello.so" /etc/pam.d/sudo /etc/pam.d/kde /etc/pam.d/login; then
+  if ! grep -qsF "pam_linuxhello.so" /etc/pam.d/sudo /etc/pam.d/kde /etc/pam.d/login /etc/pam.d/sddm; then
     echo "libpam-linuxhello: no PAM file uses Linux Hello yet. Turn it on with, for example:"
     echo "  sudo linuxhello-pam enable sudo"
   fi

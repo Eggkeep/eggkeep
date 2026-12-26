@@ -2,6 +2,6 @@
 # On removal: turns off what the first installation turned on.
 set -e
 
-if [ "$1" = remove ]; then linuxhello-pam disable sudo unlock || true; fi
+if [ "$1" = remove ]; then linuxhello-pam disable sudo unlock sddm || true; fi
 
 exit 0
