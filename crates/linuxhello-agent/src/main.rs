@@ -220,7 +220,7 @@ fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
         loop {
             let watched = futures_lite::future::block_on(watch(None, |event| {
                 // First, because closing the windows can take a while.
-                locks.note();
+                locks.hear(event);
                 state.handle(event);
             }));
             if let Err(error) = watched {

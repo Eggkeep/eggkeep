@@ -14,6 +14,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::unlock::UnlockEvent;
+
 /// How long a list stays open after the PIN, whatever its caller does meanwhile.
 pub const OPEN_FOR: Duration = Duration::from_secs(300);
 
@@ -24,12 +26,22 @@ pub type Listed = (u32, String, String, String, u64);
 /// A user, and the number and handle of each passkey in the list that is open for them.
 pub type Numbered = (u32, Vec<(u32, [u8; 16])>);
 
-/// Counts the moments at which every open list ends: a screen locked, a session ended or the machine goes
-/// to sleep. It does not say whose, so a lock of one person closes the lists of all, the safe direction.
+/// Counts the moments at which every open list ends: a screen locked or the machine goes to sleep. It does
+/// not say whose screen, so a lock of one person closes the lists of all, the safe direction.
 #[derive(Debug, Default)]
 pub struct Locks(AtomicU64);
 
 impl Locks {
+    /// Notes `event` when it is such a moment. The end of a session is none: sessions end all the time, a
+    /// cron job's and a remote one's too, and when a person's own ends, the connection that asked for the
+    /// list ends with it (`the_end_of_some_session_closes_no_passkey_list`).
+    pub fn hear(&self, event: UnlockEvent) {
+        match event {
+            UnlockEvent::Locked { .. } | UnlockEvent::PrepareForSleep => self.note(),
+            UnlockEvent::Started | UnlockEvent::SessionRemoved => {}
+        }
+    }
+
     /// Notes one such moment.
     pub fn note(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -70,5 +82,28 @@ impl OpenList {
     /// Its passkeys with their numbers.
     pub(crate) fn numbered(&self) -> Vec<(u32, [u8; 16])> {
         (1..).zip(self.handles.iter().copied()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_some_session_closes_no_passkey_list() {
+        let locks = Locks::default();
+        let list = OpenList::new(Duration::ZERO, locks.count(), vec![[1; 16]]);
+        locks.hear(UnlockEvent::SessionRemoved);
+        locks.hear(UnlockEvent::Started);
+        assert!(list.is_open(Duration::ZERO, locks.count()));
+        for event in [
+            UnlockEvent::Locked { uid: Some(1001) },
+            UnlockEvent::Locked { uid: None },
+            UnlockEvent::PrepareForSleep,
+        ] {
+            let list = OpenList::new(Duration::ZERO, locks.count(), vec![[1; 16]]);
+            locks.hear(event);
+            assert!(!list.is_open(Duration::ZERO, locks.count()), "{event:?}");
+        }
     }
 }
