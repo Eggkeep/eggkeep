@@ -12,8 +12,8 @@ Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (PAM m
  .
  This package holds pam_linuxhello.so, the PAM module that asks the Linux
  Hello Agent, and the command linuxhello-pam, which adds the module to the
- PAM files of sudo, the Plasma lock screen and the console login. Installing
- the package changes no PAM file; removing it takes the module out of every
- file it was added to. The account password keeps working after the module.
+ PAM files of sudo, the Plasma lock screen, the console login and the login
+ screen SDDM. Installing the package changes no PAM file; removing it takes the
+ module out of every file it was added to. The account password keeps working.
  .
  Pre-alpha software that has not been audited.
