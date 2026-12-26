@@ -1230,6 +1230,25 @@ fn a_website_that_names_its_passkeys_or_has_one_asks_for_no_choice() {
 }
 
 #[test]
+fn a_deleted_passkey_no_longer_signs_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = FakeKeys {
+        signs: vec![blobs(5).public, blobs(6).public],
+        ..FakeKeys::default()
+    };
+    let (s, index) = setup_with_index(FakePresence::new(Ok(())), keys, &dir);
+    index.put(1000, stored("github.com", 1, 5, 10)).unwrap();
+    index.put(1000, stored("github.com", 2, 6, 20)).unwrap();
+    index.remove(1000, &[6; 16]).unwrap();
+    let named = |handle| assertion(vec![resident_id(&[handle; 16])], true);
+    let (status, _) = run(&s, Command::GetAssertion, &named(6));
+    assert_eq!(status, ctap_status::NO_CREDENTIALS);
+    assert_eq!(*s.presence.asked.lock().unwrap(), 0, "nobody is asked");
+    let (status, _) = run(&s, Command::GetAssertion, &named(5));
+    assert_eq!(status, ctap_status::OK, "the other one still does");
+}
+
+#[test]
 fn an_empty_index_is_0x2e_without_a_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let (s, _) = setup_with_index(FakePresence::new(Ok(())), FakeKeys::default(), &dir);

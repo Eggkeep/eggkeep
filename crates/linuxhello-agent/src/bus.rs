@@ -39,9 +39,9 @@ use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
 use zbus::{connection, interface, Connection};
 
-use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName};
+use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName, PinStart};
 use crate::audit::{Action, Audit, Event};
-use crate::credindex::CredentialIndex;
+use crate::credindex::{CredentialIndex, IndexError};
 use crate::methods::face::FaceHelper;
 use crate::methods::fingerprint::{Fprintd, FINGERS};
 use crate::methods::pin::enrol::{
@@ -51,6 +51,7 @@ use crate::methods::pin::{KeyProbe, PinInbox, PinVerifier};
 use crate::orchestrator::{Method, Orchestrator, Reporter};
 use crate::passkey::window::{pin_target, Desk, Waiting};
 use crate::passkey::NoGesture;
+use crate::passkeylist::{Listed, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::schema::parse_layer;
@@ -498,6 +499,82 @@ impl AgentService {
         to_bus(ApiError::Unavailable)
     }
 
+    /// The users' lists of passkeys; "unavailable" when the Agent keeps none.
+    fn index(&self) -> Result<Arc<CredentialIndex>, AgentError> {
+        self.credential_index
+            .clone()
+            .ok_or_else(|| to_bus(ApiError::Unavailable))
+    }
+
+    /// Starts a job that asks for the caller's PIN and, only after the right one, does `work`: on the
+    /// caller's own prompt, for the caller's own user, as `ChangePin` does. Returns at once; the end is the
+    /// prompt's `Result`: `success` when `work` says so, `failure` when not or when the PIN was wrong.
+    fn start_after_pin(
+        &self,
+        caller: Caller,
+        prompt_id: &str,
+        action: Action,
+        work: impl FnOnce(&PinStart) -> bool + Send + 'static,
+    ) -> Result<(), AgentError> {
+        let (Some(pin_change), Some(lock), Some(updates), Some(verifier)) = (
+            self.pin_change.clone(),
+            self.lock.clone(),
+            self.updates.clone(),
+            self.pin_verifier.clone(),
+        ) else {
+            return Err(to_bus(ApiError::Unavailable));
+        };
+        let has_pin = caller
+            .uid
+            .is_some_and(|uid| pin_change.enrolment.has_pin(uid));
+        // The same checks as `ChangePin`: the caller's own prompt, a PIN set, one job at a time.
+        let start = {
+            let mut api = self.api();
+            let start = api
+                .begin_pin_change(caller, prompt_id, true, has_pin)
+                .map_err(to_bus)?;
+            api.set_job_action(start.opener_uid, &start.prompt, action);
+            start
+        };
+        // Registered before the call returns, so that a PIN sent right after it is not lost. It
+        // waits for the PINs announced for this prompt and for no other (P-46).
+        let Some(wait) = pin_change.inbox.wait_for_prompt(PinTarget {
+            opener: start.opener_uid,
+            prompt: start.prompt.clone(),
+        }) else {
+            return Err(self.end_unwaited(&start.prompt, start.opener_uid));
+        };
+        let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
+        self.spawn_job(&prompt, opener, move || {
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                let check = CheckJob {
+                    subject: start.subject,
+                    wait: PIN_WAIT,
+                    lock: &lock,
+                    verifier: &*verifier,
+                    clock: wall_clock_seconds,
+                };
+                if let Err(outcome) = run_check(&check, &wait, &start.stop) {
+                    return outcome;
+                }
+                drop(wait);
+                Outcome::new(if work(&start) {
+                    PromptResult::Success
+                } else {
+                    PromptResult::Failure
+                })
+            }));
+            // Whatever went wrong, the prompt must not stay "running" for ever.
+            let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
+            let _ = updates.send(AgentUpdate {
+                uid: start.opener_uid,
+                prompt: start.prompt,
+                generation: start.generation,
+                update: Update::Result(outcome),
+            });
+        })
+    }
+
     /// Starts the job of `SetPin` or `ChangePin` on a thread of its own.
     async fn start_pin_job(
         &self,
@@ -684,6 +761,8 @@ pub struct Extras {
     /// What checks the caller's PIN before `SetUserPolicy` stores a layer (ADR-0018, amendment
     /// of 2026-12-06); without it `SetUserPolicy` is `Unavailable`.
     pub pin_verifier: Option<Arc<dyn PinVerifier>>,
+    /// The moments that close every open list of passkeys; without it only time and the caller close one.
+    pub locks: Option<Arc<Locks>>,
 }
 
 /// The request layer `api` rebuilt by `build`, which takes it by value. Only a service that is
@@ -731,7 +810,10 @@ pub async fn serve_with_extras(
     if let Some(backend) = extras.ctap_backend {
         service.ctap_backend = backend;
     }
-    service.api = rebuilt(service.api, |api| api.with_key_probe(extras.key_probe));
+    service.api = rebuilt(service.api, |api| {
+        api.with_key_probe(extras.key_probe)
+            .with_locks(extras.locks.unwrap_or_default())
+    });
     if let Some(methods) = extras.methods {
         service.methods = methods;
     }
@@ -1868,6 +1950,99 @@ impl AgentService {
             .map_err(to_bus)
     }
 
+    /// Asks for the caller's PIN and then opens the list of the caller's passkeys on this prompt, for
+    /// `GetPasskeys` and `DeletePasskey` (ADR-0027, amendment of 2026-12-26). Returns at once; the end is
+    /// the prompt's `Result`. A list that cannot be trusted is refused before the PIN is asked.
+    async fn open_passkey_list(
+        &self,
+        prompt_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let index = self.index()?;
+        let uid = caller.uid.ok_or_else(|| to_bus(ApiError::Denied))?;
+        index
+            .tpm_records(uid)
+            .map_err(|_| to_bus(ApiError::Damaged))?;
+        let api = Arc::clone(&self.api);
+        self.start_after_pin(caller, prompt_id, Action::PasskeyList, move |start| {
+            let Ok(records) = index.tpm_records(start.subject) else {
+                return false;
+            };
+            let handles = records.iter().map(|record| record.handle).collect();
+            api.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .open_passkey_list(start.opener_uid, &start.prompt, start.generation, handles)
+        })
+    }
+
+    /// Returns the passkeys of the list that `OpenPasskeyList` opened on this prompt: the number, the
+    /// website, the account name, the display name and when it was made. The names are as the website gave
+    /// them.
+    async fn get_passkeys(
+        &self,
+        prompt_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<Vec<Listed>, AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let (uid, numbered) = self.api().passkey_list(caller, prompt_id).map_err(to_bus)?;
+        let records = self
+            .index()?
+            .tpm_records(uid)
+            .map_err(|_| to_bus(ApiError::Damaged))?;
+        // One that was deleted since is gone from the index and so from the answer; one that was made since
+        // has no number here.
+        Ok(numbered
+            .into_iter()
+            .filter_map(|(number, handle)| {
+                let record = records.iter().find(|record| record.handle == handle)?;
+                Some((
+                    number,
+                    record.rp_id.clone(),
+                    record.user_name.clone().unwrap_or_default(),
+                    record.user_display_name.clone().unwrap_or_default(),
+                    record.created_at,
+                ))
+            })
+            .collect())
+    }
+
+    /// Deletes the passkey with the number `passkey` of the list that is open on this prompt. The website
+    /// is not told.
+    async fn delete_passkey(
+        &self,
+        prompt_id: &str,
+        passkey: u32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let (uid, numbered) = self.api().passkey_list(caller, prompt_id).map_err(to_bus)?;
+        let (_, handle) = numbered
+            .into_iter()
+            .find(|(number, _)| *number == passkey)
+            .ok_or_else(|| to_bus(ApiError::InvalidArgument))?;
+        match self.index()?.remove(uid, &handle) {
+            Ok(Some(removed)) => {
+                let mut prefix = [0; 8];
+                prefix.copy_from_slice(&removed.rp_id_hash[..8]);
+                self.api()
+                    .audit_handle()
+                    .record(Event::passkey_deleted(uid, prefix));
+                Ok(())
+            }
+            // It was deleted already.
+            Ok(None) => Err(to_bus(ApiError::InvalidArgument)),
+            Err(IndexError::Untrusted) => Err(to_bus(ApiError::Damaged)),
+            Err(IndexError::Full | IndexError::Write) => Err(to_bus(ApiError::Unavailable)),
+        }
+    }
+
     /// Tells the prompt window which request it must show: the request's number and the website, as
     /// the request names it. Only the window the Agent started for the caller's waiting request
     /// gets an answer (ADR-0034, point 3).
@@ -2104,69 +2279,14 @@ impl AgentService {
         if !text.is_empty() {
             parse_layer(text).map_err(|message| to_bus(ApiError::InvalidPolicy(message)))?;
         }
-        let (Some(pin_change), Some(lock), Some(updates), Some(verifier)) = (
-            self.pin_change.clone(),
-            self.lock.clone(),
-            self.updates.clone(),
-            self.pin_verifier.clone(),
-        ) else {
-            return Err(to_bus(ApiError::Unavailable));
-        };
-        let has_pin = caller
-            .uid
-            .is_some_and(|uid| pin_change.enrolment.has_pin(uid));
-        // The same checks as `ChangePin`: the caller's own prompt, a PIN set, one job at a time.
-        let start = {
-            let mut api = self.api();
-            let start = api
-                .begin_pin_change(caller, prompt_id, true, has_pin)
-                .map_err(to_bus)?;
-            api.set_job_action(start.opener_uid, &start.prompt, Action::PolicyChange);
-            start
-        };
-        // Registered before the call returns, so that a PIN sent right after it is not lost. It
-        // waits for the PINs announced for this prompt and for no other (P-46).
-        let Some(wait) = pin_change.inbox.wait_for_prompt(PinTarget {
-            opener: start.opener_uid,
-            prompt: start.prompt.clone(),
-        }) else {
-            return Err(self.end_unwaited(&start.prompt, start.opener_uid));
-        };
         let api = Arc::clone(&self.api);
         let text = text.to_string();
-        let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
-        self.spawn_job(&prompt, opener, move || {
-            let ran = catch_unwind(AssertUnwindSafe(|| {
-                let check = CheckJob {
-                    subject: start.subject,
-                    wait: PIN_WAIT,
-                    lock: &lock,
-                    verifier: &*verifier,
-                    clock: wall_clock_seconds,
-                };
-                if let Err(outcome) = run_check(&check, &wait, &start.stop) {
-                    return outcome;
-                }
-                drop(wait);
-                // The shared request layer is held only for the write.
-                let stored = api
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .set_user_policy(caller, &text);
-                Outcome::new(if stored.is_ok() {
-                    PromptResult::Success
-                } else {
-                    PromptResult::Failure
-                })
-            }));
-            // Whatever went wrong, the prompt must not stay "running" for ever.
-            let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
-            let _ = updates.send(AgentUpdate {
-                uid: start.opener_uid,
-                prompt: start.prompt,
-                generation: start.generation,
-                update: Update::Result(outcome),
-            });
+        self.start_after_pin(caller, prompt_id, Action::PolicyChange, move |_| {
+            // The shared request layer is held only for the write.
+            api.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .set_user_policy(caller, &text)
+                .is_ok()
         })
     }
 }

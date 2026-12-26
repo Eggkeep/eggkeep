@@ -13,6 +13,7 @@ pub mod credindex;
 pub mod methods;
 pub mod orchestrator;
 pub mod passkey;
+pub mod passkeylist;
 pub mod pinkdf;
 pub mod pinlock;
 pub mod pinrecord;

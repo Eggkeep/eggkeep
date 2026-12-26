@@ -19,6 +19,7 @@ use crate::audit::{Action, Audit, Event};
 use crate::credindex::CredentialIndex;
 use crate::methods::pin::KeyProbe;
 use crate::orchestrator::Cancel;
+use crate::passkeylist::{Locks, Numbered, OpenList};
 use crate::pinlock::service::{wall_clock_seconds, LockStatus, PinLockService};
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::load::Policy;
@@ -302,6 +303,17 @@ pub struct Api {
     /// The connections that called `WatchPrompts`, with their uid (ADR-0014, amendment of
     /// 2026-11-22).
     watchers: Vec<(u32, Peer)>,
+    /// The time [`Api::advance`] was told last.
+    now: std::time::Duration,
+    /// The lists of passkeys that a PIN opened, by the user who opened the prompt and its id.
+    passkey_lists: HashMap<(u32, PromptId), OpenList>,
+    /// The moments that close every open list of passkeys.
+    locks: Arc<Locks>,
+}
+
+/// Whether the prompt that `uid` opened is still there.
+fn store_has(store: &StateStore, uid: u32, prompt: &PromptId) -> bool {
+    store.subject_of(uid, prompt, None).is_ok()
 }
 
 /// The most connections of one user that may watch for prompts.
@@ -323,7 +335,16 @@ impl Api {
             key_probe: None,
             clock: wall_clock_seconds,
             watchers: Vec::new(),
+            now: std::time::Duration::ZERO,
+            passkey_lists: HashMap::new(),
+            locks: Arc::default(),
         }
+    }
+
+    /// An API whose open lists of passkeys end at each moment that `locks` counts.
+    #[must_use]
+    pub fn with_locks(self, locks: Arc<Locks>) -> Self {
+        Self { locks, ..self }
     }
 
     /// An API with the Agent's PIN lock, which `GetStatus` reads.
@@ -418,6 +439,7 @@ impl Api {
     /// started) and closes the prompts that have had no report for longer than the store's
     /// `max_idle`. Returns how many it closed. Not a request of a caller, so not audited.
     pub fn advance(&mut self, now: std::time::Duration) -> usize {
+        self.now = self.now.max(now);
         let closed = self.store.advance(now);
         self.stop_orphans();
         closed
@@ -1195,6 +1217,7 @@ impl Api {
     /// the budget until it reports its end ([`Api::job_report`]).
     fn retire_job(&mut self, uid: u32, prompt: &PromptId) {
         let key = (uid, prompt.clone());
+        self.passkey_lists.remove(&key);
         if let Some((stop, generation)) = self.running.remove(&key) {
             stop.cancel();
             let subject = self.running_subject.remove(&key).unwrap_or(uid);
@@ -1211,12 +1234,16 @@ impl Api {
         let orphans: Vec<(u32, PromptId)> = self
             .running
             .keys()
-            .filter(|(uid, prompt)| store.subject_of(*uid, prompt, None).is_err())
+            .filter(|(uid, prompt)| !store_has(store, *uid, prompt))
             .cloned()
             .collect();
         for (uid, prompt) in orphans {
             self.retire_job(uid, &prompt);
         }
+        let (now, locks) = (self.now, self.locks.count());
+        self.passkey_lists.retain(|(uid, prompt), list| {
+            list.is_open(now, locks) && store_has(&self.store, *uid, prompt)
+        });
     }
 
     /// Announces a PIN (`ExpectPin`, ADR-0021 amendment 2026-11-18): the connection that opened
@@ -1320,6 +1347,57 @@ impl Api {
                 .map_err(|_| ApiError::Damaged)
         });
         self.audited(&caller, result)
+    }
+
+    /// Opens the list of passkeys `handles` for the prompt of the job `generation`, whose PIN was right.
+    /// `false` when that job is no longer the prompt's current one: it was closed or opened again, and the
+    /// list is for nobody then.
+    pub fn open_passkey_list(
+        &mut self,
+        uid: u32,
+        prompt: &PromptId,
+        generation: u64,
+        handles: Vec<[u8; 16]>,
+    ) -> bool {
+        let key = (uid, prompt.clone());
+        let current = self
+            .running
+            .get(&key)
+            .is_some_and(|(_, running)| *running == generation);
+        if current {
+            let list = OpenList::new(self.now, self.locks.count(), handles);
+            self.passkey_lists.insert(key, list);
+        }
+        current
+    }
+
+    /// The user and the numbered passkeys of the list that is open for the caller's prompt
+    /// (`the_passkey_list_is_only_for_the_connection_that_opened_it`).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Denied`] when no list is open there for this caller, whatever the reason, and
+    /// [`ApiError::InvalidArgument`] for a malformed id.
+    pub fn passkey_list(&self, caller: Caller, prompt_id: &str) -> Result<Numbered, ApiError> {
+        let result = self.passkey_list_unaudited(&caller, prompt_id);
+        self.audited(&caller, result)
+    }
+
+    /// The work of [`Api::passkey_list`], without the audit record.
+    fn passkey_list_unaudited(
+        &self,
+        caller: &Caller,
+        prompt_id: &str,
+    ) -> Result<Numbered, ApiError> {
+        let prompt = parse_prompt(prompt_id)?;
+        let subject = self
+            .prompt_subject(caller, prompt_id)
+            .ok_or(ApiError::Denied)?;
+        self.passkey_lists
+            .get(&(subject, prompt))
+            .filter(|list| list.is_open(self.now, self.locks.count()))
+            .map(|list| (subject, list.numbered()))
+            .ok_or(ApiError::Denied)
     }
 
     /// The conditions that affect the caller, each as `(code, severity, sentence)`: its own
@@ -3482,6 +3560,54 @@ mod tests {
             .map(|(_, _, event, outcome)| ((*event).to_string(), (*outcome).to_string()))
             .collect();
         assert_eq!(words(&recorder.events()), expected);
+    }
+
+    #[test]
+    fn the_passkey_list_closes_after_five_minutes_and_at_a_lock() {
+        let (api, _recorder, _tmp, id) = authentication_setup();
+        let locks = Arc::new(Locks::default());
+        let mut api = api.with_locks(Arc::clone(&locks));
+        let opener = on_peer(1000, ":1.1");
+        let seconds = std::time::Duration::from_secs;
+        let open_at = |api: &mut Api, now| {
+            api.advance(seconds(now));
+            let start = api.begin_pin_change(opener, &id, true, true).unwrap();
+            let handles = vec![[7; 16], [8; 16]];
+            assert!(api.open_passkey_list(1000, &start.prompt, start.generation, handles));
+            let ok = Update::Result(Outcome::new(PromptResult::Success));
+            api.agent_report(1000, &start.prompt, ok);
+            start
+        };
+        let start = open_at(&mut api, 100);
+        let numbered = vec![(1, [7; 16]), (2, [8; 16])];
+        api.advance(seconds(399));
+        assert_eq!(api.passkey_list(opener, &id), Ok((1000, numbered)));
+        // The prompt is in use and stays; the list does not.
+        let alive = Update::State(linuxhello_dbus::PromptState::Idle);
+        api.agent_report(1000, &start.prompt, alive);
+        api.advance(seconds(400));
+        assert_eq!(api.prompt_subject(&opener, &id), Some(1000));
+        assert_eq!(api.passkey_list(opener, &id), Err(ApiError::Denied));
+        // A new PIN opens it again, and a lock closes it.
+        open_at(&mut api, 401);
+        assert!(api.passkey_list(opener, &id).is_ok());
+        locks.note();
+        assert_eq!(api.passkey_list(opener, &id), Err(ApiError::Denied));
+    }
+
+    #[test]
+    fn a_pin_typed_at_a_prompt_that_was_opened_again_opens_no_passkey_list() {
+        let (mut api, _recorder, _tmp, id) = authentication_setup();
+        let opener = on_peer(1000, ":1.1");
+        let old = api.begin_pin_change(opener, &id, true, true).unwrap();
+        api.open_prompt_from(opener, ":1.1", &id, Some(1000))
+            .unwrap();
+        let handles = vec![[7; 16]];
+        assert!(!api.open_passkey_list(1000, &old.prompt, old.generation, handles.clone()));
+        let new = api.begin_pin_change(opener, &id, true, true).unwrap();
+        assert!(!api.open_passkey_list(1000, &old.prompt, old.generation, handles));
+        assert_ne!(old.generation, new.generation);
+        assert_eq!(api.passkey_list(opener, &id), Err(ApiError::Denied));
     }
 
     /// `SetPin`, `ChangePin`, `SetPasskeyFile` and every other call that takes a person's PIN start

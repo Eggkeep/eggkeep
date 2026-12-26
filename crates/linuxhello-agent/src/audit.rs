@@ -73,6 +73,9 @@ const ID_SUPPRESSED: &str = "7d3f2c1e9b8a4f60a5e1c2d3b4a59687";
 /// `MESSAGE_ID` of a passkey ceremony the Agent answered (#587).
 const ID_PASSKEY: &str = "50f0657d02ee462ea07daeb261461fb3";
 
+/// `MESSAGE_ID` of a passkey that its person deleted (ADR-0027, amendment of 2026-12-26).
+const ID_PASSKEY_DELETED: &str = "0b7e6b1d5a0c4f5e9a3c8d2f7164e9ab";
+
 /// How many refusal records one uid may cause per window, for each kind of refusal.
 const REFUSAL_BURST: u32 = 5;
 
@@ -102,6 +105,8 @@ pub enum Action {
     /// A change or removal of the user's policy layer, after the user's PIN (ADR-0018, amendment
     /// of 2026-12-06; `a_policy_change_is_recorded_with_its_own_word`).
     PolicyChange,
+    /// The person's list of passkeys was opened with the PIN (ADR-0027, amendment of 2026-12-26).
+    PasskeyList,
 }
 
 impl Action {
@@ -117,6 +122,7 @@ impl Action {
             Self::FaceTest => "face_test",
             Self::PasskeyFile => "passkey_file",
             Self::PolicyChange => "policy_change",
+            Self::PasskeyList => "passkey_list",
         }
     }
 
@@ -132,6 +138,7 @@ impl Action {
             Self::FaceTest => "face test ended",
             Self::PasskeyFile => "passkey file set-up ended",
             Self::PolicyChange => "policy change ended",
+            Self::PasskeyList => "passkey list request ended",
         }
     }
 }
@@ -256,6 +263,11 @@ enum Kind {
         /// The first 8 bytes of SHA-256 of the relying party id; never its name.
         rp_hash: [u8; 8],
     },
+    /// The person deleted one of their passkeys.
+    PasskeyDeleted {
+        /// The first 8 bytes of SHA-256 of the relying party id; never its name.
+        rp_hash: [u8; 8],
+    },
     /// `count` records of the refusal kind named `of` were dropped by the rate limit.
     Suppressed {
         /// The event word of the dropped records.
@@ -369,6 +381,16 @@ impl Event {
                 provider,
                 rp_hash,
             },
+            uid: Some(subject),
+            peer: None,
+        }
+    }
+
+    /// `subject` deleted a passkey. The first 8 bytes of the relying party's hash are recorded, never its
+    /// name and never the account (`the_audit_log_names_no_website_and_no_account`).
+    pub fn passkey_deleted(subject: u32, rp_hash: [u8; 8]) -> Self {
+        Self {
+            kind: Kind::PasskeyDeleted { rp_hash },
             uid: Some(subject),
             peer: None,
         }
@@ -507,6 +529,13 @@ impl Event {
                 if status == 0 { "done" } else { "refused" },
                 "passkey ceremony answered",
             ),
+            Kind::PasskeyDeleted { .. } => (
+                "5",
+                ID_PASSKEY_DELETED,
+                "passkey_deleted",
+                "done",
+                "passkey deleted",
+            ),
             Kind::Suppressed { .. } => (
                 "4",
                 ID_SUPPRESSED,
@@ -553,8 +582,10 @@ impl Event {
             fields.push(("LH_COMMAND", command.to_string()));
             fields.push(("LH_STATUS", format!("0x{status:02x}")));
             fields.push(("LH_PROVIDER", provider.to_string()));
-            let hex: String = rp_hash.iter().map(|b| format!("{b:02x}")).collect();
-            fields.push(("LH_RP_HASH", hex));
+            fields.push(("LH_RP_HASH", hex(&rp_hash)));
+        }
+        if let Kind::PasskeyDeleted { rp_hash } = self.kind {
+            fields.push(("LH_RP_HASH", hex(&rp_hash)));
         }
         if let Kind::Suppressed { of, count } = self.kind {
             fields.push(("LH_SUPPRESSED_EVENT", of.to_string()));
@@ -564,6 +595,11 @@ impl Event {
         fields.push(("MESSAGE", message.to_string()));
         fields
     }
+}
+
+/// The bytes in hexadecimal.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where audit records go.

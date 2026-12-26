@@ -46,6 +46,7 @@ use linuxhello_agent::passkey::window::{
     fingerprint_may_answer, Desk, PinCheck, SensorCheck, WindowPresence,
 };
 use linuxhello_agent::passkey::{PasskeyBackend, Route, TpmKeys};
+use linuxhello_agent::passkeylist::Locks;
 use linuxhello_agent::pinlock::service::{wall_clock_seconds, Limits, PinLockService};
 use linuxhello_agent::pinlock::store::PinLockFile;
 use linuxhello_agent::pinrecord::PinRecordStore;
@@ -210,7 +211,7 @@ fn wait_for_the_provider(limit: Duration) {
 /// ([`wait_for_the_provider`]), it closes every user's unlock window, because the Agent cannot know what happened while it was not running, and then on
 /// every lock, logout and suspend that logind announces. When the system bus closes it listens
 /// again after [`LOGIND_RETRY`]; a lock it missed meanwhile leaves that window as the TPM has it.
-fn close_unlock_windows(closer: Arc<dyn Closer>) {
+fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
     let state = UnlockState::new(closer, Arc::new(LogindSessions::system()))
         .with_audit(Arc::new(Audit::journal()));
     std::thread::spawn(move || {
@@ -218,11 +219,15 @@ fn close_unlock_windows(closer: Arc<dyn Closer>) {
         state.handle(UnlockEvent::Started);
         loop {
             let watched = futures_lite::future::block_on(watch(None, |event| {
+                // First, because closing the windows can take a while.
+                locks.note();
                 state.handle(event);
             }));
             if let Err(error) = watched {
                 eprintln!("linuxhello-agent: cannot listen to logind: {error}");
             }
+            // A lock can go unheard from here on.
+            locks.note();
             std::thread::sleep(LOGIND_RETRY);
         }
     });
@@ -391,7 +396,9 @@ async fn run() -> zbus::Result<()> {
         Arc::clone(&bridge) as Arc<dyn PasskeyFiles>,
     ));
     let tpm = Arc::new(tpm.with_portable_passkeys(Arc::clone(&renewal)));
-    close_unlock_windows(Arc::clone(&tpm) as Arc<dyn Closer>);
+    // A lock ends the open lists of passkeys too (ADR-0027, amendment of 2026-12-26).
+    let locks = Arc::new(Locks::default());
+    close_unlock_windows(Arc::clone(&tpm) as Arc<dyn Closer>, Arc::clone(&locks));
     let ctap_pending = Pending::default();
     // One index for the passkey requests and for `Reset`, so that both take turns writing it.
     let credential_index = Arc::new(CredentialIndex::new(
@@ -493,6 +500,7 @@ async fn run() -> zbus::Result<()> {
             check: window_check(),
         }),
         credential_index: Some(credential_index),
+        locks: Some(locks),
     };
     let connection = serve_with_extras(
         Builder::system(),

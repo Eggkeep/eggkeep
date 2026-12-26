@@ -13,15 +13,17 @@ use std::time::Duration;
 use common::{call, connect, is_error, my_uid, next_within, pid, run, signals, Daemon};
 use linuxhello_agent::audit::{Audit, AuditSink, Event};
 use linuxhello_agent::bus::{serve_with_extras, Extras, PinChange};
+use linuxhello_agent::credindex::{CredentialIndex, Record};
 use linuxhello_agent::methods::pin::enrol::{PasskeyFiles, PinEnrolment};
 use linuxhello_agent::methods::pin::tpm::EnrolError;
 use linuxhello_agent::methods::pin::{PinInbox, PinVerifier, VerifyError};
+use linuxhello_agent::passkeylist::{Listed, Locks};
 use linuxhello_agent::pinlock::service::{Limits, PinLockService};
 use linuxhello_agent::pinlock::store::PinLockFile;
 use linuxhello_agent::pinsocket::{PinSocket, REPLY_ACCEPTED};
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::Config;
-use linuxhello_tpm_provider::wire::Password;
+use linuxhello_tpm_provider::wire::{Blobs, Password};
 use zbus::connection::Builder;
 use zeroize::Zeroizing;
 
@@ -123,6 +125,8 @@ struct World {
     memory: Arc<Memory>,
     file: Arc<OneFile>,
     audit: Recorder,
+    index: Arc<CredentialIndex>,
+    locks: Arc<Locks>,
     id: String,
     _dir: tempfile::TempDir,
 }
@@ -148,6 +152,8 @@ async fn world() -> World {
     let memory = Arc::new(Memory::default());
     let file = Arc::new(OneFile::default());
     let audit = Recorder::default();
+    let index = Arc::new(CredentialIndex::new(dir.path().join("users"), my_uid()));
+    let locks = Arc::new(Locks::default());
     let service = serve_with_extras(
         Builder::address(daemon.address.as_str()),
         Config::new(vec![]),
@@ -162,6 +168,8 @@ async fn world() -> World {
             }),
             pin_verifier: Some(Arc::clone(&memory) as Arc<dyn PinVerifier>),
             passkey_files: Some(Arc::clone(&file) as Arc<dyn PasskeyFiles>),
+            credential_index: Some(Arc::clone(&index)),
+            locks: Some(Arc::clone(&locks)),
             ..Extras::default()
         },
     )
@@ -174,6 +182,8 @@ async fn world() -> World {
         memory,
         file,
         audit,
+        index,
+        locks,
         id: pid("p1"),
         _dir: dir,
     }
@@ -836,5 +846,206 @@ fn set_passkey_file_is_listed_in_capabilities_and_audited_by_its_own_name() {
             .collect();
         assert!(words.iter().any(|w| w == "passkey_file"), "{words:?}");
         assert!(!words.iter().any(|w| w.contains(FILE_PASSWORD)));
+    });
+}
+
+/// Stores a passkey of this user for `rp`, whose account is `user`.
+fn store_passkey(world: &World, rp: &str, user: &str, handle: u8, created_at: u64) {
+    let blobs = || Blobs {
+        public: vec![1; 20],
+        private: vec![2; 30],
+    };
+    let record = Record {
+        handle: [handle; 16],
+        rp_id: rp.into(),
+        rp_id_hash: linuxhello_agent::webauthn::rp_id_hash(rp),
+        user_id: user.as_bytes().to_vec(),
+        user_name: Some(user.into()),
+        user_display_name: None,
+        provider: "tpm".into(),
+        created_at,
+        site_key: blobs(),
+        key: blobs(),
+    };
+    world.index.put(my_uid(), record).unwrap();
+}
+
+/// A world whose user has a PIN and three passkeys, two of them for one website.
+async fn world_with_passkeys() -> World {
+    let world = world().await;
+    world.memory.set(my_uid(), b"123456").unwrap();
+    store_passkey(&world, "mail.example", "alice@home", 1, 10);
+    store_passkey(&world, "mail.example", "alice@work", 2, 20);
+    store_passkey(&world, "bank.example", "alice", 3, 30);
+    world
+}
+
+/// Opens the list of passkeys on the prompt of `world` with `pin` and returns the word of the `Result`.
+async fn open_list(client: &zbus::Connection, world: &World, pin: &[u8]) -> String {
+    let mut heard = signals(client, "Result").await;
+    call(client, "OpenPasskeyList", &(world.id.as_str(),))
+        .await
+        .expect("the PIN is asked");
+    announce_and_send(client, world, pin).await;
+    result_of(&mut heard).await.0
+}
+
+/// What `GetPasskeys` answers on the prompt of `world`.
+async fn passkeys(client: &zbus::Connection, world: &World) -> zbus::Result<Vec<Listed>> {
+    let answer = call(client, "GetPasskeys", &(world.id.as_str(),)).await?;
+    answer.body().deserialize()
+}
+
+/// Whether both calls on the open list are refused.
+async fn is_closed(client: &zbus::Connection, world: &World) -> bool {
+    let denied = "io.github.LinuxHello.Error.Denied";
+    let list = call(client, "GetPasskeys", &(world.id.as_str(),)).await;
+    let delete = call(client, "DeletePasskey", &(world.id.as_str(), 1_u32)).await;
+    is_error(&list, denied) && is_error(&delete, denied)
+}
+
+#[test]
+fn the_passkey_list_opens_only_after_the_pin() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        assert!(is_closed(&client, &world).await, "before the call");
+        call(&client, "OpenPasskeyList", &(world.id.as_str(),))
+            .await
+            .expect("the PIN is asked");
+        assert!(is_closed(&client, &world).await, "while the PIN is asked");
+        let mut heard = signals(&client, "Result").await;
+        announce_and_send(&client, &world, b"123456").await;
+        assert_eq!(result_of(&mut heard).await.0, "success");
+        let listed = passkeys(&client, &world).await.unwrap();
+        let row = |n, rp: &str, user: &str, made| (n, rp.into(), user.into(), String::new(), made);
+        assert_eq!(
+            listed,
+            [
+                row(1, "bank.example", "alice", 30),
+                row(2, "mail.example", "alice@work", 20),
+                row(3, "mail.example", "alice@home", 10),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_wrong_pin_opens_no_passkey_list_and_counts() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        assert_eq!(open_list(&client, &world, b"000000").await, "failure");
+        assert!(is_closed(&client, &world).await);
+        // The second wrong PIN is the last one of this world: it is locked, and the right one too.
+        assert_ne!(open_list(&client, &world, b"000000").await, "success");
+        let mut heard = signals(&client, "Result").await;
+        call(&client, "OpenPasskeyList", &(world.id.as_str(),))
+            .await
+            .expect("the call starts");
+        assert_eq!(result_of(&mut heard).await.0, "locked-out");
+        assert!(is_closed(&client, &world).await);
+        assert_eq!(world.index.tpm_records(my_uid()).unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn the_passkey_list_is_only_for_the_connection_that_opened_it() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        let other = connect(&world.daemon).await;
+        open(&client, &world).await;
+        assert_eq!(open_list(&client, &world, b"123456").await, "success");
+        assert!(is_closed(&other, &world).await, "another connection");
+        assert_eq!(passkeys(&client, &world).await.unwrap().len(), 3);
+        // Closed, and the same name opened again: the PIN counts for the prompt it was typed at.
+        call(&client, "ClosePrompt", &(world.id.as_str(),))
+            .await
+            .expect("close");
+        assert!(is_closed(&client, &world).await, "a closed prompt");
+        open(&client, &world).await;
+        assert!(is_closed(&client, &world).await, "a prompt opened again");
+    });
+}
+
+#[test]
+fn a_lock_closes_the_passkey_list() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        assert_eq!(open_list(&client, &world, b"123456").await, "success");
+        assert!(passkeys(&client, &world).await.is_ok());
+        world.locks.note();
+        assert!(is_closed(&client, &world).await);
+    });
+}
+
+#[test]
+fn a_passkey_is_deleted_by_its_number_once() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        assert_eq!(open_list(&client, &world, b"123456").await, "success");
+        // One that is made meanwhile is not in this list and moves no number.
+        store_passkey(&world, "a.example", "alice", 4, 40);
+        call(&client, "DeletePasskey", &(world.id.as_str(), 2_u32))
+            .await
+            .expect("delete alice@work");
+        for number in [2_u32, 0, 4] {
+            let refused = call(&client, "DeletePasskey", &(world.id.as_str(), number)).await;
+            assert!(
+                is_error(&refused, "io.github.LinuxHello.Error.InvalidArgument"),
+                "{number}: {refused:?}"
+            );
+        }
+        let left = passkeys(&client, &world).await.unwrap();
+        let left: Vec<(u32, &str)> = left.iter().map(|p| (p.0, p.2.as_str())).collect();
+        assert_eq!(left, [(1, "alice"), (3, "alice@home")]);
+        assert_eq!(world.index.tpm_records(my_uid()).unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn a_damaged_passkey_list_is_refused_before_any_pin() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        std::fs::write(world.index.path(my_uid()), "version = 9").unwrap();
+        let damaged = call(&client, "OpenPasskeyList", &(world.id.as_str(),)).await;
+        assert!(
+            is_error(&damaged, "io.github.LinuxHello.Error.Damaged"),
+            "{damaged:?}"
+        );
+    });
+}
+
+#[test]
+fn the_audit_log_names_no_website_and_no_account() {
+    run(async {
+        let world = world_with_passkeys().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        assert_eq!(open_list(&client, &world, b"123456").await, "success");
+        call(&client, "DeletePasskey", &(world.id.as_str(), 1_u32))
+            .await
+            .expect("delete");
+        async_io::Timer::after(Duration::from_millis(200)).await;
+        let events = world.audit.0.lock().unwrap();
+        let fields: Vec<_> = events.iter().flat_map(Event::fields).collect();
+        let has = |name: &str, value: &str| fields.iter().any(|(n, v)| *n == name && v == value);
+        assert!(has("LH_EVENT", "passkey_list"), "{fields:?}");
+        assert!(has("LH_EVENT", "passkey_deleted"), "{fields:?}");
+        let hash = linuxhello_agent::webauthn::rp_id_hash("bank.example");
+        let prefix: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+        assert!(has("LH_RP_HASH", &prefix), "{fields:?}");
+        for word in ["example", "alice"] {
+            assert!(!fields.iter().any(|(_, v)| v.contains(word)), "{word}");
+        }
     });
 }
