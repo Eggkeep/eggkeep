@@ -169,6 +169,21 @@ check "a_finger_that_does_not_match_is_a_failure_with_a_reason" '(sudo python3 /
 sleep 1
 check "a_cancel_ends_the_wait_and_frees_the_reader" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID 2 | grep -q "^CANCELLED"; sleep 1; (sudo python3 /tmp/vscan.py lh-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
 
+sleep 1
+
+# An fprintd that dies during a scan (#770): the Agent hears from the bus that it is gone and ends the
+# fingerprint at once, without a finger and long before the 20 seconds that auth_flow.py waits. The fprintd
+# that the bus starts next serves the next sign-in.
+dying_fprintd_ends_the_scan() {
+  (sleep 2; sudo pkill -KILL -x fprintd) &
+  local out; out=$(sudo -u lh python3 /tmp/auth_flow.py "$LHUID" -)
+  grep -q "^RESULT failure" <<<"$out" || { echo "no failure: $out"; return 1; }
+  python3 -c "import sys; e=$(sed -n 's/^ELAPSED //p' <<<"$out"); print('ended after %.3f s' % e); sys.exit(0 if 1.5 < e < 8 else 1)"
+}
+check "an_fprintd_that_dies_ends_the_scan_at_once" 'dying_fprintd_ends_the_scan'
+sleep 1
+check "a_matching_finger_signs_in_after_fprintd_came_back" '(sudo python3 /tmp/vscan.py lh-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
+
 # What polkit says about the real actions, for the Agent and for other programs. fprintd asks polkit about
 # its caller by bus name, and only then does polkit fill in the caller's systemd unit and its
 # no_new_privileges flag, which the rule needs (#372). pkcheck --process names the caller by process id

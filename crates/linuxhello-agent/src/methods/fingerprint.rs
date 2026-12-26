@@ -22,7 +22,9 @@
 //! ([`super::username_of`]); a user known only to a name service has no fingerprint method.
 //!
 //! Every wait has a limit: a call that `fprintd` does not answer within five seconds is a method
-//! that is unavailable, and the scan is checked for a cancel every 100 milliseconds.
+//! that is unavailable, and the scan is checked for a cancel every 100 milliseconds. A `fprintd` that
+//! leaves the bus ends the scan at once, because the one that takes its place knows nothing of it
+//! (`an_fprintd_that_dies_during_a_scan_ends_it_as_unavailable`).
 //!
 //! C4 component: `methodOrch` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
@@ -32,7 +34,8 @@ use std::time::Duration;
 use futures_lite::future;
 use futures_lite::StreamExt;
 use linuxhello_dbus::{AuthMethod, EnrolStep, PromptReason, PromptResult};
-use zbus::{connection::Builder, Connection, OwnedObjectPath, Proxy};
+use zbus::proxy::{OwnerChangedStream, SignalStream};
+use zbus::{connection::Builder, Connection, Message, OwnedObjectPath, Proxy};
 
 use crate::orchestrator::{Cancel, Method, MethodEnd};
 use crate::state::Outcome;
@@ -233,6 +236,9 @@ impl Fprintd {
         let Ok(mut statuses) = device.receive_signal("EnrollStatus").await else {
             return fail(PromptReason::None);
         };
+        let Ok(mut owner) = device.receive_owner_changed().await else {
+            return fail(PromptReason::None);
+        };
         let started: Option<zbus::Result<()>> =
             within(device.call("EnrollStart", &(finger,))).await;
         if !matches!(started, Some(Ok(()))) {
@@ -248,15 +254,10 @@ impl Fprintd {
             if std::time::Instant::now() >= end {
                 return fail(PromptReason::Timeout);
             }
-            let next = future::or(async { Some(statuses.next().await) }, async {
-                async_io::Timer::after(CANCEL_POLL).await;
-                None
-            })
-            .await;
-            let message = match next {
-                None => continue,
-                Some(None) => return fail(PromptReason::DeviceGone),
-                Some(Some(message)) => message,
+            let message = match hear(&mut statuses, &mut owner).await {
+                Heard::Nothing => continue,
+                Heard::Gone => return fail(PromptReason::DeviceGone),
+                Heard::Status(message) => message,
             };
             let Ok((result, finished)) = message.body().deserialize::<(String, bool)>() else {
                 continue;
@@ -386,9 +387,12 @@ impl FingerprintMethod {
     }
 
     /// Starts a scan on the claimed reader and waits for its end. Returns how it ended and whether
-    /// `VerifyStart` was accepted, so that the scan must be stopped.
+    /// there is a scan to stop: `VerifyStart` was accepted and `fprintd` is still there.
     async fn scan(&self, device: &Proxy<'_>, cancel: &Cancel) -> (MethodEnd, bool) {
         let Ok(mut statuses) = device.receive_signal("VerifyStatus").await else {
+            return (MethodEnd::Unavailable, false);
+        };
+        let Ok(mut owner) = device.receive_owner_changed().await else {
             return (MethodEnd::Unavailable, false);
         };
         let started: Option<zbus::Result<()>> = within(device.call("VerifyStart", &("any",))).await;
@@ -401,15 +405,10 @@ impl FingerprintMethod {
             if cancel.is_cancelled() {
                 return (MethodEnd::Cancelled, true);
             }
-            let next = future::or(async { Some(statuses.next().await) }, async {
-                async_io::Timer::after(CANCEL_POLL).await;
-                None
-            })
-            .await;
-            let message = match next {
-                None => continue,
-                Some(None) => return (MethodEnd::Unavailable, true),
-                Some(Some(message)) => message,
+            let message = match hear(&mut statuses, &mut owner).await {
+                Heard::Nothing => continue,
+                Heard::Gone => return (MethodEnd::Unavailable, false),
+                Heard::Status(message) => message,
             };
             let Ok((result, done)) = message.body().deserialize::<(String, bool)>() else {
                 continue;
@@ -449,6 +448,32 @@ impl Method for FingerprintMethod {
     fn run(&mut self, cancel: &Cancel) -> MethodEnd {
         future::block_on(self.verify(cancel))
     }
+}
+
+/// What a wait for `fprintd` during a scan or an enrolment brought.
+enum Heard {
+    /// A status signal.
+    Status(Message),
+    /// Nothing within [`CANCEL_POLL`].
+    Nothing,
+    /// `fprintd` left the bus, or the connection to the bus is lost: no status can come any more.
+    Gone,
+}
+
+/// Waits up to [`CANCEL_POLL`] for the next of `statuses`, or for another `owner` of `fprintd`'s name.
+/// A status that has come is taken first, so a match sent just before `fprintd` died counts
+/// (`a_match_that_comes_just_before_fprintd_dies_counts`).
+async fn hear(statuses: &mut SignalStream<'_>, owner: &mut OwnerChangedStream<'_>) -> Heard {
+    let status = async { statuses.next().await.map_or(Heard::Gone, Heard::Status) };
+    let gone = async {
+        owner.next().await;
+        Heard::Gone
+    };
+    let silence = async {
+        async_io::Timer::after(CANCEL_POLL).await;
+        Heard::Nothing
+    };
+    future::or(status, future::or(gone, silence)).await
 }
 
 /// The result of `future`, or `None` when it takes longer than [`CALL_LIMIT`].
