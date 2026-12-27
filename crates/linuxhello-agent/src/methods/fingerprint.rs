@@ -29,7 +29,7 @@
 //! C4 component: `methodOrch` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_lite::future;
 use futures_lite::StreamExt;
@@ -57,6 +57,14 @@ const CALL_LIMIT: Duration = Duration::from_secs(5);
 
 /// How often a running scan looks at the cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// How long a scan waits for a reader that is in use. The attempt before this one may still be giving
+/// it back: a wrong PIN at `sudo` starts the next attempt at once, and stopping a scan took a second
+/// on a real reader.
+const CLAIM_WAIT: Duration = Duration::from_secs(3);
+
+/// The name of `fprintd`'s error for a reader that somebody has claimed.
+const ALREADY_IN_USE: &str = "net.reactivated.Fprint.Error.AlreadyInUse";
 
 /// The names of the fingers `fprintd` knows, a closed set of ten in the order the settings page
 /// lists them (ADR-0027, point 2). Any other name is refused.
@@ -371,12 +379,8 @@ impl FingerprintMethod {
         let Ok(device) = Proxy::new(&connection, FPRINT_NAME, path, DEVICE_INTERFACE).await else {
             return MethodEnd::Unavailable;
         };
-        let claimed: Option<zbus::Result<()>> =
-            within(device.call("Claim", &(self.username.as_str(),))).await;
-        if !matches!(claimed, Some(Ok(()))) {
-            // For the journal: fprintd's answer to Claim (None: no answer in time).
-            eprintln!("linuxhello-agent: fingerprint: Claim refused: {claimed:?}");
-            return MethodEnd::Unavailable;
+        if let Err(end) = self.claim(&device, cancel).await {
+            return end;
         }
         let (end, started) = self.scan(&device, cancel, ready).await;
         if started {
@@ -384,6 +388,30 @@ impl FingerprintMethod {
         }
         let _ = within(device.call::<_, _, ()>("Release", &())).await;
         end
+    }
+
+    /// Claims the reader. One that is in use is asked again for [`CLAIM_WAIT`]
+    /// (`a_reader_that_is_just_being_given_back_is_waited_for`).
+    async fn claim(&self, device: &Proxy<'_>, cancel: &Cancel) -> Result<(), MethodEnd> {
+        let give_up = Instant::now() + CLAIM_WAIT;
+        loop {
+            let claimed: Option<zbus::Result<()>> =
+                within(device.call("Claim", &(self.username.as_str(),))).await;
+            let in_use = match &claimed {
+                Some(Ok(())) => return Ok(()),
+                Some(Err(zbus::Error::MethodError(name, ..))) => name.as_str() == ALREADY_IN_USE,
+                _ => false,
+            };
+            if in_use && cancel.is_cancelled() {
+                return Err(MethodEnd::Cancelled);
+            }
+            if !in_use || Instant::now() >= give_up {
+                // For the journal: fprintd's answer to Claim (None: no answer in time).
+                eprintln!("linuxhello-agent: fingerprint: Claim refused: {claimed:?}");
+                return Err(MethodEnd::Unavailable);
+            }
+            async_io::Timer::after(CANCEL_POLL).await;
+        }
     }
 
     /// Starts a scan on the claimed reader and waits for its end. Returns how it ended and whether

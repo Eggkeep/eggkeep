@@ -5,7 +5,7 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{call, connect, is_error, my_uid, pid, run, Daemon};
 use linuxhello_agent::bus::{serve_with_extras, Extras, Fingerprints};
@@ -870,4 +870,85 @@ fn the_reader_can_be_claimed_again_after_a_scan_that_did_not_match() {
         let claims = log.lines().iter().filter(|l| *l == "Claim anna").count();
         assert_eq!(claims, 2, "{:?}", log.lines());
     });
+}
+
+/// A wrong PIN at `sudo` starts the next attempt while the cancelled scan of the last one still holds
+/// the reader. The finger must work in that next attempt too.
+#[test]
+fn a_reader_that_is_just_being_given_back_is_waited_for() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let claimed = claimed_reader(&fprintd).await;
+        let giving_back = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            *claimed.lock().unwrap() = false;
+        });
+        assert_eq!(run_method(&daemon, &Cancel::default()), MethodEnd::Success);
+        giving_back.join().unwrap();
+        assert!(
+            log.lines().contains(&"Release".to_string()),
+            "{:?}",
+            log.lines()
+        );
+    });
+}
+
+/// Another program may keep the reader: the attempt then goes on without the finger.
+#[test]
+fn a_reader_that_stays_in_use_is_unavailable() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let _claimed = claimed_reader(&fprintd).await;
+        let start = Instant::now();
+        assert_eq!(
+            run_method(&daemon, &Cancel::default()),
+            MethodEnd::Unavailable
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(
+            !log.lines()
+                .iter()
+                .any(|l| l == "Release" || l.starts_with("VerifyStart")),
+            "the reader belongs to somebody else: {:?}",
+            log.lines()
+        );
+    });
+}
+
+/// Waiting for the reader ends at once when the attempt is cancelled.
+#[test]
+fn waiting_for_a_reader_in_use_can_be_cancelled() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, _log) =
+            fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let _claimed = claimed_reader(&fprintd).await;
+        let cancel = Cancel::default();
+        cancel.cancel();
+        let start = Instant::now();
+        assert_eq!(run_method(&daemon, &cancel), MethodEnd::Cancelled);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+    });
+}
+
+/// Marks the fake reader as claimed by somebody else and returns the mark.
+async fn claimed_reader(fprintd: &zbus::Connection) -> Arc<Mutex<bool>> {
+    let device = fprintd
+        .object_server()
+        .interface::<_, Device>("/net/reactivated/Fprint/Device/0")
+        .await
+        .unwrap();
+    let claimed = device.get().await.claimed.clone();
+    *claimed.lock().unwrap() = true;
+    claimed
 }
