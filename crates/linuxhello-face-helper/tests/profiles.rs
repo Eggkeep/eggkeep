@@ -364,6 +364,22 @@ fn the_helper_profiles_deny_the_agents_state_the_bus_the_network_and_capabilitie
     }
 }
 
+/// The helper ends Howdy when the Agent leaves (#806). Its label is the profile's name, or that name
+/// stacked with `unconfined` where the kernel stacks the profile onto the service.
+#[test]
+fn the_helper_may_end_howdy_and_signal_nothing_else() {
+    for unit in [CHECK, ENROL] {
+        let rules = profile_rules(&unit);
+        let signals: Vec<&String> = rules.iter().filter(|r| r.contains("signal")).collect();
+        assert_eq!(
+            signals,
+            ["signal (send) set=(kill) peer=@{profile_name}{,//&unconfined},"],
+            "{}",
+            unit.profile
+        );
+    }
+}
+
 #[test]
 fn the_check_profile_writes_no_face_model() {
     let rules = profile_rules(&CHECK);
