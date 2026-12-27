@@ -711,6 +711,15 @@ pub const SIGNALS: &[SignalSpec] = &[
     },
 ];
 
+/// The word a person types in place of the PIN to be asked for the account password (ADR-0023, #805).
+pub const PASSWORD_WORD: &str = "password";
+
+/// Whether `typed` is [`PASSWORD_WORD`], in any case and with spaces around it. As a PIN it is refused.
+#[must_use]
+pub fn is_password_word(typed: &str) -> bool {
+    typed.trim().eq_ignore_ascii_case(PASSWORD_WORD)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

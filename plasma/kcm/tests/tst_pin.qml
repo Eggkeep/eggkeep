@@ -25,6 +25,12 @@ TestCase {
         compare(Pin.problem("246810", "246810", rules), "");
     }
 
+    function test_the_word_that_asks_for_the_password_cannot_be_a_pin() {
+        var anything = JSON.stringify({ min: 4, max: 64 });
+        verify(Pin.problem("Password", "Password", anything).indexOf("cannot be the word") > 0);
+        compare(Pin.problem("password1", "password1", anything), "");
+    }
+
     function test_an_emoji_in_a_pin_is_one_character() {
         var key = "\ud83d\udd11";
         compare(Pin.problem("1234" + key, "1234" + key, rules), "The new PIN is too short: it needs at least 6 characters.");

@@ -35,14 +35,14 @@ What it does **not** do yet: show its own prompt on the lock screen, which shows
 When you run `sudo`, the module asks the Agent to start the checks your policy allows. If the PIN is one of them you see:
 
 ```text
-PIN (or touch the fingerprint sensor and press Enter):
+PIN (or touch the fingerprint sensor and press Enter). To use your password, type "password":
 ```
 
 `sudo` puts a label of its own in square brackets in front of a question it does not recognise as a password question, so the line starts with `[sudo: ...]`.
 
-Type your PIN and press Enter, or touch the sensor and then press Enter on an empty line. **Type the PIN here, not your password:** a password counts as a wrong PIN. For your account password press Enter on an empty line. Where a sensor or a camera is in use, Linux Hello looks at it for three seconds and asks once more; press Enter again, and `sudo` asks for the password.
+Type your PIN and press Enter, or touch the sensor and then press Enter on an empty line. **Type the PIN here, not your password:** a password counts as a wrong PIN. For your account password, type the word `password` and press Enter. Where a sensor or a camera is in use, Linux Hello looks at it for three seconds and asks once more; press Enter again, and `sudo` asks for the password.
 
-The account password always stays available: whenever Linux Hello cannot answer (the Agent is stopped, no PIN is set, the TPM is locked), the module says "unavailable" and `sudo` asks for the password. A wrong PIN is different: it counts as a failed attempt and does not fall through to the password, so that guessing the PIN and then the password are not one attempt. `sudo` itself gives you three attempts and then says `sudo: maximum 3 incorrect authentication attempts`. After too many wrong PINs Linux Hello locks for some minutes; your password still works then. `sudo` hides the messages a PAM module shows (its `pam_silent` setting is on by default), so it says only "Authentication failed" after a wrong PIN, and `linuxhello-ctl status` tells you about a lockout.
+The account password always stays available: whenever Linux Hello cannot answer (the Agent is stopped, no PIN is set, the TPM is locked), the module says "unavailable" and `sudo` asks for the password. A wrong PIN is different: it counts as a failed attempt and does not fall through to the password, so that guessing the PIN and then the password are not one attempt. `sudo` itself gives you three attempts and then says `sudo: maximum 3 incorrect authentication attempts`. After too many wrong PINs the PIN is locked for some minutes, and `sudo` then asks for your password by itself.
 
 Where a screen does show a module's messages, as the lock screen and a console login do, Linux Hello first says what may stop it from signing you in. For example, "The TPM no longer holds the key that your PIN opens…" or "login cannot be unlocked with the configured methods." appear above the question. When the TPM no longer holds your key, a PIN cannot work, so Linux Hello does not ask for it: the fingerprint and the face still run where they are set up, and otherwise the account password is asked. After you sign in, it says whether your PIN expires soon or has expired. In `sudo` these lines are hidden like the others; `linuxhello-ctl status` shows the same sentences.
 
@@ -216,8 +216,8 @@ The question names the methods that run. While it waits for your PIN, the finger
 
 | Where | How | The question you should see |
 | :-- | :-- | :-- |
-| `sudo` | `sudo -k; sudo true` in a terminal | `PIN (or touch the fingerprint sensor and press Enter):` |
-| Text console | Ctrl+Alt+F3, then your user name | `PIN (or use the fingerprint sensor or the camera, then press Enter):` |
+| `sudo` | `sudo -k; sudo true` in a terminal | `PIN (or touch the fingerprint sensor and press Enter). To use your password, type "password":` |
+| Text console | Ctrl+Alt+F3, then your user name | `PIN (or use the fingerprint sensor or the camera, then press Enter). To use your password, type "password":` |
 | Lock screen | Meta+L, then the password field | the same, or Plasma's own text for it |
 
 For each place, try a finger that is enrolled, a finger that is not, your face, someone else's face or a covered camera, a wrong PIN, and an empty Enter. Note anything that feels wrong, even when it does what the list above says: this is the first time anyone uses these flows.
@@ -254,7 +254,7 @@ Answer 11 is Howdy's exit status for "no face matched in time"; answer 255 means
 - **"The fingerprint sensor is not available now. Use your PIN."** The reader worked at the start of this sign-in and then stopped. It may have been unplugged, or libfprint, the library that drives fingerprint readers, has switched it off for a while because it had listened for some minutes and must cool down. Type the PIN, and try the finger again later. The line comes only after you press Enter, because a program cannot add text while its question waits for an answer.
 - **The face never works, though `sudo howdy test` does.** On Ubuntu 26.04, with an Agent built before the fix of #420, the Agent's system call filter stops Howdy's Python. `sudo journalctl -k -b | grep 'syscall=237'` shows the kernel stopping it for `mbind`; install again from a current `main`.
 - **The fingerprint worked once and then is never offered again.** With an Agent built before the fix of #421, a finger that did not match left the reader taken. `sudo systemctl restart linuxhello-agent` frees it; install again from a current `main`.
-- **`sudo` asks only for the password.** Linux Hello was unavailable. On the text console and the lock screen the module says so first: "Linux Hello is not available. Use your account password." (`sudo` hides the module's messages.) `systemctl status linuxhello-agent linuxhello-tpm-provider` shows whether the services run; `journalctl -u linuxhello-agent -b` shows why not. No PIN set is also a reason.
+- **`sudo` asks only for the password.** Linux Hello was unavailable. On the text console and the lock screen the module says so first: "Linux Hello is not available. Use your account password." `systemctl status linuxhello-agent linuxhello-tpm-provider` shows whether the services run; `journalctl -u linuxhello-agent -b` shows why not. No PIN set is also a reason.
 - **The installer stops with "already loads pam_linuxhello.so from a line this script did not write".** That PAM file already holds Linux Hello's module, put there by something else, usually the `linuxhello` packages (`dpkg -l | grep linuxhello` shows them). With a second line the module would run twice: pressing Enter at "PIN:" would ask for the PIN again instead of the password. The installer stops before it changes anything. Remove the packages with `sudo apt remove libpam-linuxhello linuxhello`, or take the named line out of the file, and run the installer again.
 - **The Agent does not start.** Its unit checks that its AppArmor profile is in enforce mode: `sudo grep linuxhello /sys/kernel/security/apparmor/profiles`. Denials are in `sudo journalctl -k | grep DENIED`.
 - **Anything else.** Write down the command, what you saw, and the last lines of `journalctl -u linuxhello-agent -u linuxhello-tpm-provider -b`, and open an issue. Leave your PIN out of it.

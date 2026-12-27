@@ -2,7 +2,7 @@
 // Greetd object's properties hold in each. Used by demo/Demo.qml and tests/tst_greeter.qml.
 .pragma library
 
-var QUESTION = "PIN (or use the fingerprint sensor or the camera, then press Enter):";
+var QUESTION = "PIN (or use the fingerprint sensor or the camera, then press Enter). To use your password, type \"password\":";
 
 var STATES = [
     { name: "1 · The question", phase: "asking", question: QUESTION, lines: [] },
@@ -14,7 +14,7 @@ var STATES = [
     { name: "5 · Not recognised", phase: "asking", question: QUESTION,
       lines: [{ kind: "error", text: "Not recognised." }] },
     { name: "6 · Locked out", phase: "asking", question: QUESTION,
-      lines: [{ kind: "error", text: "Too many wrong PINs. Your PIN is locked for 12 minutes. Your account password still works." }] },
+      lines: [{ kind: "error", text: "Too many wrong PINs. Your PIN is locked for 12 minutes. Use your account password." }] },
     { name: "7 · Linux Hello unavailable", phase: "asking", question: "Password:", reachable: false, lines: [] },
     { name: "8 · A condition before sign-in", phase: "asking", question: QUESTION,
       lines: [{ kind: "error", text: "The TPM no longer holds the key that your PIN opens (it was cleared or replaced), so your PIN cannot be used until your enrolment is reset." }] },

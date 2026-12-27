@@ -42,6 +42,7 @@ function problem(newPin, again, rulesJson) {
     if (!r) return "";
     // Characters as the Agent counts them; Qt's Array.from would split an emoji in two.
     var length = [...newPin].length;
+    if (/^\s*password\s*$/i.test(newPin)) return "The new PIN cannot be the word \"password\": at a sign-in it asks for your account password.";
     if (length < r.min) return "The new PIN is too short: it needs at least " + r.min + " characters.";
     if (length > r.max) return "The new PIN is too long: it may have at most " + r.max + " characters.";
     for (var i = 0; i < (r.required || []).length; i++)

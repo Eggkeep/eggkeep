@@ -47,8 +47,8 @@ At the end a box asks where to use Linux Hello: for `sudo`, the lock screen and 
 
 The setup wizard opens at your next login and leads you through the PIN, a finger and your face; you can also open **Set up Linux Hello** from the application menu at once. From then on:
 
-- `sudo` and the Plasma lock screen ask for your PIN. Both also take your finger, and the lock screen your face. **Your account password still works: press Enter at the PIN.**
-- The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 shows no other text. Type your PIN there. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, press Enter in the empty field, once more three seconds later if you have a finger enrolled, and then type it.
+- `sudo` and the Plasma lock screen ask for your PIN. Both also take your finger, and the lock screen your face. **Your account password still works: type the word `password`, press Enter, and then type your password.** While the PIN is locked, they ask for your password by themselves.
+- The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 has no other text there. Type your PIN in it; a message above or below it says what else it takes. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, type the word `password` and press Enter, and then your password.
 - SDDM, the login screen of Kubuntu, takes your account password, your PIN or your finger in the one field it has. For the finger, press Enter in the empty field and then touch the reader. [What to know about SDDM](#what-to-know-about-sddm) has the details.
 - In a terminal that you open from Plasma's menu, `sudo` takes no finger while you are also signed in over the network (SSH), because Linux Hello cannot tell which of the two started it. The PIN works.
 - Passkeys work in your browser: [Try a passkey](prototype.md#try-a-passkey).
@@ -108,7 +108,7 @@ sudo linuxhello-greetd switch
 
 Nothing changes until you restart the computer.
 
-**Know another way in before you restart.** If the login screen does not work, press Ctrl+Alt+F3 for a text console and type your user name. It asks for your PIN; press Enter without one, and it asks for your account password. From there, or whenever you want your old login screen back:
+**Know another way in before you restart.** If the login screen does not work, press Ctrl+Alt+F3 for a text console and type your user name. It asks for your PIN; type the word `password` instead, and it asks for your account password. From there, or whenever you want your old login screen back:
 
 ```sh
 sudo linuxhello-greetd disable

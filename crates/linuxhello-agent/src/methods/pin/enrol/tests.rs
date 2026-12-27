@@ -466,3 +466,17 @@ fn a_lockout_started_by_a_wrong_pin_at_an_enrolment_counts_from_when_the_pin_arr
     assert!(s.lock.check(1000, 2_000).is_err(), "still locked at 2000");
     assert!(s.lock.check(1000, 2_200).is_ok(), "free again after 2100");
 }
+
+/// At a sign-in the word means "I want my account password" (#805), so as a PIN it would never work.
+#[test]
+fn the_word_that_switches_to_the_password_cannot_be_a_pin() {
+    let rules = with("digits", "allowed");
+    let rules = PinRules {
+        min_length: 4,
+        max_length: 64,
+        ..rules
+    };
+    assert!(!rules_ok(b"password", &rules));
+    assert!(!rules_ok(b"PassWord", &rules));
+    assert!(rules_ok(b"password1", &rules));
+}

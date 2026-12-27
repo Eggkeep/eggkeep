@@ -27,7 +27,9 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use linuxhello_dbus::{PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH};
+use linuxhello_dbus::{
+    is_password_word, PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH,
+};
 use zeroize::Zeroizing;
 
 use bus::{Bus, BusError};
@@ -633,10 +635,30 @@ fn question(methods: &[String], empty: bool) -> &'static str {
     let finger = methods.iter().any(|m| m == "fingerprint");
     let face = methods.iter().any(|m| m == "face");
     match (finger, face) {
-        (true, true) => "PIN (or use the fingerprint sensor or the camera, then press Enter): ",
-        (true, false) => "PIN (or touch the fingerprint sensor and press Enter): ",
-        (false, true) => "PIN (or look at the camera and press Enter): ",
-        (false, false) => "PIN: ",
+        (true, true) => {
+            "PIN (or use the fingerprint sensor or the camera, then press Enter). To use your password, type \"password\": "
+        },
+        (true, false) => {
+            "PIN (or touch the fingerprint sensor and press Enter). To use your password, type \"password\": "
+        },
+        (false, true) => {
+            "PIN (or look at the camera and press Enter). To use your password, type \"password\": "
+        },
+        (false, false) => "PIN (to use your password, type \"password\"): ",
+    }
+}
+
+/// What the lock screen takes while `methods` run, as a message: KDE's lock screen shows a module's
+/// messages, and its field always says "Password", whatever the module asks
+/// (`the_lock_screen_is_told_in_a_message_what_it_takes`, #805).
+fn lock_screen_line(methods: &[String]) -> &'static str {
+    let finger = methods.iter().any(|m| m == "fingerprint");
+    let face = methods.iter().any(|m| m == "face");
+    match (finger, face) {
+        (true, true) => "Type your PIN, or use the fingerprint sensor or the camera, and press Enter. To use your password instead, type: password",
+        (true, false) => "Type your PIN, or touch the fingerprint sensor, and press Enter. To use your password instead, type: password",
+        (false, true) => "Type your PIN, or look at the camera, and press Enter. To use your password instead, type: password",
+        (false, false) => "Type your PIN and press Enter. To use your password instead, type: password",
     }
 }
 
@@ -760,6 +782,11 @@ impl Attempt<'_> {
         let Some(pin) = self.conversation.secret(question(methods, empty > 0)) else {
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
         };
+        // Never sent and never counted as a PIN
+        // (`the_word_password_switches_to_the_password_and_is_not_sent_as_a_pin`, #805).
+        if is_password_word(&pin) {
+            return Ok(Asked::Over(Ended::With(Code::Unavailable)));
+        }
         let ended = self.catch_up()?;
         if pin.is_empty() {
             return Ok(if ended && empty == 0 {
@@ -949,7 +976,12 @@ impl Attempt<'_> {
                         let asked = match answer.take() {
                             Some(Answer::Pin(pin)) => self.send(&pin)?,
                             Some(Answer::Empty) => Asked::Empty,
-                            None => self.ask(&methods, empty)?,
+                            None => {
+                                if context == "unlock" && empty == 0 {
+                                    self.conversation.info(lock_screen_line(&methods));
+                                }
+                                self.ask(&methods, empty)?
+                            }
                         };
                         match asked {
                             Asked::Sent => pin_sent = true,
@@ -1004,10 +1036,11 @@ fn outcome(
         ("locked-out", _) => {
             let minutes = seconds.div_ceil(60).max(1);
             conversation.error(&format!(
-                "Too many wrong PINs. Your PIN is locked for {minutes} minute{}. Your account password still works.",
+                "Too many wrong PINs. Your PIN is locked for {minutes} minute{}. Use your account password.",
                 if minutes == 1 { "" } else { "s" }
             ));
-            Code::Denied
+            // No PIN is of use now, so the stack goes on to the password (ADR-0023, #805).
+            Code::Unavailable
         }
         // Nobody answered before the Agent's own deadline: no clear answer, so the password.
         ("failure", "timeout") | ("cancelled", _) => Code::Unavailable,

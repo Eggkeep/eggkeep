@@ -162,7 +162,10 @@ fn a_right_pin_is_announced_then_sent_on_the_socket_and_succeeds() {
         ]
     );
     assert_eq!(socket.sent, [b"2468".to_vec()]);
-    assert_eq!(person.asked, ["PIN: "]);
+    assert_eq!(
+        person.asked,
+        ["PIN (to use your password, type \"password\"): "]
+    );
     // The PIN is in no bus call.
     assert!(agent.calls.iter().all(|c| !c.contains("2468")));
 }
@@ -183,7 +186,7 @@ fn an_empty_answer_sends_no_pin_and_waits_for_the_result() {
     assert!(!agent.calls.iter().any(|c| c.starts_with("ExpectPin")));
     assert_eq!(
         person.asked,
-        ["PIN (or touch the fingerprint sensor and press Enter): "]
+        ["PIN (or touch the fingerprint sensor and press Enter). To use your password, type \"password\": "]
     );
     // With nothing but the PIN, an empty answer means the password: no waiting.
     let mut agent = Script {
@@ -240,8 +243,8 @@ fn every_result_maps_to_its_pam_code() {
         (
             result("locked-out", "", 61),
             Some("1"),
-            Code::Denied,
-            &["error: Too many wrong PINs. Your PIN is locked for 2 minutes. Your account password still works."],
+            Code::Unavailable,
+            &["error: Too many wrong PINs. Your PIN is locked for 2 minutes. Use your account password."],
         ),
         (
             result("failure", "timeout", 0),
@@ -833,7 +836,10 @@ fn a_failed_status_call_changes_nothing() {
         };
         assert_eq!(go(&mut agent, &mut socket, &mut person), Code::Success);
         assert!(person.shown.is_empty());
-        assert_eq!(person.asked, ["PIN: "]);
+        assert_eq!(
+            person.asked,
+            ["PIN (to use your password, type \"password\"): "]
+        );
         assert_eq!(
             agent.calls,
             [
@@ -1045,7 +1051,7 @@ fn the_second_question_says_how_to_use_the_password() {
     assert_eq!(
         person.asked,
         [
-            "PIN (or touch the fingerprint sensor and press Enter): ",
+            "PIN (or touch the fingerprint sensor and press Enter). To use your password, type \"password\": ",
             "PIN (or press Enter again to use your password): "
         ]
     );
@@ -1269,7 +1275,7 @@ fn a_pin_is_never_sent_to_two_attempts() {
 fn a_result_other_than_a_timeout_opens_no_new_attempt() {
     for (said, code) in [
         (result("success", "", 0), Code::Success),
-        (result("locked-out", "", 61), Code::Denied),
+        (result("locked-out", "", 61), Code::Unavailable),
         (result("cancelled", "", 0), Code::Unavailable),
         (Some(Signal::AgentLeft), Code::Unavailable),
     ] {
@@ -1441,10 +1447,11 @@ fn a_wrong_pin_ends_the_attempt_at_once() {
         assert_eq!(agent.signals.len(), 2, "no further signal is read");
     }
     let (code, person, _, _) = at_the_lock_screen(&["1111"], vec![pin_ended("locked-out", 61)]);
-    assert_eq!(code, Code::Denied);
+    // The PIN is of no use now, so the stack goes on to the password (#805).
+    assert_eq!(code, Code::Unavailable);
     assert_eq!(
         person.shown,
-        ["error: Too many wrong PINs. Your PIN is locked for 2 minutes. Your account password still works."]
+        ["error: Too many wrong PINs. Your PIN is locked for 2 minutes. Use your account password."]
     );
 }
 
@@ -1892,4 +1899,55 @@ fn sudo_hears_why_it_was_refused_also_when_it_asks_for_silence() {
         assert!(speaks(false, Some(context)), "{context}");
     }
     assert!(!speaks(true, None));
+}
+
+/// The way out when Linux Hello does not work for the person (#805): the word, not the password itself.
+#[test]
+fn the_word_password_switches_to_the_password_and_is_not_sent_as_a_pin() {
+    for word in ["password", "Password", " PASSWORD "] {
+        let (code, person, socket, _) = at_the_lock_screen(&[word], vec![None]);
+        assert_eq!(code, Code::Unavailable, "{word:?}");
+        assert_eq!(person.asked.len(), 1);
+        assert!(socket.sent.is_empty(), "no PIN was tried or counted");
+    }
+    // At the second question as well.
+    let (code, _, socket, _) = at_the_lock_screen(&["", "password"], vec![None, None]);
+    assert_eq!(code, Code::Unavailable);
+    assert!(socket.sent.is_empty());
+    // Anything else is a PIN.
+    let (_, _, socket, _) = at_the_lock_screen(&["password1"], vec![result("success", "", 0)]);
+    assert_eq!(socket.sent, [b"password1".to_vec()]);
+}
+
+/// KDE's lock screen shows a module's messages and never its questions, so what it takes is said in a
+/// message there, once.
+#[test]
+fn the_lock_screen_is_told_in_a_message_what_it_takes() {
+    let shown = |context: &str| {
+        let mut agent = Script {
+            signals: [active(&["face", "fingerprint", "pin"]), None, None].into(),
+            ..Script::default()
+        };
+        let mut person = Person {
+            answers: [Some(""), Some("")].into(),
+            ..Person::default()
+        };
+        let mut socket = Socket::default();
+        run(
+            &mut agent,
+            &mut socket,
+            &mut person,
+            "p1",
+            1000,
+            context,
+            &FAST,
+            Instant::now(),
+        );
+        person.shown
+    };
+    assert_eq!(
+        shown("unlock"),
+        ["info: Type your PIN, or use the fingerprint sensor or the camera, and press Enter. To use your password instead, type: password"]
+    );
+    assert!(shown("sudo").is_empty(), "the question says it there");
 }
