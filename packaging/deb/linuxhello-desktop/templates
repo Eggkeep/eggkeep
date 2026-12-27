@@ -1,0 +1,11 @@
+Template: linuxhello-desktop/use-for
+Type: multiselect
+Choices-C: ${values}
+Choices: ${names}
+Default: sudo, unlock, sddm
+Description: Use Linux Hello for:
+ Linux Hello can ask for your PIN, a fingerprint or your face instead of your
+ account password. The password keeps working everywhere.
+ .
+ Next step after this installation: choose your PIN. Open "Set up Linux Hello"
+ from the application menu, or log out and in again: then it opens by itself.

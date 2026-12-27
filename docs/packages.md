@@ -43,7 +43,9 @@ sudo apt install ./dist/deb/*.deb
 
 Build on the Ubuntu release you install on. The second line leaves out Linux Hello's own login screen; [below](#use-the-login-screen) is how to use it.
 
-That is all. The setup wizard opens at your next login and leads you through the PIN, a finger and your face; you can also open **Set up Linux Hello** from the application menu at once. From then on:
+At the end a box asks where to use Linux Hello: for `sudo`, the lock screen and the login screen. All are ticked. `sudo dpkg-reconfigure linuxhello-desktop` asks again. An installation without a person to ask turns all of them on.
+
+The setup wizard opens at your next login and leads you through the PIN, a finger and your face; you can also open **Set up Linux Hello** from the application menu at once. From then on:
 
 - `sudo` and the Plasma lock screen ask for your PIN. Both also take your finger, and the lock screen your face. **Your account password still works: press Enter at the PIN.**
 - The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 shows no other text. Type your PIN there. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, press Enter in the empty field, once more three seconds later if you have a finger enrolled, and then type it.

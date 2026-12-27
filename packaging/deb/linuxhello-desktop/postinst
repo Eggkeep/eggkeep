@@ -1,39 +1,96 @@
 #!/bin/sh
-# On the first installation: turns Linux Hello on for sudo and, where they are installed, the Plasma
-# lock screen and the login screen SDDM. Never on an upgrade, so that what the administrator turned off
+# On the first installation: asks in a dialog (debconf) where to use Linux Hello: sudo and, where they are
+# installed, the Plasma lock screen and the login screen SDDM. All are ticked, and without a person to ask
+# all are turned on. "dpkg-reconfigure linuxhello-desktop" asks again. Nothing is asked or changed on an upgrade, so that what the administrator turned off
 # stays off. The one exception is an upgrade from a version that could not do SDDM yet: there SDDM
 # follows sudo and the lock screen. A failure is said and is no failure of the installation: the
 # account password works as before.
 # The face is made ready where Howdy is installed. Howdy may also come later: dpkg then calls this script
 # with "triggered" (file triggers). linuxhello-face remembers what an administrator switched off.
+# What to do next is said by the trigger linuxhello-next-step, which dpkg runs when every package is set
+# up, so that it does not stand in the middle of other packages' lines (#774).
 set -e
 
 # The first version with "linuxhello-pam enable sddm" is newer than this one.
 before_sddm=0.0.0+git20261226220445
+
+next_step() {
+  line="**********************************************************************"
+  printf '\n%s\n\n' "$line"
+  if [ -c /dev/tpmrm0 ]; then
+    echo '  Linux Hello is installed. Next step: choose your PIN.'
+    echo
+    echo '  Open "Set up Linux Hello" from the application menu,'
+    echo '  or log out and in again: then it opens by itself.'
+    on=$(linuxhello-pam status | awk '$2 == "enabled" {
+      name = $1; if (name == "unlock") name = "the lock screen"; if (name == "sddm") name = "the login screen"
+      printf "%s%s", sep, name; sep = ", " }') || on=""
+    if [ -n "$on" ]; then printf '\n  Already turned on for: %s.\n' "$on"; fi
+  else
+    echo '  Linux Hello is installed, but cannot be used yet.'
+    echo
+    echo '  This computer shows no TPM 2.0, the chip that keeps your PIN.'
+    echo '  Look for "TPM" in the firmware settings and turn it on.'
+  fi
+  printf '\n%s\n\n' "$line"
+}
 
 sddm() {
   [ -e /etc/pam.d/sddm ] || return 0
   linuxhello-pam enable sddm || echo "linuxhello-desktop: SDDM stays as it was" >&2
 }
 
-if [ "$1" = configure ] && [ -z "$2" ]; then
-  linuxhello-pam enable sudo || echo "linuxhello-desktop: sudo stays as it was" >&2
+# Asks where to use Linux Hello, and turns it on there and off elsewhere.
+ask() {
+  values="sudo"; names="administrator commands (sudo)"
   if ls /usr/lib/*/libexec/kscreenlocker_greet >/dev/null 2>&1; then
-    linuxhello-pam enable unlock || echo "linuxhello-desktop: the lock screen stays as it was" >&2
+    values="$values, unlock"; names="$names, the lock screen"
   fi
-  sddm
-  if [ ! -c /dev/tpmrm0 ]; then
-    echo "linuxhello-desktop: this computer shows no TPM 2.0 (/dev/tpmrm0), so no PIN can be set. Look for it in the firmware settings." >&2
+  if [ -e /etc/pam.d/sddm ]; then values="$values, sddm"; names="$names, the login screen"; fi
+  db_subst linuxhello-desktop/use-for values "$values"
+  db_subst linuxhello-desktop/use-for names "$names"
+  # On a reconfiguration the ticks show what is on now, also after a change with linuxhello-pam.
+  if [ "$1" = again ]; then
+    db_set linuxhello-desktop/use-for "$(linuxhello-pam status | awk '$2 == "enabled" && $1 != "login" { printf "%s%s", sep, $1; sep = ", " }')"
   fi
-  echo "linuxhello-desktop: open \"Set up Linux Hello\" from the application menu to choose a PIN; it also opens at your next login."
+  db_input high linuxhello-desktop/use-for || true
+  db_go || true
+  db_get linuxhello-desktop/use-for
+  chosen=$RET
+  db_stop
+  for context in $(echo "$values" | tr -d ,); do
+    case ", $chosen, " in
+      *", $context, "*) linuxhello-pam enable "$context" || echo "linuxhello-desktop: $context stays as it was" >&2 ;;
+      *) linuxhello-pam disable "$context" || echo "linuxhello-desktop: $context stays as it was" >&2 ;;
+    esac
+  done
+}
+
+asked=no
+if [ "$1" = configure ] && { [ -z "$2" ] || [ -n "$DEBCONF_RECONFIGURE" ]; }; then
+  # From here on the output goes to stderr: debconf talks over stdout.
+  . /usr/share/debconf/confmodule
+  asked=yes
+fi
+
+if [ "$1" = configure ] && [ -n "$DEBCONF_RECONFIGURE" ]; then
+  ask again
+elif [ "$1" = configure ] && [ -z "$2" ]; then
+  ask first
+  dpkg-trigger --no-await linuxhello-next-step
 elif [ "$1" = configure ] && dpkg --compare-versions "$2" lt "$before_sddm"; then
   if linuxhello-pam status | grep -Eq '^(sudo|unlock) +enabled$'; then sddm; fi
 fi
 
-case "$1" in
-  configure|triggered)
-    linuxhello-face auto || echo "linuxhello-desktop: the face is not ready; linuxhello-face status says why" >&2
-    ;;
-esac
+# Not in the run that asked: linuxhello-face may call pam-auth-update, which uses debconf too, and the two would
+# wait for each other for ever. The trigger linuxhello-next-step does it then, in a run of its own.
+if [ "$1" = triggered ] || { [ "$1" = configure ] && [ $asked = no ]; }; then
+  linuxhello-face auto || echo "linuxhello-desktop: the face is not ready; linuxhello-face status says why" >&2
+fi
+
+# $2 of "triggered" is the list of triggers, separated by spaces.
+if [ "$1" = triggered ]; then
+  case " $2 " in *" linuxhello-next-step "*) next_step ;; esac
+fi
 
 exit 0

@@ -126,7 +126,9 @@ EOF
   for script in preinst postinst prerm postrm; do
     if [[ -f "$here/$pkg/$script" ]]; then install -m755 "$here/$pkg/$script" "$dir/DEBIAN/$script"; fi
   done
-  if [[ -f "$here/$pkg/triggers" ]]; then install -m644 "$here/$pkg/triggers" "$dir/DEBIAN/triggers"; fi
+  for file in triggers templates; do
+    if [[ -f "$here/$pkg/$file" ]]; then install -m644 "$here/$pkg/$file" "$dir/DEBIAN/$file"; fi
+  done
   # Every file under /etc is a conffile: dpkg keeps the administrator's changes on an upgrade.
   if [[ -d "$dir/etc" ]]; then
     (cd "$dir" && find etc -type f | sort | sed 's#^#/#') > "$dir/DEBIAN/conffiles"

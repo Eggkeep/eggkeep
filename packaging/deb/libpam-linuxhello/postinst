@@ -1,11 +1,18 @@
 #!/bin/sh
-# Says once, on the first install, how to turn Linux Hello on. Changes no PAM file.
+# Says once, on the first install, how to turn Linux Hello on. Changes no PAM file. Says nothing when
+# linuxhello-desktop comes with it, which turns Linux Hello on itself.
 set -e
 
+desktop() { dpkg-query -W -f='${db:Status-Status}' linuxhello-desktop 2>/dev/null | grep -qE '^(unpacked|half-configured|triggers|installed)'; }
+
 if [ "$1" = configure ] && [ -z "$2" ]; then
-  if ! grep -qsF "pam_linuxhello.so" /etc/pam.d/sudo /etc/pam.d/kde /etc/pam.d/login /etc/pam.d/sddm; then
-    echo "libpam-linuxhello: no PAM file uses Linux Hello yet. Turn it on with, for example:"
-    echo "  sudo linuxhello-pam enable sudo"
+  if ! grep -qsF "pam_linuxhello.so" /etc/pam.d/sudo /etc/pam.d/kde /etc/pam.d/login /etc/pam.d/sddm && ! desktop; then
+    line="**********************************************************************"
+    printf '\n%s\n\n' "$line"
+    echo '  Linux Hello is installed, but not turned on yet.'
+    echo
+    echo '  Next step, to use it for sudo:  sudo linuxhello-pam enable sudo'
+    printf '\n%s\n\n' "$line"
   fi
 fi
 
