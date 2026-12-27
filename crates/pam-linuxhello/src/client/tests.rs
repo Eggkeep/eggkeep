@@ -1919,6 +1919,84 @@ fn the_word_password_switches_to_the_password_and_is_not_sent_as_a_pin() {
     assert_eq!(socket.sent, [b"password1".to_vec()]);
 }
 
+/// KDE's lock screen empties its field only after an attempt that failed. So there the attempt that locks
+/// the PIN fails, and the next one asks for the password at once (#805).
+#[test]
+fn a_locked_pin_leads_to_the_password_with_an_empty_field_at_the_lock_screen() {
+    let attempt = |context: &str, status: Vec<(String, String, String)>| {
+        let mut agent = Script {
+            signals: [
+                active(&["fingerprint", "pin"]),
+                pin_ended("locked-out", 180),
+            ]
+            .into(),
+            status: [Some(status)].into(),
+            ..Script::default()
+        };
+        let mut person = Person {
+            answers: [Some("1111")].into(),
+            ..Person::default()
+        };
+        let mut socket = Socket {
+            accept: true,
+            ..Socket::default()
+        };
+        let code = run(
+            &mut agent,
+            &mut socket,
+            &mut person,
+            "p1",
+            1000,
+            context,
+            &FAST,
+            Instant::now(),
+        );
+        (code, person, agent)
+    };
+    assert_eq!(attempt("unlock", vec![]).0, Code::Denied);
+    assert_eq!(attempt("sudo", vec![]).0, Code::Unavailable);
+    let locked = condition("pin-locked", "warning", "Your PIN is locked for 3 minutes.");
+    for context in ["unlock", "sudo", "login"] {
+        let (code, person, agent) = attempt(context, vec![locked.clone()]);
+        assert_eq!(code, Code::Unavailable, "{context}");
+        assert!(person.asked.is_empty(), "{context}: no PIN is of use");
+        assert_eq!(
+            person.shown,
+            ["info: Your PIN is locked for 3 minutes. Use your account password."]
+        );
+        assert_eq!(agent.calls, ["OpenPrompt(p1,1000)", "ClosePrompt(p1)"]);
+    }
+}
+
+/// The word stays in the field of KDE's lock screen, and what is typed next is added to it.
+#[test]
+fn the_lock_screen_says_to_clear_the_word_before_the_password() {
+    let mut agent = Script {
+        signals: [active(&["pin"])].into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("password")].into(),
+        ..Person::default()
+    };
+    let mut socket = Socket::default();
+    let code = run(
+        &mut agent,
+        &mut socket,
+        &mut person,
+        "p1",
+        1000,
+        "unlock",
+        &FAST,
+        Instant::now(),
+    );
+    assert_eq!(code, Code::Unavailable);
+    assert_eq!(
+        person.shown.last().map(String::as_str),
+        Some("info: Now clear the field, type your account password and press Enter.")
+    );
+}
+
 /// KDE's lock screen shows a module's messages and never its questions, so what it takes is said in a
 /// message there, once.
 #[test]

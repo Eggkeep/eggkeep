@@ -27,6 +27,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use linuxhello_dbus::status::PIN_LOCKED;
 use linuxhello_dbus::{
     is_password_word, PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH,
 };
@@ -48,6 +49,12 @@ const REPLY_ACCEPTED: u8 = 0;
 /// The line shown when Linux Hello cannot answer because the bus or the Agent failed, so that the
 /// person knows the account password comes next (`an_unreachable_agent_is_announced`).
 pub const UNAVAILABLE_LINE: &str = "Linux Hello is not available. Use your account password.";
+
+/// The context of KDE's lock screen.
+const LOCK_SCREEN: &str = "unlock";
+
+/// What the lock screen says after the word "password", which stays in its field.
+const CLEAR_FIELD_LINE: &str = "Now clear the field, type your account password and press Enter.";
 
 /// What the person is told when the fingerprint reader the question named cannot be used any more and
 /// the PIN still can: it was unplugged, or libfprint switched it off for a while to let it cool down
@@ -556,12 +563,17 @@ pub fn run(
             conversation.info(UNAVAILABLE_LINE);
             return Code::Unavailable;
         }
-        tell(agent, conversation, &prompt, context, &mut told);
+        if tell(agent, conversation, &prompt, context, &mut told) {
+            // (`a_locked_pin_leads_to_the_password_with_an_empty_field_at_the_lock_screen`, #805).
+            let _ = agent.call("ClosePrompt", &[Arg::Str(&prompt)]);
+            return Code::Unavailable;
+        }
         let attempt = Attempt {
             agent: &mut *agent,
             pins: &mut *pins,
             conversation: &mut *conversation,
             prompt: &prompt,
+            context,
             limits,
             end: start + limits.total,
             came: VecDeque::new(),
@@ -604,13 +616,19 @@ fn tell(
     prompt: &str,
     context: &str,
     told: &mut Vec<String>,
-) {
+) -> bool {
     let Ok(conditions) = agent.conditions(prompt, context) else {
-        return;
+        return false;
     };
+    let mut pin_locked = false;
     for (code, severity, sentence) in conditions {
         if told.len() >= MAX_CONDITIONS {
-            return;
+            return pin_locked;
+        }
+        if code == PIN_LOCKED {
+            pin_locked = true;
+            conversation.info(&format!("{sentence} Use your account password."));
+            continue;
         }
         if told.contains(&code) {
             continue;
@@ -622,6 +640,7 @@ fn tell(
         }
         told.push(code);
     }
+    pin_locked
 }
 
 /// The question for the PIN when `methods` run (ADR-0023, amendment of 2026-11-21, point 3). After an
@@ -713,6 +732,8 @@ struct Attempt<'a> {
     conversation: &'a mut dyn Conversation,
     /// The prompt's id.
     prompt: &'a str,
+    /// What the person signs in to.
+    context: &'a str,
     /// The limits.
     limits: &'a Limits,
     /// When the attempt must be over.
@@ -785,6 +806,9 @@ impl Attempt<'_> {
         // Never sent and never counted as a PIN
         // (`the_word_password_switches_to_the_password_and_is_not_sent_as_a_pin`, #805).
         if is_password_word(&pin) {
+            if self.context == LOCK_SCREEN {
+                self.conversation.info(CLEAR_FIELD_LINE);
+            }
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
         }
         let ended = self.catch_up()?;
@@ -914,6 +938,7 @@ impl Attempt<'_> {
                         &reason,
                         seconds,
                         pin_sent,
+                        context,
                         self.conversation,
                     )))
                 }
@@ -924,6 +949,7 @@ impl Attempt<'_> {
                         "",
                         seconds,
                         true,
+                        context,
                         self.conversation,
                     )))
                 }
@@ -977,7 +1003,7 @@ impl Attempt<'_> {
                             Some(Answer::Pin(pin)) => self.send(&pin)?,
                             Some(Answer::Empty) => Asked::Empty,
                             None => {
-                                if context == "unlock" && empty == 0 {
+                                if context == LOCK_SCREEN && empty == 0 {
                                     self.conversation.info(lock_screen_line(&methods));
                                 }
                                 self.ask(&methods, empty)?
@@ -1029,6 +1055,7 @@ fn outcome(
     reason: &str,
     seconds: u32,
     pin_sent: bool,
+    context: &str,
     conversation: &mut dyn Conversation,
 ) -> Code {
     match (result, reason) {
@@ -1039,8 +1066,14 @@ fn outcome(
                 "Too many wrong PINs. Your PIN is locked for {minutes} minute{}. Use your account password.",
                 if minutes == 1 { "" } else { "s" }
             ));
-            // No PIN is of use now, so the stack goes on to the password (ADR-0023, #805).
-            Code::Unavailable
+            // No PIN is of use now, so the stack goes on to the password (ADR-0023, #805). KDE's lock
+            // screen would add the password to the PIN that is still in its field: it empties the field
+            // when the attempt fails, and the next attempt goes to the password.
+            if context == LOCK_SCREEN {
+                Code::Denied
+            } else {
+                Code::Unavailable
+            }
         }
         // Nobody answered before the Agent's own deadline: no clear answer, so the password.
         ("failure", "timeout") | ("cancelled", _) => Code::Unavailable,
