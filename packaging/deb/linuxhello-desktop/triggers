@@ -1,0 +1,4 @@
+# Howdy, which recognises the face, is installed from outside Ubuntu and may come after Linux Hello: the
+# postinst then makes the face ready (linuxhello-face auto, #773).
+interest-noawait /lib/security/howdy
+interest-noawait /usr/lib/security/howdy

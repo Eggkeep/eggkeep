@@ -5,6 +5,10 @@
 //! `linuxhello-face-enrol@.service`) in the role `enrol`. The connection is its standard input and
 //! output; see the library for the exchange and what it refuses.
 //!
+//! With the arguments `infrared <device>` it serves nobody: it only says with its exit code whether that
+//! camera is an infrared one. `linuxhello-face`, the command that sets the face up, asks it, so that
+//! choosing a camera and signing in use the same rule.
+//!
 //! Like the Agent and the TPM provider, it marks itself not dumpable and refuses to run unless the
 //! AppArmor profile of its role enforces it (AGENTS.md invariant 3), before it reads anything:
 //! `linuxhello-face-helper` for `check`, `linuxhello-face-enrol` for `enrol`, which alone may write
@@ -16,9 +20,10 @@
 
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::ExitCode;
 
-use linuxhello_face_helper::{serve, Howdy, Outcome, Role};
+use linuxhello_face_helper::{camera_formats, is_infrared, serve, FormatsOf, Howdy, Outcome, Role};
 
 /// The role the unit asks for: its only argument, `enrol`, or none for `check`. Anything else is
 /// refused, so a mistyped unit does not serve a role by accident.
@@ -27,6 +32,24 @@ fn role_of(arguments: &[String]) -> Option<Role> {
         [] => Some(Role::Check),
         [word] if word == "enrol" => Some(Role::Enrol),
         _ => None,
+    }
+}
+
+/// The camera to judge, for the arguments `infrared <device>`; `None` for any others.
+fn camera_of(arguments: &[String]) -> Option<&Path> {
+    match arguments {
+        [word, device] if word == "infrared" => Some(Path::new(device)),
+        _ => None,
+    }
+}
+
+/// What `infrared <device>` answers: 0 when the camera counts as infrared, 1 when it does not, 2 when
+/// it cannot be asked (`a_camera_is_judged_by_its_formats`).
+fn judge(device: &Path, formats_of: FormatsOf) -> u8 {
+    match formats_of(device) {
+        Ok(formats) if is_infrared(&formats) => 0,
+        Ok(_) => 1,
+        Err(_) => 2,
     }
 }
 
@@ -97,6 +120,15 @@ fn connection() -> Result<UnixStream, String> {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(device) = camera_of(&arguments) {
+        return match guard(profile_of(Role::Check)) {
+            Ok(()) => ExitCode::from(judge(device, camera_formats)),
+            Err(reason) => {
+                eprintln!("linuxhello-face-helper: {reason}");
+                ExitCode::from(3)
+            }
+        };
+    }
     let Some(role) = role_of(&arguments) else {
         eprintln!("linuxhello-face-helper: refusing to run: unknown arguments {arguments:?}");
         return ExitCode::FAILURE;
@@ -126,7 +158,33 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{enforced, profile_of, role_of, Role};
+    use super::{camera_of, enforced, judge, profile_of, role_of, Role};
+    use std::path::Path;
+
+    #[test]
+    fn a_camera_is_judged_by_its_formats() {
+        let camera = Path::new("/dev/video0");
+        assert_eq!(judge(camera, |_| Ok(vec![u32::from_le_bytes(*b"GREY")])), 0);
+        assert_eq!(judge(camera, |_| Ok(vec![u32::from_le_bytes(*b"YUYV")])), 1);
+        assert_eq!(judge(camera, |_| Ok(vec![])), 1);
+        assert_eq!(
+            judge(camera, |_| Err(std::io::Error::other("not a camera"))),
+            2
+        );
+    }
+
+    #[test]
+    fn only_the_word_infrared_and_one_device_ask_about_a_camera() {
+        let words = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            camera_of(&words(&["infrared", "/dev/video2"])),
+            Some(Path::new("/dev/video2"))
+        );
+        for other in [&[][..], &["infrared"], &["enrol"], &["infrared", "a", "b"]] {
+            assert_eq!(camera_of(&words(other)), None, "{other:?}");
+        }
+        assert_eq!(role_of(&words(&["infrared", "/dev/video2"])), None);
+    }
 
     #[test]
     fn only_the_roles_profile_in_enforce_mode_counts() {

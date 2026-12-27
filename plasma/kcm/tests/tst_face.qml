@@ -6,7 +6,14 @@ import "../ui/face.js" as Face
 TestCase {
     name: "Face"
 
-    function test_the_sheet_is_hidden_where_howdy_cannot_be_reached() {
+    function test_without_howdy_the_sheet_says_what_is_missing() {
+        verify(Face.unavailable("null"));
+        verify(!Face.unavailable(""));
+        verify(!Face.unavailable('{"has":false}'));
+        verify(Face.unavailableText().indexOf("Howdy") > 0);
+    }
+
+    function test_the_face_is_unknown_where_howdy_cannot_be_reached() {
         compare(Face.hasFace("null"), null);
         compare(Face.hasFace(""), null);
         compare(Face.stateText("null"), "");

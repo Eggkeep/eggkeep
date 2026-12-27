@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# linuxhello-face: makes Linux Hello's face sign-in ready on a computer that has Howdy, the program that
+# recognises a face with an infrared camera, or takes it away again. Installed as /usr/sbin/linuxhello-face
+# by the package linuxhello. The package linuxhello-desktop runs it by itself (#773).
+#
+#   linuxhello-face enable    choose the infrared camera, let Howdy fetch its face-recognition data if it
+#                             has none, let only Linux Hello ask for the face, and switch Linux Hello's
+#                             face service on
+#   linuxhello-face disable   switch the face service off; it stays off until the next enable
+#   linuxhello-face status    show what is there and what is missing
+#
+# Each person records their face afterwards, on Linux Hello's page in System Settings.
+#
+# Two more commands are for the packages: "auto" is enable, unless Howdy is missing or an administrator
+# switched the face off; "restore" gives Howdy its own place in the sign-in files back.
+#
+# What enable changes outside Linux Hello: "device_path" in Howdy's settings, only when Howdy has no
+# camera yet; and Howdy's own entry in the sign-in files, which its package adds to every program that
+# signs a person in. With it there, Howdy would sign people in by itself, whatever Linux Hello's policy
+# says about the face. pam-auth-update, Ubuntu's tool for those files, takes it out and puts it back.
+set -euo pipefail
+
+# Tests point these at a directory of their own.
+ROOT=${LH_FACE_ROOT:-}
+STATE=$ROOT/var/lib/linuxhello-face
+HELPER=${LH_FACE_HELPER:-/usr/libexec/linuxhello/linuxhello-face-helper}
+SOCKETS=(linuxhello-face.socket linuxhello-face-enrol.socket)
+
+die() { echo "linuxhello-face: $*" >&2; exit 1; }
+say() { echo "linuxhello-face: $*"; }
+usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; }
+
+howdy_installed() { [[ -f $ROOT/lib/security/howdy/compare.py || -f $ROOT/usr/lib/security/howdy/compare.py ]]; }
+
+# Howdy's settings: Howdy 2 keeps them next to its scripts, Howdy 3 in /etc/howdy. The face helper
+# looks in the same order.
+settings_file() {
+  local file
+  for file in "$ROOT/lib/security/howdy/config.ini" "$ROOT/etc/howdy/config.ini"; do
+    if [[ -f $file ]]; then echo "$file"; return 0; fi
+  done
+  return 1
+}
+
+# The camera in Howdy's settings $1, or nothing when none is set ("none" is Howdy's own word for that).
+camera_set() {
+  awk '/^\[/ { video = ($0 ~ /^\[video\]/) }
+       video && /^[ \t]*device_path[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t]+$/, ""); if ($0 ~ /^\//) print; exit }' "$1"
+}
+
+# 0 when the camera $1 delivers the greyscale pictures of an infrared camera, 1 when it does not, other
+# numbers when it cannot be asked. The face helper asks, so that this and a sign-in use the same rule.
+infrared() { "$HELPER" infrared "$1" 2>/dev/null; }
+
+# The first infrared camera, by a name that stays the same when another camera is plugged in, if it has one.
+find_camera() {
+  local camera name
+  for camera in "$ROOT"/dev/video*; do
+    [[ -e $camera ]] || continue
+    infrared "$camera" || continue
+    for name in "$ROOT"/dev/v4l/by-path/*; do
+      if [[ -e $name && $(readlink -f "$name") == "$(readlink -f "$camera")" ]]; then echo "$name"; return 0; fi
+    done
+    echo "$camera"; return 0
+  done
+  return 1
+}
+
+# Writes the camera $2 into Howdy's settings $1 and changes no other line.
+set_camera() {
+  local tmp
+  tmp=$(mktemp "$1.XXXXXX")
+  awk -v camera="$2" '/^\[/ { video = ($0 ~ /^\[video\]/) }
+    video && !done && /^[ \t]*device_path[ \t]*=/ { print "device_path = " camera; done = 1; next }
+    { print } END { exit !done }' "$1" > "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod --reference="$1" "$tmp"
+  mv "$tmp" "$1"
+}
+
+# The folder of Howdy's face-recognition data, next to its settings $1. Howdy 3.0.2 does not fetch the data
+# when it is first installed, and can neither record nor recognise a face without them.
+data_missing() {
+  local data
+  data="$(dirname "$1")/dlib-data"
+  [[ -f $data/install.sh ]] || return 1
+  [[ ! -s $data/shape_predictor_5_face_landmarks.dat || ! -s $data/dlib_face_recognition_resnet_model_v1.dat ]]
+}
+
+# Runs Howdy's own script for them. It downloads about 25 MB from the dlib project on GitHub.
+fetch_data() {
+  local data
+  data="$(dirname "$1")/dlib-data"
+  say "Howdy fetches its face-recognition data from github.com/davisking/dlib-models"
+  (cd "$data" && timeout 600 bash ./install.sh) >/dev/null 2>&1 || true
+  if data_missing "$1"; then
+    say "the data could not be fetched, so no face can be recorded yet. With a network connection, run: sudo linuxhello-face enable" >&2
+  else
+    chmod 644 "$data"/*.dat
+  fi
+}
+
+howdy_signs_in_itself() { grep -qs '^[^#]*pam_howdy' "$ROOT/etc/pam.d/common-auth"; }
+service_on() { systemctl is-enabled --quiet "${SOCKETS[0]}" 2>/dev/null; }
+
+enable_face() {
+  local settings camera
+  howdy_installed || die "Howdy is not installed. Install its package first; docs/packages.md says how."
+  settings=$(settings_file) || die "Howdy's settings (config.ini) are missing: install Howdy again"
+  camera=$(camera_set "$settings")
+  if [[ -z $camera ]]; then
+    if camera=$(find_camera); then
+      set_camera "$settings" "$camera" || die "$settings has no line device_path in its section [video]"
+      say "the infrared camera is $camera"
+    else
+      say "no infrared camera was found. The face stays unavailable until \"device_path\" in $settings names one." >&2
+    fi
+  fi
+  if data_missing "$settings"; then fetch_data "$settings"; fi
+  mkdir -p "$STATE"
+  if howdy_signs_in_itself; then
+    : > "$STATE/howdy-signed-in-itself"
+    DEBIAN_FRONTEND=noninteractive pam-auth-update --disable howdy || true
+    if howdy_signs_in_itself; then
+      say "Howdy still signs people in by itself, whatever Linux Hello's policy says: take the line with pam_howdy out of /etc/pam.d/common-auth" >&2
+    else
+      say "only Linux Hello asks for the face now"
+    fi
+  fi
+  rm -f "$STATE/off"
+  : > "$STATE/set-up"
+  systemctl enable --now "${SOCKETS[@]}" >/dev/null 2>&1 || die "the face service did not start: systemctl status ${SOCKETS[0]}"
+  if [[ -n $(camera_set "$settings") ]] && ! data_missing "$settings"; then
+    say "face sign-in is ready. Record your face in System Settings, Linux Hello."
+  fi
+}
+
+disable_face() {
+  systemctl disable --now "${SOCKETS[@]}" >/dev/null 2>&1 || true
+  mkdir -p "$STATE"
+  : > "$STATE/off"
+  say "face sign-in is off. The recorded faces stay."
+}
+
+# Gives Howdy its place in the sign-in files back, if enable took it.
+restore_howdy() {
+  [[ -f $STATE/howdy-signed-in-itself ]] || return 0
+  if [[ -f $ROOT/usr/share/pam-configs/howdy ]] && howdy_installed; then
+    DEBIAN_FRONTEND=noninteractive pam-auth-update --enable howdy || true
+    say "Howdy signs people in by itself again, as before Linux Hello"
+  fi
+  rm -f "$STATE/howdy-signed-in-itself"
+}
+
+auto_face() {
+  howdy_installed || return 0
+  [[ ! -f $STATE/off ]] || return 0
+  # Set up before and switched off since with systemctl: that was an administrator too.
+  if [[ -f $STATE/set-up ]] && ! service_on; then return 0; fi
+  enable_face
+}
+
+show_status() {
+  local settings camera state=0
+  if ! howdy_installed; then echo "Howdy          not installed: Linux Hello needs it to recognise a face"; return 0; fi
+  echo "Howdy          installed"
+  if settings=$(settings_file); then camera=$(camera_set "$settings"); else camera=; fi
+  if [[ -z $camera ]]; then echo "camera         none chosen"
+  else
+    infrared "$camera" || state=$?
+    case $state in
+      0) echo "camera         $camera, infrared" ;;
+      1) echo "camera         $camera, not infrared: Linux Hello does not use it unless the policy allows it" ;;
+      *) echo "camera         $camera, cannot be read$([[ $EUID -eq 0 ]] || echo " by you: try sudo linuxhello-face status")" ;;
+    esac
+  fi
+  if [[ -n $settings ]] && data_missing "$settings"; then echo "face data      missing: run sudo linuxhello-face enable"; else echo "face data      there"; fi
+  if howdy_signs_in_itself; then echo "sign-in files  Howdy also signs people in by itself"; else echo "sign-in files  only Linux Hello asks for the face"; fi
+  if service_on; then echo "face service   on"; else echo "face service   off"; fi
+}
+
+[[ $# -eq 1 ]] || { usage; exit 2; }
+case "$1" in
+  enable|disable|auto|restore) [[ $EUID -eq 0 || -n $ROOT ]] || die "run as root (sudo linuxhello-face $1)" ;;
+esac
+case "$1" in
+  enable) enable_face ;;
+  disable) disable_face ;;
+  auto) auto_face ;;
+  restore) restore_howdy ;;
+  status) show_status ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac

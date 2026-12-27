@@ -1,8 +1,8 @@
 #!/bin/sh
 # Sets up the Linux Hello services after the files are in place: the system users, the AppArmor
 # profiles (the Agent refuses to start unless its profile is enforced), the bus and polkit, then
-# enables and (re)starts the Agent and the provider. The face method stays off until an administrator
-# enables linuxhello-face.socket and linuxhello-face-enrol.socket.
+# enables and (re)starts the Agent and the provider. The face method stays off until
+# linuxhello-face enable, which linuxhello-desktop runs where Howdy is installed (#773).
 set -e
 
 if [ "$1" = configure ]; then

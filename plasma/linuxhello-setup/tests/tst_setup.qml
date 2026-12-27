@@ -118,6 +118,13 @@ TestCase {
             compare(part(setup, name).echoMode, TextInput.Password, name);
     }
 
+    function test_without_howdy_the_last_step_says_what_the_face_needs() {
+        var setup = show({ pinJson: '{"set":true}' }, "done");
+        verify(part(setup, "no-face").visible);
+        verify(part(setup, "no-face").text.indexOf("Howdy") > 0);
+        verify(part(setup, "no-face").text.indexOf("open this window again") > 0);
+    }
+
     function test_a_finger_and_the_face_can_be_skipped() {
         var setup = show({ pinJson: '{"set":true}', fingersJson: "[]", faceJson: '{"has":false}' }, "finger");
         compare(part(setup, "next").text, "Skip");
@@ -127,6 +134,7 @@ TestCase {
         setup.goOn();
         compare(setup.step, "done");
         compare(part(setup, "summary").text, "Your PIN is set up.");
+        verify(!part(setup, "no-face").visible);
     }
 
     function test_nobody_leaves_a_step_while_something_is_recorded() {

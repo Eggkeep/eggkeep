@@ -17,7 +17,7 @@ if [ "$1" = purge ]; then
   for unit in linuxhello-agent.service linuxhello-tpm-provider.service; do
     deb-systemd-helper purge "$unit" >/dev/null || true
   done
-  rm -rf /var/lib/linuxhello
+  rm -rf /var/lib/linuxhello /var/lib/linuxhello-face
 fi
 
 exit 0
