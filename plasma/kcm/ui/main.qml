@@ -50,7 +50,7 @@ KCM.SimpleKCM {
         Kirigami.Heading { text: "Passkeys you can copy"; level: 3; visible: passkeyFile.visible }
         PasskeyFileSection { id: passkeyFile; Layout.fillWidth: true; settings: settings; visible: link.reachable && Pin.isSet(settings.pinJson) === true }
         Kirigami.Heading { text: "Fingers"; level: 3; visible: link.reachable && fingers.visible }
-        FingerprintSection { id: fingers; Layout.fillWidth: true; settings: settings; visible: link.reachable && enrolled !== null }
+        FingerprintSection { id: fingers; Layout.fillWidth: true; settings: settings; visible: link.reachable && (enrolled !== null || unavailable) }
         Kirigami.Heading { text: "Face"; level: 3; visible: link.reachable && face.visible }
         FaceSection { id: face; Layout.fillWidth: true; settings: settings; visible: link.reachable && (hasFace !== null || unavailable) }
         Kirigami.Heading { text: "Where each method works"; level: 3; visible: link.reachable }

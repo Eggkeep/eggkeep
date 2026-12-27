@@ -39,6 +39,32 @@ TestCase {
         compare(t[0].methods.fingerprint, true);
     }
 
+    function test_a_method_this_computer_does_not_have_is_not_offered() {
+        compare(Methods.offered("null", "null").join(","), "pin");
+        compare(Methods.offered("[]", "null").join(","), "pin,fingerprint");
+        compare(Methods.offered("null", '{"has":false}').join(","), "pin,face");
+    }
+
+    function test_every_method_is_offered_until_the_agent_answered() {
+        compare(Methods.offered("", "").join(","), "pin,fingerprint,face");
+    }
+
+    function test_a_method_that_is_not_offered_stays_as_it_was_in_the_policy() {
+        compare(Methods.offered("[]", "null").indexOf("face"), -1);
+        var out = Methods.toggled("", policy, "login", "fingerprint", false);
+        compare(out, '[context.login]\nmethods = ["pin", "face"]\n');
+    }
+
+    function test_a_passkey_never_accepts_the_face_and_the_page_says_so() {
+        var on = JSON.stringify({ toml: 'context.session.methods = ["pin", "fingerprint", "face"]\n', managed: [] });
+        var off = JSON.stringify({ toml: 'context.session.methods = ["pin", "fingerprint"]\n', managed: [] });
+        var all = ["pin", "fingerprint", "face"];
+        verify(Methods.passkeyNote(on, all).indexOf("never accepts your face") > 0);
+        compare(Methods.passkeyNote(off, all), "", "the face is off for passkeys");
+        compare(Methods.passkeyNote(on, ["pin", "fingerprint"]), "", "no face column to explain");
+        compare(Methods.passkeyNote("null", all), "");
+    }
+
     function test_each_save_ending_has_its_own_words() {
         compare(Methods.saveResultText(""), "");
         compare(Methods.saveResultText("saving"), "Saving…");

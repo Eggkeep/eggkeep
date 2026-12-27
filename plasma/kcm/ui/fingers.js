@@ -15,10 +15,22 @@ function fingerWords(name) {
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-// The enrolled fingers from fingersJson; null when the Agent cannot say (no reader or no fprintd),
-// and the section is then hidden.
+// The enrolled fingers from fingersJson; null when the Agent cannot say (no reader or no fprintd);
+// the section then says what is missing.
 function enrolled(fingersJson) {
     try { var f = JSON.parse(fingersJson); return Array.isArray(f) ? f : null; } catch (e) { return null; }
+}
+
+// Whether the Agent answered that it cannot reach a fingerprint reader: fingersJson is then "null".
+// It is empty until the first answer, and nothing is said before that.
+function unavailable(fingersJson) {
+    return fingersJson === "null";
+}
+
+// Why no finger can be recorded on this computer, and what to do about it. The Agent does not tell
+// a missing reader from a missing fprintd, so the words name both.
+function unavailableText() {
+    return "Linux Hello cannot use your fingers on this computer. It needs a fingerprint reader and fprintd, the service that reads it. If this computer has a reader, check that fprintd is installed and supports the reader; then open this page again.";
 }
 
 // The fingers that can still be added, in fprintd's order.

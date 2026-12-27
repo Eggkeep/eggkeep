@@ -32,6 +32,24 @@ function table(policyJson) {
     });
 }
 
+// The methods the table offers on this computer: the PIN always, the fingerprint and the face unless
+// the Agent answered "null", which means that it cannot reach a reader or Howdy. Before the first
+// answer the texts are empty and every method is offered. This decides only what is shown: a method
+// left out here stays in the policy as it was.
+function offered(fingersJson, faceJson) {
+    return METHODS.filter(function (m) {
+        return !(m === "fingerprint" && fingersJson === "null") && !(m === "face" && faceJson === "null");
+    });
+}
+
+// What the face is worth for a passkey (P-77), said only where the table shows the face as on for
+// passkeys; otherwise empty.
+function passkeyNote(policyJson, offeredMethods) {
+    var session = table(policyJson).filter(function (r) { return r.context === "session"; })[0];
+    if (!session || !session.methods.face || offeredMethods.indexOf("face") < 0) return "";
+    return "A passkey never accepts your face: it asks for your PIN or a finger, also when the face is on here.";
+}
+
 // The person's layer `text` with the methods of `context` set to `list`, every other line kept.
 function withMethods(text, context, list) {
     var line = "methods = [" + list.map(function (m) { return "\"" + m + "\""; }).join(", ") + "]";
