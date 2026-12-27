@@ -58,7 +58,7 @@ Keep a terminal open with `sudo -s` until you have seen `sudo -k; sudo true` wor
 
 ## Turn parts on and off
 
-`linuxhello-pam status` shows where Linux Hello is on. `sudo linuxhello-pam disable sudo` turns it off for `sudo`; `unlock` is the lock screen, `sddm` the login screen SDDM and `login` the text console, and `enable` turns them on. An upgrade does not turn on again what you turned off. An upgrade from a version that did not know SDDM turns Linux Hello on there if it is on for `sudo` or the lock screen.
+`linuxhello-pam status` shows where Linux Hello is on. `sudo linuxhello-pam disable sudo` turns it off for `sudo` and `sudo -i`; `unlock` is the lock screen, `sddm` the login screen SDDM and `login` the text console, and `enable` turns them on. An upgrade does not turn on again what you turned off. An upgrade from a version that did not know SDDM turns Linux Hello on there if it is on for `sudo` or the lock screen.
 
 If you install the packages without `linuxhello-desktop`, nothing about how you sign in changes until you turn it on this way.
 

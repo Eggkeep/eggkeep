@@ -8,7 +8,8 @@
 #   linuxhello-pam disable --all                       remove it from every file that has it
 #   linuxhello-pam status                              show which files have it
 #
-# The contexts are the ones the Agent knows (ADR-0023): sudo is /etc/pam.d/sudo; unlock is the
+# The contexts are the ones the Agent knows (ADR-0023): sudo is /etc/pam.d/sudo and,
+# where there is one, /etc/pam.d/sudo-i, which "sudo -i" uses; unlock is the
 # Plasma lock screen's /etc/pam.d/kde; login is the text console's /etc/pam.d/login, which greetd's
 # PAM file includes on Ubuntu; sddm is SDDM's /etc/pam.d/sddm, which uses the Agent's context login.
 #
@@ -55,9 +56,19 @@ file_of() {
 # Puts $2 in place of the file $1 in one step, with the mode a PAM file has.
 replace() { chmod 644 "$2"; mv "$2" "$1"; }
 
+# The files of context $1 besides its main one: people take "sudo -i" for the same as "sudo".
+more_files() {
+  if [[ $1 == sudo && -f $PAMDIR/sudo-i ]]; then echo "$PAMDIR/sudo-i"; fi
+}
+
 enable_context() {
-  local file tmp line status=0
-  file=$(file_of "$1")
+  local file
+  for file in "$(file_of "$1")" $(more_files "$1"); do enable_file "$1" "$file"; done
+}
+
+# Adds the line of context $1 to its file $2.
+enable_file() {
+  local file=$2 tmp line status=0
   if [[ $1 == unlock ]]; then
     lock_screen_prepare_kde || die "no PAM service kde: is Plasma's lock screen installed?"
   fi
@@ -106,9 +117,11 @@ case "$command" in
     ;;
   disable)
     if [[ $1 == --all ]]; then
-      for file in sudo kde login greetd sddm; do disable_file "$PAMDIR/$file"; done
+      for file in sudo sudo-i kde login greetd sddm; do disable_file "$PAMDIR/$file"; done
     else
-      for context in "$@"; do disable_file "$(file_of "$context")"; done
+      for context in "$@"; do
+        for file in "$(file_of "$context")" $(more_files "$context"); do disable_file "$file"; done
+      done
     fi
     ;;
   status)
