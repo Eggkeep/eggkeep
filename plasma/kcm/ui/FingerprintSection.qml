@@ -55,8 +55,10 @@ ColumnLayout {
             id: pin
             placeholderText: ""
             Kirigami.FormData.label: "PIN:"
+            onAccepted: if (record.enabled) record.clicked()
         }
         QQC2.Button {
+            id: record
             text: "Record"
             enabled: pin.text !== "" && finger.currentText !== "" && !section.busy
             onClicked: {

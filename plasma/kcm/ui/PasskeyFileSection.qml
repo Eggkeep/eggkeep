@@ -25,19 +25,23 @@ ColumnLayout {
             placeholderText: ""
             id: pin
             Kirigami.FormData.label: "PIN:"
+            onAccepted: password.forceActiveFocus()
         }
         Kirigami.PasswordField {
             placeholderText: ""
             id: password
             Kirigami.FormData.label: "Password of the file:"
+            onAccepted: if (again.visible) again.forceActiveFocus(); else if (use.enabled) use.clicked()
         }
         Kirigami.PasswordField {
             placeholderText: ""
             id: again
             Kirigami.FormData.label: "Again:"
             visible: !section.isThere
+            onAccepted: if (use.enabled) use.clicked()
         }
         QQC2.Button {
+            id: use
             text: section.isThere ? "Use this file" : "Make the file"
             enabled: pin.text !== "" && password.text !== "" && section.problem === "" && section.settings.passkeyFileResult !== "running"
             onClicked: {

@@ -32,9 +32,11 @@ ColumnLayout {
             id: pin
             placeholderText: ""
             Kirigami.FormData.label: "PIN:"
+            onAccepted: if (record.enabled) record.clicked()
         }
         RowLayout {
             QQC2.Button {
+                id: record
                 text: section.hasFace ? "Record again" : "Record"
                 enabled: pin.text !== "" && !section.busy
                 onClicked: {

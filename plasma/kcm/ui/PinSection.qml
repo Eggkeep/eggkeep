@@ -33,19 +33,23 @@ ColumnLayout {
             placeholderText: ""
             id: current
             Kirigami.FormData.label: "Current PIN:"
+            onAccepted: newPin.forceActiveFocus()
             visible: section.hasPin === true
         }
         Kirigami.PasswordField {
             placeholderText: ""
             id: newPin
             Kirigami.FormData.label: section.hasPin ? "New PIN:" : "PIN:"
+            onAccepted: again.forceActiveFocus()
         }
         Kirigami.PasswordField {
             placeholderText: ""
             id: again
             Kirigami.FormData.label: "Again:"
+            onAccepted: if (save.enabled) save.clicked()
         }
         QQC2.Button {
+            id: save
             text: section.hasPin ? "Change PIN" : "Set PIN"
             enabled: newPin.text !== "" && section.problem === "" && section.settings.pinResult !== "running"
                      && (section.hasPin !== true || current.text !== "")

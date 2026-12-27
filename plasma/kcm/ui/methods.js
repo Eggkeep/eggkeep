@@ -94,7 +94,21 @@ function saveResultText(policyResult) {
 // so that nobody thinks the PIN is what gets saved (#774, case 2.7).
 function question(pending) {
     if (!pending) return "";
+    return "Turn " + (pending.on ? "on " : "off ") + words(pending) + "? Type your PIN to confirm.";
+}
+
+// The switch of `pending` in words: "the fingerprint for sudo".
+function words(pending) {
     var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[pending.method] || pending.method;
     var where = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" }[pending.context] || pending.context;
-    return "Turn " + (pending.on ? "on " : "off ") + method + " for " + where + "? Type your PIN to confirm.";
+    return method + " for " + where;
+}
+
+// What to say when a method was turned on and the policy in force, read again after the save, still has it off:
+// a person's own layer only makes the rules stricter (ADR-0018). Empty when the change is in force.
+function notInForce(pending, policyJson) {
+    if (!pending || !pending.on) return "";
+    var row = table(policyJson).filter(function (r) { return r.context === pending.context; })[0];
+    if (!row || row.methods[pending.method]) return "";
+    return "This stays off: only the administrator of this computer can turn on " + words(pending) + ".";
 }

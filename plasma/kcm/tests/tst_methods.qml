@@ -84,6 +84,14 @@ TestCase {
         compare(Methods.question(null), "");
     }
 
+    function test_a_method_that_stays_off_after_a_save_is_said() {
+        var face = { context: "sudo", method: "face", on: true };
+        compare(Methods.notInForce(face, policy), "This stays off: only the administrator of this computer can turn on the face for sudo.");
+        compare(Methods.notInForce({ context: "unlock", method: "face", on: true }, policy), "", "it is on");
+        compare(Methods.notInForce({ context: "sudo", method: "face", on: false }, policy), "", "it was turned off");
+        compare(Methods.notInForce(null, policy), "");
+    }
+
     function test_a_wrong_or_locked_pin_is_named_as_the_pin() {
         compare(Methods.saveResultText("failure: not-recognised"), "The PIN is not right. Nothing was changed.");
         verify(Methods.saveResultText("locked-out: ").indexOf("locked after too many wrong tries") >= 0);

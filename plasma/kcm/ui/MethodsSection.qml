@@ -23,9 +23,14 @@ ColumnLayout {
     property var pending: null
     readonly property string result: settings.policyResult
     onResultChanged: if (result !== "saving" && result !== "saved") pending = null
-    // After a save the policy is read again; until then the switch shows what was saved.
-    readonly property string policy: settings.policyJson
-    onPolicyChanged: if (pendingText === "" && result !== "saving") pending = null
+    // After a save the policy is read again; until then the switch shows what was saved. A person's own layer
+    // can only make the rules stricter, so a method may stay off although the save went well: then say so.
+    property string notInForce: ""
+    Timer {
+        interval: 1000
+        running: section.pending !== null && section.pendingText === "" && section.result === "saved"
+        onTriggered: { section.notInForce = Methods.notInForce(section.pending, section.settings.policyJson); section.pending = null; }
+    }
     readonly property bool locked: section.pendingText !== "" || section.settings.policyResult === "saving"
 
     RowLayout {
@@ -55,6 +60,7 @@ ColumnLayout {
                         if (text === "") return;
                         section.pending = { context: line.modelData.context, method: modelData, on: on };
                         section.pendingText = text;
+                        section.notInForce = "";
                     }
                 }
             }
@@ -82,8 +88,12 @@ ColumnLayout {
         Kirigami.PasswordField {
             id: pin
             placeholderText: ""
+            onVisibleChanged: if (visible) forceActiveFocus()
+            onAccepted: if (confirm.enabled) confirm.clicked()
+            Keys.onEscapePressed: cancel.clicked()
         }
         QQC2.Button {
+            id: confirm
             text: section.pending && section.pending.on ? "Turn on" : "Turn off"
             enabled: pin.text !== ""
             onClicked: {
@@ -93,6 +103,7 @@ ColumnLayout {
             }
         }
         QQC2.Button {
+            id: cancel
             text: "Cancel"
             onClicked: {
                 pin.text = "";
@@ -106,6 +117,6 @@ ColumnLayout {
         objectName: "policy-result"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: Methods.saveResultText(section.settings.policyResult)
+        text: section.notInForce || Methods.saveResultText(section.settings.policyResult)
     }
 }

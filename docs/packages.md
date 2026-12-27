@@ -75,6 +75,15 @@ Linux Hello does the rest, whichever of the two you install first. It chooses th
 
 `linuxhello-face status` shows what is there and what is missing. `sudo linuxhello-face disable` switches the face off, and it stays off until `enable`.
 
+**The face for `sudo`** is off, and a person cannot turn it on for themselves: their own settings only make the rules stricter. An administrator can, with a file such as `/etc/linuxhello/policy.d/50-sudo-face.toml` that holds:
+
+```toml
+[context.sudo]
+methods = ["pin", "fingerprint", "face"]
+```
+
+Delete the file to undo it. Whoever holds a picture of you in front of the camera may then become root; the next paragraph says why.
+
 **What a face is worth.** Howdy does not check that it sees a living person. An infrared camera should be harder to fool with a photograph than an ordinary one, but nobody has tested that for Linux Hello. A passkey therefore never accepts a face alone.
 
 ## What to know about SDDM
