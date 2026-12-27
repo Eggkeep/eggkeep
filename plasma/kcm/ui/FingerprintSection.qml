@@ -1,6 +1,6 @@
 // The finger section (#323, ADR-0027 point 2): the recorded fingers, each with Delete; recording
-// another after the PIN, with each touch shown as it happens. Hidden where the Agent cannot reach
-// a fingerprint sensor. The PIN goes to the Agent only through AgentSettings, which sends it over
+// another after the PIN, with each touch shown as it happens. Where the Agent cannot reach a
+// fingerprint sensor it says what is missing instead (#776). The PIN goes to the Agent only through AgentSettings, which sends it over
 // the PIN socket (ADR-0021); the page starts no program.
 import QtQuick
 import QtQuick.Controls as QQC2
@@ -12,9 +12,17 @@ ColumnLayout {
     id: section
     required property var settings
     readonly property var enrolled: Fingers.enrolled(settings.fingersJson)
+    readonly property bool unavailable: Fingers.unavailable(settings.fingersJson)
     readonly property bool busy: Fingers.busy(settings.fingerResult)
     spacing: Kirigami.Units.smallSpacing
 
+    QQC2.Label {
+        objectName: "no-reader"
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        visible: section.unavailable
+        text: Fingers.unavailableText()
+    }
     QQC2.Label {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
@@ -35,7 +43,7 @@ ColumnLayout {
     }
     Kirigami.FormLayout {
         Layout.fillWidth: true
-        visible: Fingers.addable(section.settings.fingersJson).length > 0
+        visible: !section.unavailable && Fingers.addable(section.settings.fingersJson).length > 0
         QQC2.ComboBox {
             id: finger
             Kirigami.FormData.label: "Finger:"

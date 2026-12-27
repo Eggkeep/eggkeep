@@ -7,7 +7,15 @@ import "../ui/reset.js" as Reset
 TestCase {
     name: "Fingers"
 
-    function test_the_section_is_hidden_where_no_sensor_can_be_reached() {
+    function test_without_a_reader_the_section_says_what_is_missing() {
+        verify(Fingers.unavailable("null"));
+        verify(!Fingers.unavailable(""), "nothing is said before the first answer");
+        verify(!Fingers.unavailable("[]"), "a reader with no finger recorded is not a missing reader");
+        verify(Fingers.unavailableText().indexOf("fingerprint reader") > 0);
+        verify(Fingers.unavailableText().indexOf("fprintd") > 0);
+    }
+
+    function test_the_fingers_are_unknown_where_no_sensor_can_be_reached() {
         compare(Fingers.enrolled("null"), null);
         compare(Fingers.enrolled(""), null);
         compare(Fingers.enrolled('["left-thumb"]').length, 1);
