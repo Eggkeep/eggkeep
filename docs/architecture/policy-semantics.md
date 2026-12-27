@@ -43,13 +43,15 @@ A policy file is TOML. Every table and key is optional. Any key, table or value 
 
 `lockout_attempts` and `lockout_minutes` configure the Agent's own per-user counter (`PinLock`, P-14), not the TPM's dictionary-attack parameters, which Linux Hello never changes: the TPM keeps one counter for the whole machine, so the Agent stops a user's repeated failures before they reach it.
 
+`lockout_minutes` is the length of the first lockout. After it three wrong PINs are enough for the next one, or fewer when `lockout_attempts` is lower. With the default of 3 minutes the lockouts last 3, 5, 10 and 15 minutes and then double; any other length doubles from the start. None is longer than a day, and the right PIN starts the count again (the maintainer's decision, [#791](https://github.com/LinuxHello/linux-hello/issues/791)).
+
 A relying-party pattern is either an exact domain (`bank.example`) or `*.` followed by a domain (`*.bank.example`), which matches every subdomain but not the domain itself. Domains are compared in lower case, without a trailing dot. Any other pattern, including `*` alone, a `*` anywhere else, or an empty label, makes the file unparseable.
 
 ## Built-in defaults
 
 | Setting | Default |
 | :-- | :-- |
-| PIN | `min_length` 6, `max_length` 127, `digits` required, other classes allowed, `history` 0, no expiry, `lockout_attempts` 5, `lockout_minutes` 15 |
+| PIN | `min_length` 6, `max_length` 127, `digits` required, other classes allowed, `history` 0, no expiry, `lockout_attempts` 5, `lockout_minutes` 3 |
 | Methods | `biometrics_allowed` true, `face_requires_ir` true, `require_hardware_tpm` true |
 | Every context | `login`, `unlock`: pin, fingerprint, face; `sudo`: pin, fingerprint; `session`: pin, fingerprint, face and `reverify_after` 8h |
 | Relying parties | provider `tpm`. Unmatched relying parties get `tpm`, `presence`, 1 factor, and no second credential. |

@@ -26,6 +26,13 @@ pub mod store;
 
 use std::collections::BTreeMap;
 
+/// The lengths of the first lockouts, in seconds, when the first one is the default: 3, 5, 10 and 15 minutes.
+/// Whoever mistypes waits little, whoever goes on guessing soon waits long (the maintainer's decision, #791).
+const STEPS: [u64; 4] = [3 * 60, 5 * 60, 10 * 60, 15 * 60];
+
+/// Wrong PINs that start the next lockout after a first one, until a correct PIN; never more than the limit.
+const TRIES_AFTER_A_LOCKOUT: u32 = 3;
+
 /// One uid's saved state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -69,9 +76,10 @@ pub struct PinLock {
 }
 
 impl PinLock {
-    /// A counter where `max_attempts` wrong PINs start a lockout of `lockout_secs`, doubling
-    /// with each repeat lockout and never above `max_lockout_secs`. `max_attempts` of 0
-    /// behaves as 1.
+    /// A counter where `max_attempts` wrong PINs start a lockout of `lockout_secs`. After it three
+    /// are enough for the next one. The default of 3 minutes grows to 5, 10 and 15 and then doubles;
+    /// any other length doubles from the start. No lockout is longer than `max_lockout_secs`.
+    /// `max_attempts` of 0 behaves as 1.
     pub fn new(max_attempts: u32, lockout_secs: u64, max_lockout_secs: u64) -> Self {
         Self {
             max_attempts: max_attempts.max(1),
@@ -99,7 +107,7 @@ impl PinLock {
     ) -> Result<Self, PinLockError> {
         let mut lock = Self::new(max_attempts, lockout_secs, max_lockout_secs);
         for mut record in records {
-            if record.failures >= lock.max_attempts {
+            if record.failures >= lock.limit_of(&record) {
                 lock.start_lockout(&mut record, now);
             }
             if lock.records.insert(record.uid, record).is_some() {
@@ -121,7 +129,7 @@ impl PinLock {
         let over: Vec<u32> = self
             .records
             .values()
-            .filter(|r| r.failures >= max_attempts)
+            .filter(|r| r.failures >= self.limit_of(r))
             .map(|r| r.uid)
             .collect();
         for uid in over {
@@ -137,15 +145,35 @@ impl PinLock {
         self.max_attempts
     }
 
+    /// The wrong PINs that start the next lockout of `record`: fewer once it had one
+    /// (`after_a_lockout_three_wrong_pins_start_the_next`).
+    fn limit_of(&self, record: &Record) -> u32 {
+        if record.lockouts == 0 {
+            self.max_attempts
+        } else {
+            self.max_attempts.min(TRIES_AFTER_A_LOCKOUT)
+        }
+    }
+
+    /// The length of the lockout number `count` (from 1) in seconds.
+    fn length_of(&self, count: u32) -> u64 {
+        let last = STEPS.len() - 1;
+        let index = usize::try_from(count.saturating_sub(1)).unwrap_or(usize::MAX);
+        let (start, doublings) = if self.lockout_secs == STEPS[0] {
+            (STEPS[index.min(last)], index.saturating_sub(last))
+        } else {
+            (self.lockout_secs, index)
+        };
+        start
+            .saturating_mul(1_u64 << doublings.min(32))
+            .min(self.max_lockout_secs)
+    }
+
     /// Starts the next lockout of `record` at `now`; returns its length in seconds.
     fn start_lockout(&self, record: &mut Record, now: u64) -> u64 {
         record.lockouts = record.lockouts.saturating_add(1);
         record.failures = 0;
-        let doublings = (record.lockouts - 1).min(32);
-        let length = self
-            .lockout_secs
-            .saturating_mul(1_u64 << doublings)
-            .min(self.max_lockout_secs);
+        let length = self.length_of(record.lockouts);
         record.locked_until = now.saturating_add(length);
         length
     }
@@ -161,16 +189,17 @@ impl PinLock {
     /// are running already use up the limit.
     pub fn reserve(&mut self, uid: u32, now: u64) -> Result<(), PinLockError> {
         self.check(uid, now)?;
-        let record = self.records.entry(uid).or_insert(Record {
+        let mut record = self.records.get(&uid).cloned().unwrap_or(Record {
             uid,
             failures: 0,
             lockouts: 0,
             locked_until: 0,
         });
-        if record.failures >= self.max_attempts {
+        if record.failures >= self.limit_of(&record) {
             return Err(PinLockError::Busy);
         }
         record.failures += 1;
+        self.records.insert(uid, record);
         Ok(())
     }
 
@@ -181,7 +210,7 @@ impl PinLock {
         let Some(mut record) = self.records.remove(&uid) else {
             return 0;
         };
-        let length = if now < record.locked_until || record.failures < self.max_attempts {
+        let length = if now < record.locked_until || record.failures < self.limit_of(&record) {
             0
         } else {
             self.start_lockout(&mut record, now)
@@ -221,7 +250,7 @@ impl PinLock {
     /// this failure started, or 0. A uid that is still locked is not counted: its attempt
     /// never reached the TPM.
     pub fn record_failure(&mut self, uid: u32, now: u64) -> u64 {
-        let record = self.records.entry(uid).or_insert(Record {
+        let mut record = self.records.get(&uid).cloned().unwrap_or(Record {
             uid,
             failures: 0,
             lockouts: 0,
@@ -231,11 +260,11 @@ impl PinLock {
             return 0;
         }
         record.failures += 1;
-        if record.failures < self.max_attempts {
-            return 0;
-        }
-        let mut record = record.clone();
-        let length = self.start_lockout(&mut record, now);
+        let length = if record.failures < self.limit_of(&record) {
+            0
+        } else {
+            self.start_lockout(&mut record, now)
+        };
         self.records.insert(uid, record);
         length
     }
@@ -254,6 +283,72 @@ impl PinLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_lockouts_are_3_5_10_and_15_minutes_and_then_double() {
+        let mut lock = PinLock::new(5, 180, 24 * 3600);
+        let mut now = 0;
+        let mut minutes = Vec::new();
+        let mut tries = Vec::new();
+        for _ in 0..12 {
+            let mut wrong = 1;
+            let mut length = lock.record_failure(1000, now);
+            while length == 0 {
+                wrong += 1;
+                length = lock.record_failure(1000, now);
+            }
+            minutes.push(length / 60);
+            tries.push(wrong);
+            now += length;
+        }
+        assert_eq!(
+            minutes,
+            [3, 5, 10, 15, 30, 60, 120, 240, 480, 960, 1440, 1440]
+        );
+        assert_eq!(tries, [5, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
+        lock.record_pin_success(1000);
+        assert_eq!(lock.record_failure(1000, now), 0);
+        for _ in 0..3 {
+            assert_eq!(lock.record_failure(1000, now), 0);
+        }
+        assert_eq!(
+            lock.record_failure(1000, now),
+            180,
+            "the right PIN starts again"
+        );
+    }
+
+    #[test]
+    fn after_a_lockout_three_wrong_pins_start_the_next() {
+        let mut lock = PinLock::new(5, 180, 3600);
+        for _ in 0..5 {
+            lock.reserve(1000, 0).unwrap();
+        }
+        assert_eq!(lock.settle_failed(1000, 0), 180);
+        for _ in 0..3 {
+            lock.reserve(1000, 200).unwrap();
+        }
+        assert_eq!(lock.reserve(1000, 200), Err(PinLockError::Busy));
+        assert_eq!(lock.settle_failed(1000, 200), 300);
+        let mut strict = PinLock::new(2, 180, 3600);
+        for _ in 0..2 {
+            strict.record_failure(1000, 0);
+        }
+        assert_eq!(strict.record_failure(1000, 200), 0);
+        assert_eq!(
+            strict.record_failure(1000, 200),
+            300,
+            "never more than the limit"
+        );
+    }
+
+    #[test]
+    fn a_length_the_administrator_chose_doubles_from_the_start() {
+        let mut lock = PinLock::new(1, 15 * 60, 24 * 3600);
+        assert_eq!(lock.record_failure(1000, 0), 900);
+        assert_eq!(lock.record_failure(1000, 900), 1800);
+        assert_eq!(lock.record_failure(1000, 2700), 3600);
+    }
 
     #[test]
     fn failures_of_one_uid_never_touch_another() {
