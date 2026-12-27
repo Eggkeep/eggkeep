@@ -533,6 +533,35 @@ fn get_assertion_result_never_has_number_of_credentials() {
     );
 }
 
+#[test]
+fn the_persons_choice_is_written_as_key_6_only_when_true() {
+    let encoded = |selected: Option<Variant<'static>>| {
+        let mut result = vec![
+            ("credential_id", Variant::from(vec![1u8; 16])),
+            ("auth_data", Variant::from(vec![2u8; 37])),
+            ("signature", Variant::from(vec![3u8; 70])),
+        ];
+        result.extend(selected.map(|v| ("user_selected", v)));
+        encode_get_assertion(0, &answer(result))
+    };
+    let plain = vec![
+        (1, desc_canonical(&[1; 16])),
+        (2, C::Bytes(vec![2; 37])),
+        (3, C::Bytes(vec![3; 70])),
+    ];
+    let mut chosen = plain.clone();
+    chosen.push((6, C::Bool(true)));
+    let picked = encoded(Some(Variant::from(true))).expect("encodes");
+    assert_eq!(cbor(&picked), imap(chosen));
+    for nobody in [None, Some(Variant::from(false))] {
+        assert_eq!(
+            cbor(&encoded(nobody).expect("encodes")),
+            imap(plain.clone())
+        );
+    }
+    assert_eq!(encoded(Some(Variant::from("true"))), Err(ERR_OTHER));
+}
+
 /// A credential descriptor in canonical key order: "id" before "type".
 fn desc_canonical(id: &[u8]) -> C {
     tmap(vec![
