@@ -89,3 +89,12 @@ function saveResultText(policyResult) {
     if (policyResult.indexOf("failure") === 0) return "Linux Hello did not save that change: it would leave a way of signing in with no method, or your administrator does not allow it.";
     return "The change was not saved (" + policyResult + ").";
 }
+
+// What the person is asked before a change of a switch, `pending` = { context, method, on }: it names the change,
+// so that nobody thinks the PIN is what gets saved (#774, case 2.7).
+function question(pending) {
+    if (!pending) return "";
+    var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[pending.method] || pending.method;
+    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" }[pending.context] || pending.context;
+    return "Turn " + (pending.on ? "on " : "off ") + method + " for " + where + "? Type your PIN to confirm.";
+}

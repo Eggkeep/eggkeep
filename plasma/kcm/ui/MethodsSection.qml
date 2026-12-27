@@ -19,6 +19,13 @@ ColumnLayout {
     readonly property int cellWidth: Kirigami.Units.gridUnit * 6
     // The layer a toggled switch would write, waiting for the PIN; empty when nothing waits.
     property string pendingText: ""
+    // The switch that was toggled, { context, method, on }, until its change is saved, refused or cancelled.
+    property var pending: null
+    readonly property string result: settings.policyResult
+    onResultChanged: if (result !== "saving" && result !== "saved") pending = null
+    // After a save the policy is read again; until then the switch shows what was saved.
+    readonly property string policy: settings.policyJson
+    onPolicyChanged: if (pendingText === "" && result !== "saving") pending = null
     readonly property bool locked: section.pendingText !== "" || section.settings.policyResult === "saving"
 
     RowLayout {
@@ -36,14 +43,18 @@ ColumnLayout {
             QQC2.Label { text: section.names[line.modelData.context] || line.modelData.context; Layout.preferredWidth: section.labelWidth }
             Repeater {
                 model: section.offered
-                delegate: QQC2.Switch {
+                delegate: PolicySwitch {
                     required property string modelData
                     Layout.preferredWidth: section.cellWidth
-                    checked: line.modelData.methods[modelData]
+                    allowed: line.modelData.methods[modelData]
+                    waiting: section.pending !== null && section.pending.context === line.modelData.context && section.pending.method === modelData
+                    chosen: waiting && section.pending.on
                     enabled: !line.modelData.managed && !section.locked
-                    onToggled: {
-                        var text = Methods.toggled(section.settings.userPolicy, section.settings.policyJson, line.modelData.context, modelData, checked);
-                        if (text !== "") section.pendingText = text;
+                    onChanged: on => {
+                        var text = Methods.toggled(section.settings.userPolicy, section.settings.policyJson, line.modelData.context, modelData, on);
+                        if (text === "") return;
+                        section.pending = { context: line.modelData.context, method: modelData, on: on };
+                        section.pendingText = text;
                     }
                 }
             }
@@ -67,13 +78,13 @@ ColumnLayout {
     }
     RowLayout {
         visible: section.pendingText !== ""
-        QQC2.Label { text: "Type your PIN to save this change." }
+        QQC2.Label { objectName: "question"; text: Methods.question(section.pending) }
         Kirigami.PasswordField {
             id: pin
             placeholderText: ""
         }
         QQC2.Button {
-            text: "Save"
+            text: section.pending && section.pending.on ? "Turn on" : "Turn off"
             enabled: pin.text !== ""
             onClicked: {
                 section.settings.setUserPolicyText(section.pendingText, pin.text);
@@ -86,6 +97,7 @@ ColumnLayout {
             onClicked: {
                 pin.text = "";
                 section.pendingText = "";
+                section.pending = null;
                 section.settings.refresh();
             }
         }

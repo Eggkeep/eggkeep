@@ -3,6 +3,7 @@
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
 <file alias="PinSection.qml">ui/PinSection.qml</file>
 <file alias="MethodsSection.qml">ui/MethodsSection.qml</file>
+<file alias="PolicySwitch.qml">ui/PolicySwitch.qml</file>
 <file alias="FaceSection.qml">ui/FaceSection.qml</file>
 <file alias="FingerprintSection.qml">ui/FingerprintSection.qml</file>
 <file alias="ResetSection.qml">ui/ResetSection.qml</file>

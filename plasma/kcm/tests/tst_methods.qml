@@ -78,6 +78,12 @@ TestCase {
         compare(Methods.saveResultText("odd"), "The change was not saved (odd).");
     }
 
+    function test_the_question_names_the_change_and_not_the_saving() {
+        compare(Methods.question({ context: "sudo", method: "fingerprint", on: false }), "Turn off the fingerprint for sudo? Type your PIN to confirm.");
+        compare(Methods.question({ context: "unlock", method: "face", on: true }), "Turn on the face for unlocking the screen? Type your PIN to confirm.");
+        compare(Methods.question(null), "");
+    }
+
     function test_a_wrong_or_locked_pin_is_named_as_the_pin() {
         compare(Methods.saveResultText("failure: not-recognised"), "The PIN is not right. Nothing was changed.");
         verify(Methods.saveResultText("locked-out: ").indexOf("locked after too many wrong tries") >= 0);
