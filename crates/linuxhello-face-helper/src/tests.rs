@@ -607,3 +607,14 @@ fn howdys_models_are_kept_next_to_its_settings() {
     std::fs::create_dir(&configs[0]).unwrap();
     assert_eq!(models_beside(&configs, fallback), howdy_3.join("models"));
 }
+
+#[test]
+fn the_log_gets_the_last_words_of_howdy_as_plain_text() {
+    let said = "Adding face model\n\n\u{1b}[31mTraceback\n a\n b\nImportError: no dlib\n";
+    assert_eq!(
+        last_words(said),
+        "[31mTraceback / a / b / ImportError: no dlib"
+    );
+    assert_eq!(last_words("\n \n"), "it said nothing");
+    assert_eq!(last_words(&"x".repeat(900)).len(), 500);
+}

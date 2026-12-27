@@ -52,6 +52,7 @@ function resultText(faceResult) {
     case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the camera or Howdy. Nothing was changed.";
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
     case "Denied": return "Linux Hello refused that.";
+    case "failure: ": case "failure": return "Howdy, the program that recognises faces, could not do that. Try again. If it stays so, \"journalctl -u 'linuxhello-face*'\" in a terminal says why.";
     default: return "That did not work (" + faceResult + ").";
     }
 }

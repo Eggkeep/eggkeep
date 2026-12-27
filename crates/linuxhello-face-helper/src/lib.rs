@@ -506,6 +506,23 @@ fn add_answer(code: u8, output: &str) -> u8 {
     }
 }
 
+/// The last lines of what Howdy printed, on one line and without control characters, for the log
+/// (`the_log_gets_the_last_words_of_howdy_as_plain_text`).
+fn last_words(output: &str) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let text = lines[lines.len().saturating_sub(4)..].join(" / ");
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    if text.is_empty() {
+        return "it said nothing".to_string();
+    }
+    let skip = text.chars().count().saturating_sub(500);
+    text.chars().skip(skip).collect()
+}
+
 /// Serves one connection from the Agent in `role`: reads the request line, does the work and
 /// answers with one byte. Ends Howdy when the Agent leaves or after [`CHILD_LIMIT`]; never leaves
 /// it running.
@@ -535,7 +552,17 @@ pub fn serve(stream: &mut UnixStream, howdy: &Howdy, role: Role) -> Outcome {
                 None => return Outcome::AgentLeft,
             },
             Verb::Add => match run(&howdy.add, &name, stream, true) {
-                Some((code, output)) => add_answer(code, &output),
+                Some((code, output)) => {
+                    let answer = add_answer(code, &output);
+                    if answer == FAILED {
+                        // The Agent gets one byte, so the reason is only in the log.
+                        eprintln!(
+                            "linuxhello-face-helper: Howdy could not record the face: {}",
+                            last_words(&output)
+                        );
+                    }
+                    answer
+                }
                 None => return Outcome::AgentLeft,
             },
             Verb::Has => has(howdy, &name),
