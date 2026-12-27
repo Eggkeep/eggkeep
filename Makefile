@@ -56,6 +56,7 @@ hygiene:
 	bash scripts/ci/test-unsafe-policy.sh
 	bash packaging/deb/test-linuxhello-pam.sh
 	bash packaging/deb/test-linuxhello-greetd.sh
+	bash packaging/deb/test-linuxhello-face.sh
 	bash scripts/ci/test-dco-check.sh
 
 no-tpm-in-agent:

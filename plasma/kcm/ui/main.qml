@@ -52,7 +52,7 @@ KCM.SimpleKCM {
         Kirigami.Heading { text: "Fingers"; level: 3; visible: link.reachable && fingers.visible }
         FingerprintSection { id: fingers; Layout.fillWidth: true; settings: settings; visible: link.reachable && enrolled !== null }
         Kirigami.Heading { text: "Face"; level: 3; visible: link.reachable && face.visible }
-        FaceSection { id: face; Layout.fillWidth: true; settings: settings; visible: link.reachable && hasFace !== null }
+        FaceSection { id: face; Layout.fillWidth: true; settings: settings; visible: link.reachable && (hasFace !== null || unavailable) }
         Kirigami.Heading { text: "Where each method works"; level: 3; visible: link.reachable }
         MethodsSection { Layout.fillWidth: true; settings: settings; visible: link.reachable }
     }

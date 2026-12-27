@@ -187,6 +187,7 @@ Rectangle {
             Column { // done
                 width: parent.width; spacing: 12; visible: setup.step === "done"
                 Words { objectName: "summary"; text: setup.fingers !== null && setup.fingers.length > 0 && setup.face ? "Your PIN, a finger and your face are set up." : setup.fingers !== null && setup.fingers.length > 0 ? "Your PIN and a finger are set up." : setup.face ? "Your PIN and your face are set up." : "Your PIN is set up." }
+                Words { objectName: "no-face"; visible: Face.unavailable(setup.settings.faceJson); text: "Your face: " + Face.unavailableText().replace("you can record your face here", "open this window again to record your face") }
                 Words { text: "Passkeys: when a website offers to make a passkey, choose \"security key\". A Linux Hello window then asks for your PIN or your finger. Keep a second way to sign in to each website." }
                 Words { text: "Lock screen and sudo: if they do not ask for your PIN yet, the administrator of this computer can turn that on with \"sudo linuxhello-pam enable unlock sudo\"." }
                 Words { text: "You can open this window again from the application menu, to add a finger or your face later." }

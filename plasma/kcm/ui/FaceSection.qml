@@ -1,5 +1,6 @@
 // The face sheet (#323, ADR-0027 point 3): whether the person's face is set up, recording it after
-// the PIN, testing it, and deleting it. Hidden where the Agent cannot reach Howdy. The PIN goes to
+// the PIN, testing it, and deleting it. Where the Agent cannot reach Howdy it says what is
+// missing instead (#773). The PIN goes to
 // the Agent only through AgentSettings, which sends it over the PIN socket (ADR-0021); the page
 // starts no program and shows no camera picture (ADR-0015).
 import QtQuick
@@ -12,6 +13,7 @@ ColumnLayout {
     id: section
     required property var settings
     readonly property var hasFace: Face.hasFace(settings.faceJson)
+    readonly property bool unavailable: Face.unavailable(settings.faceJson)
     readonly property bool busy: Face.busy(settings.faceResult)
     // The last action was a recording, so that a wrong PIN is named as such.
     property bool lastWasRecording: false
@@ -21,10 +23,11 @@ ColumnLayout {
         objectName: "face-state"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: Face.stateText(section.settings.faceJson)
+        text: section.unavailable ? Face.unavailableText() : Face.stateText(section.settings.faceJson)
     }
     Kirigami.FormLayout {
         Layout.fillWidth: true
+        visible: !section.unavailable
         Kirigami.PasswordField {
             id: pin
             placeholderText: ""

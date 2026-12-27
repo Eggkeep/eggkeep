@@ -167,7 +167,7 @@ sudo howdy add
 sudo howdy test
 ```
 
-Howdy also adds its own module to PAM when it is installed. Howdy 3 puts it into `/etc/pam.d/common-auth`, which every service includes, not into each service's file. Remove that line, as for fprintd, so that what you see is Linux Hello and not Howdy asking a second time: `grep -rn howdy /etc/pam.d/` shows where it is.
+If you use [the packages](packages.md#use-your-face) instead of this installer, `linuxhello-face` does step 3 and the rest of this section for you. Howdy also adds its own module to PAM when it is installed. Howdy 3 puts it into `/etc/pam.d/common-auth`, which every service includes, not into each service's file. Remove that line, as for fprintd, so that what you see is Linux Hello and not Howdy asking a second time: `grep -rn howdy /etc/pam.d/` shows where it is.
 
 Linux Hello runs Howdy's own compare script, `/lib/security/howdy/compare.py`, and needs nothing else of Howdy's. Howdy 3 keeps it there, but keeps the face models (what Howdy learned from `howdy add`) in `/etc/howdy/models`, next to its settings; Howdy 2 kept both next to its scripts. The face helper looks for the models next to whichever of the two settings files exists, so it reads and records them where the installed Howdy keeps them (#522).
 

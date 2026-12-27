@@ -151,6 +151,7 @@ p=linuxhello
 for f in agent face-helper kpxc-bridge; do put $p 755 "$musl/linuxhello-$f" "/usr/libexec/linuxhello/linuxhello-$f"; done
 put $p 755 "$rel/linuxhello-tpm-provider" /usr/libexec/linuxhello/linuxhello-tpm-provider
 put $p 755 "$musl/linuxhello-ctl" /usr/bin/linuxhello-ctl
+put $p 755 "$here/linuxhello-face" /usr/sbin/linuxhello-face
 for f in agent.service tpm-provider.service kpxc-bridge@.socket kpxc-bridge@.service face.socket face@.service face-enrol.socket face-enrol@.service; do
   put $p 644 "$sec/systemd/linuxhello-$f" "$units/linuxhello-$f"
 done
