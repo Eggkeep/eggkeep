@@ -55,6 +55,11 @@ Item {
         anchors.centerIn: parent
         width: Math.min(Kirigami.Units.gridUnit * 24, parent ? parent.width - 40 : 400)
         modal: true
+        // The keyboard goes to OK, and back to where the person was once the box is closed. A button of Qt takes
+        // the space bar only, so Enter has its own way.
+        focus: true
+        onOpened: standardButton(QQC2.Dialog.Ok).forceActiveFocus()
+        Shortcut { sequences: ["Return", "Enter"]; enabled: box.opened; onActivated: box.accept() }
         title: "That did not work"
         standardButtons: QQC2.Dialog.Ok
         onAccepted: feedback.acknowledged()

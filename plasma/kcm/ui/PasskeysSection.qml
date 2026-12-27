@@ -251,6 +251,7 @@ ColumnLayout {
         objectName: "passkeys-feedback"
         result: section.settings.passkeysResult
         text: Passkeys.resultText(section.settings.passkeysResult)
+        onAcknowledged: if (pin.visible) pin.forceActiveFocus(Qt.TabFocusReason)
     }
     QQC2.Label {
         Layout.fillWidth: true
