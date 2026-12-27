@@ -1,10 +1,25 @@
 // The passkey file section's checks and words (#704). Run with tests/run.sh.
 import QtQuick
 import QtTest
+import "../ui"
 import "../ui/passkeyfile.js" as PasskeyFile
 
 TestCase {
+    id: test
     name: "PasskeyFile"
+    when: windowShown
+    width: 600; height: 700
+    visible: true
+
+    Component {
+        id: fake
+        QtObject {
+            property string passkeyFileJson: test.none
+            property string passkeyFileResult: ""
+            function setPasskeyFile(pin, password) {}
+        }
+    }
+    Component { id: component; PasskeyFileSection { width: 560 } }
     readonly property string none: '{"exists":false}'
     readonly property string there: '{"exists":true}'
 
@@ -30,14 +45,28 @@ TestCase {
         verify(PasskeyFile.resultText("failure: ").indexOf("Your PIN was right") > 0);
         verify(PasskeyFile.resultText("locked-out: ").indexOf("locked") > 0);
         compare(PasskeyFile.resultText("failure: timeout"), "Linux Hello did not answer. Nothing was changed.");
-        compare(PasskeyFile.resultText("ready"), "Done. Linux Hello can open the file with your PIN.");
+        compare(PasskeyFile.resultText("ready"), "Your passkey database is ready. Linux Hello opens it with your PIN.");
         compare(PasskeyFile.resultText(""), "");
     }
 
-    function test_the_introduction_says_when_the_file_is_used() {
+    function test_the_page_says_that_it_is_an_encrypted_database() {
         [none, there].forEach(function (file) {
-            verify(PasskeyFile.introduction(file).indexOf("websites that your policy sends to KeePassXC") > 0);
+            verify(PasskeyFile.introduction(file).indexOf("encrypted KeePassXC database") > 0);
         });
-        verify(PasskeyFile.introduction(there).indexOf("You have such a file") > 0);
+        verify(PasskeyFile.websites().indexOf("stays empty") > 0, "an empty database is no fault");
+    }
+
+    function test_a_database_that_is_there_says_where_it_is_and_what_to_do_with_it() {
+        var settings = createTemporaryObject(fake, test);
+        var section = createTemporaryObject(component, test, { settings: settings });
+        verify(!findChild(section, "database").visible, "nothing is there yet");
+        settings.passkeyFileJson = there;
+        verify(findChild(section, "database").visible);
+        var place = findChild(section, "place");
+        compare(place.text, "~/.local/share/linuxhello/passkeys.kdbx");
+        verify(place.readOnly);
+        findChild(section, "copy-place").clicked();
+        compare(place.selectedText, place.text);
+        verify(findChild(section, "next-steps").text.indexOf("KeePassXC") > 0);
     }
 }
