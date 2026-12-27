@@ -475,8 +475,8 @@ mod tests {
     }
 
     #[test]
-    fn the_face_for_sudo_needs_the_administrator_and_the_person() {
-        // The two steps the settings page gives (#774): neither is enough alone.
+    fn the_face_for_sudo_is_the_administrators_decision_alone() {
+        // The file the settings page tells an administrator to write (#774).
         const ALL: &str = "[context.sudo]\nmethods = [\"pin\", \"fingerprint\", \"face\"]\n";
         let face = |store: &UserPolicyStore| {
             let sudo = store.policy_of(1000).methods_for("sudo");
@@ -486,14 +486,14 @@ mod tests {
         store.set(1000, ALL).unwrap();
         assert!(!face(&store), "the person alone");
         write_admin(&admin, "50-sudo-face.toml", ALL);
-        assert!(face(&store), "both");
+        assert!(face(&store), "the administrator allows it");
         store
             .set(
                 1000,
                 "[context.sudo]\nmethods = [\"pin\", \"fingerprint\"]\n",
             )
             .unwrap();
-        assert!(!face(&store), "the administrator alone");
+        assert!(face(&store), "whatever the person's own layer says");
     }
 
     #[test]

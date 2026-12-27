@@ -144,10 +144,9 @@ function faceForSudoText() {
     return "sudo does not take your face unless the administrator of this computer allows it, at their own risk: whoever gets a picture of you accepted by the camera could then control the whole computer. An infrared camera should make that harder, but nobody has tested how much, and Linux Hello cannot tell a living person from a picture.";
 }
 
-// How the administrator allows it: step 1 is on the page, because a person's own settings must allow it too.
+// How the administrator allows it. The administrator's file decides alone; the row then shows a padlock.
 function faceForSudoSteps() {
-    return "1. Turn on the face for sudo above and press Apply. It stays off until step 2.\n"
-        + "2. As administrator, run these two lines in a terminal:\n"
+    return "As administrator, run these two lines in a terminal:\n"
         + "sudo mkdir -p /etc/linuxhello/policy.d\n"
         + "printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml\n"
         + "To undo it: sudo rm /etc/linuxhello/policy.d/50-sudo-face.toml";
