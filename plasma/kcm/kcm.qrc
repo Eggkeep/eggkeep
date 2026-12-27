@@ -6,6 +6,8 @@
 <file alias="PolicySwitch.qml">ui/PolicySwitch.qml</file>
 <file alias="FaceSection.qml">ui/FaceSection.qml</file>
 <file alias="FingerprintSection.qml">ui/FingerprintSection.qml</file>
+<file alias="Hands.qml">ui/Hands.qml</file>
+<file alias="FingerPrint.qml">ui/FingerPrint.qml</file>
 <file alias="ResetSection.qml">ui/ResetSection.qml</file>
 <file alias="PasskeyFileSection.qml">ui/PasskeyFileSection.qml</file>
 <file alias="PasskeysSection.qml">ui/PasskeysSection.qml</file>

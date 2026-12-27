@@ -123,6 +123,20 @@ TestCase {
         compare(setup.settings.calls, ["enrolFinger left-ring-finger 246810"]);
     }
 
+    function test_the_print_fills_with_every_touch() {
+        var setup = show({ pinJson: '{"set":true}', fingersJson: "[]", fingerResult: "recording", fingerProgress: '{"step":"lift","done":2,"needed":8}' }, "finger");
+        var print = part(setup, "print");
+        verify(print.visible && !part(setup, "finger-form").visible);
+        compare(print.share, 0.25);
+        setup.settings.fingerProgress = '{"step":"too-short","done":2,"needed":8}';
+        verify(print.missed);
+        setup.settings.fingerProgress = '{"step":"passed","done":8,"needed":8}';
+        compare(print.share, 1); verify(!print.missed && !print.complete, "not before the Agent says so");
+        setup.settings.fingerResult = "recorded";
+        verify(print.complete);
+        compare(part(setup, "finger-said").text, "Done. The finger is recorded.");
+    }
+
     function test_the_arrow_keys_go_through_the_fingers_and_skip_a_recorded_one() {
         var setup = show({ pinJson: '{"set":true}', fingersJson: '["right-thumb"]' }, "finger");
         part(setup, "hands").forceActiveFocus();
@@ -158,6 +172,9 @@ TestCase {
         compare(setup.settings.calls.length, 3, "after a bad reading the PIN is still there");
         setup.settings.fingerResult = "recorded";
         compare(setup.provenPin, "");
+        verify(!part(setup, "finger-form").visible, "first the finished print");
+        compare(part(setup, "print").complete, true);
+        part(setup, "another-finger").clicked();
         verify(part(setup, "finger-pin").visible);
         setup.recordFinger(); setup.recordFace();
         compare(setup.settings.calls.length, 3, "nothing more is recorded without the PIN");
@@ -269,7 +286,7 @@ TestCase {
         verify(!part(setup, "later").enabled);
         setup.goOn();
         compare(setup.step, "finger");
-        compare(part(setup, "finger-said").text, "Lift your finger and touch again (2 of 5 done).");
+        compare(part(setup, "finger-said").text, "Good. Lift your finger and touch again.");
         setup.settings.fingerResult = "failure: duplicate";
         verify(part(setup, "next").enabled);
         compare(part(setup, "finger-said").text, "That finger is already recorded, for you or for someone else.");

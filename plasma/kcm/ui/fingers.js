@@ -44,19 +44,33 @@ function busy(fingerResult) {
     return fingerResult === "recording" || fingerResult === "deleting";
 }
 
-// The words for the last step of a recording, from fingerProgress.
+// How much of a recording is done, 0 to 1, from fingerProgress. Some sensors do not say how many touches they need:
+// then it grows with every touch, in smaller and smaller steps, and is full only when the finger is recorded.
+function share(fingerProgress) {
+    var p;
+    try { p = JSON.parse(fingerProgress); } catch (e) { return 0; }
+    if (!p || !(p.done > 0)) return 0;
+    return p.needed > 0 ? Math.min(1, p.done / p.needed) : p.done / (p.done + 4);
+}
+
+// Whether the last touch did not count.
+function missed(fingerProgress) {
+    try { return ["retry", "too-short", "not-centred"].indexOf(JSON.parse(fingerProgress).step) >= 0; } catch (e) { return false; }
+}
+
+// The words for the last step of a recording, from fingerProgress. They count no touches: the print that fills shows
+// how far it is (#774).
 function stepText(fingerProgress) {
     var p;
     try { p = JSON.parse(fingerProgress); } catch (e) { return ""; }
     if (!p) return "";
-    var count = p.done > 0 ? " (" + p.done + (p.needed > 0 ? " of " + p.needed : "") + " done)" : "";
     switch (p.step) {
-    case "waiting": return "Touch the sensor" + count + ".";
-    case "passed": return "Good" + count + ".";
-    case "retry": return "That did not read well. Touch the sensor again" + count + ".";
-    case "too-short": return "Too short. Touch the sensor a little longer" + count + ".";
-    case "not-centred": return "Put your finger in the middle of the sensor" + count + ".";
-    case "lift": return "Lift your finger and touch again" + count + ".";
+    case "waiting": return p.done > 0 ? "Touch the sensor again." : "Touch the sensor.";
+    case "passed": return "Good.";
+    case "retry": return "That did not read well. Touch the sensor again.";
+    case "too-short": return "Too short. Touch the sensor a little longer.";
+    case "not-centred": return "Put your finger in the middle of the sensor.";
+    case "lift": return "Good. Lift your finger and touch again.";
     default: return "";
     }
 }

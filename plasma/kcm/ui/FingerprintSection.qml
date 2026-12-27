@@ -41,44 +41,70 @@ ColumnLayout {
             }
         }
     }
-    Kirigami.FormLayout {
+    // While a finger is recorded, and until the person goes on, the print takes the place of the form.
+    property bool another: false
+    readonly property bool recording: settings.fingerResult === "recording"
+    readonly property bool showsPrint: recording || (settings.fingerResult === "recorded" && !another)
+    ColumnLayout {
+        objectName: "form"
         Layout.fillWidth: true
-        visible: !section.unavailable && Fingers.addable(section.settings.fingersJson).length > 0
-        QQC2.ComboBox {
-            id: finger
-            Kirigami.FormData.label: "Finger:"
-            model: Fingers.addable(section.settings.fingersJson)
-            displayText: Fingers.fingerWords(currentText)
-            delegate: QQC2.ItemDelegate { required property string modelData; text: Fingers.fingerWords(modelData) }
+        visible: section.enrolled !== null && !section.showsPrint && hands.addable.length > 0
+        QQC2.Label { text: "Click the finger you want to add:" }
+        Hands {
+            id: hands
+            objectName: "hands"
+            enabled: !section.busy
+            recorded: section.enrolled || []
+            addable: Fingers.addable(section.settings.fingersJson)
+            onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
         }
-        Kirigami.PasswordField {
-            id: pin
-            placeholderText: ""
-            Kirigami.FormData.label: "PIN:"
-            onAccepted: if (record.enabled) record.clicked()
-        }
-        QQC2.Button {
-            id: record
-            text: "Record"
-            enabled: pin.text !== "" && finger.currentText !== "" && !section.busy
-            onClicked: {
-                section.settings.enrolFinger(finger.currentText, pin.text);
-                pin.text = "";
+        QQC2.Label { text: Fingers.fingerWords(hands.chosen); font.bold: true; Layout.preferredWidth: hands.width; horizontalAlignment: Text.AlignHCenter }
+        RowLayout {
+            QQC2.Label { text: "PIN:" }
+            Kirigami.PasswordField {
+                id: pin
+                placeholderText: ""
+                onAccepted: if (record.enabled) record.clicked()
+            }
+            QQC2.Button {
+                id: record
+                objectName: "record"
+                text: "Record"
+                enabled: pin.text !== "" && hands.chosen !== "" && !section.busy
+                onClicked: {
+                    section.another = false;
+                    section.settings.enrolFinger(hands.chosen, pin.text);
+                    pin.text = "";
+                }
             }
         }
     }
-    QQC2.Label {
-        objectName: "finger-step"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        text: section.settings.fingerResult === "recording" ? Fingers.stepText(section.settings.fingerProgress) : ""
-        visible: text !== ""
+    RowLayout {
+        objectName: "print"
+        visible: section.showsPrint
+        spacing: Kirigami.Units.largeSpacing
+        FingerPrint {
+            share: Fingers.share(section.settings.fingerProgress)
+            missed: section.recording && Fingers.missed(section.settings.fingerProgress)
+            complete: section.settings.fingerResult === "recorded"
+            faint: Kirigami.Theme.disabledTextColor
+        }
+        ColumnLayout {
+            QQC2.Label {
+                objectName: "finger-step"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.bold: true
+                text: (section.recording && Fingers.stepText(section.settings.fingerProgress)) || Fingers.resultText(section.settings.fingerResult)
+            }
+            QQC2.Button { text: "Add another finger"; visible: !section.recording && hands.addable.length > 0; onClicked: section.another = true }
+        }
     }
     QQC2.Label {
         objectName: "finger-result"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         text: Fingers.resultText(section.settings.fingerResult)
-        visible: text !== ""
+        visible: text !== "" && !section.showsPrint && section.settings.fingerResult !== "recorded"
     }
 }

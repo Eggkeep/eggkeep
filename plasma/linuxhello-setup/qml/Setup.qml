@@ -79,7 +79,7 @@ Rectangle {
         else if (pinTested && step === "pin") testField.forceActiveFocus();
         tryingPin = "";
     }
-    onFingerResultChanged: if (Steps.endsProof(fingerResult)) provenPin = ""
+    onFingerResultChanged: { if (Steps.endsProof(fingerResult)) provenPin = ""; if (fingerResult === "recorded" && step === "finger") next.forceActiveFocus(); }
     onFaceResultChanged: if (!faceTested && Steps.endsProof(faceResult)) provenPin = ""
     onFinished: provenPin = ""
     Timer { objectName: "proof-ends"; interval: 300000; running: setup.provenPin !== "" && !setup.busy; onTriggered: setup.provenPin = "" }
@@ -93,9 +93,13 @@ Rectangle {
     }
     onHasPinChanged: if (hasPin && step === "pin") testField.forceActiveFocus()
 
+    // While a finger is recorded, and until the person goes on, the print takes the place of the form.
+    property bool anotherFinger: false
+    readonly property bool showsPrint: fingerResult === "recording" || (fingerResult === "recorded" && !anotherFinger)
     function recordFinger() {
         var pin = provenPin || fingerPin.text;
         if (busy || pin === "" || hands.chosen === "") return;
+        anotherFinger = false;
         settings.enrolFinger(hands.chosen, pin);
         fingerPin.text = "";
     }
@@ -334,23 +338,43 @@ Rectangle {
             Column { // finger
                 width: parent.width; spacing: 12; visible: setup.step === "finger"
                 Words { text: setup.fingers !== null && setup.fingers.length > 0 ? "Recorded: " + setup.fingers.map(Fingers.fingerWords).join(", ") + ". You can record another." : "Then a touch of the sensor does what your PIN does." }
-                readonly property int first: setup.provenPin === "" ? 1 : 0
-                Todo { visible: parent.first === 1; number: 1; words: "Type your PIN. It keeps others from adding their finger." }
-                Secret { id: fingerPin; objectName: "finger-pin"; visible: setup.provenPin === ""; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: fingerButton.forceActiveFocus(); height: 36 }
-                Todo { number: parent.first + 1; words: "Click the finger you want to use." }
-                Hands {
-                    id: hands
-                    objectName: "hands"
-                    enabled: !setup.busy
-                    recorded: setup.fingers || []
-                    addable: Fingers.addable(setup.settings.fingersJson)
-                    // The right index finger, which most people use, or else the first that is left.
-                    onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
+                Column { // choosing the finger
+                    id: fingerForm
+                    objectName: "finger-form"
+                    width: parent.width; spacing: 12; visible: !setup.showsPrint
+                    readonly property int first: setup.provenPin === "" ? 1 : 0
+                    Todo { visible: parent.first === 1; number: 1; words: "Type your PIN. It keeps others from adding their finger." }
+                    Secret { id: fingerPin; objectName: "finger-pin"; visible: setup.provenPin === ""; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: fingerButton.forceActiveFocus(); height: 36 }
+                    Todo { number: parent.first + 1; words: "Click the finger you want to use." }
+                    Hands {
+                        id: hands
+                        objectName: "hands"
+                        enabled: !setup.busy
+                        recorded: setup.fingers || []
+                        addable: Fingers.addable(setup.settings.fingersJson)
+                        // The right index finger, which most people use, or else the first that is left.
+                        onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
+                    }
+                    Words { objectName: "finger-name"; text: Fingers.fingerWords(hands.chosen); font.bold: true; color: "#f8982a"; width: hands.width; horizontalAlignment: Text.AlignHCenter }
+                    Todo { number: parent.first + 2; words: "Press Record, then touch the sensor again and again, until it says that it is done." }
+                    Push { id: fingerButton; objectName: "record-finger"; text: "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || fingerPin.text !== "") && hands.chosen !== ""; onClicked: setup.recordFinger() }
                 }
-                Words { objectName: "finger-name"; text: Fingers.fingerWords(hands.chosen); font.bold: true; color: "#f8982a"; width: hands.width; horizontalAlignment: Text.AlignHCenter }
-                Todo { number: parent.first + 2; words: "Press Record, then touch the sensor again and again, until it says that it is done." }
-                Push { id: fingerButton; objectName: "record-finger"; text: "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || fingerPin.text !== "") && hands.chosen !== ""; onClicked: setup.recordFinger() }
-                Words { objectName: "finger-said"; font.bold: true; text: (setup.settings.fingerResult === "recording" && Fingers.stepText(setup.settings.fingerProgress)) || Fingers.resultText(setup.settings.fingerResult) }
+                FingerPrint {
+                    objectName: "print"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 180; height: 204
+                    visible: setup.showsPrint
+                    share: Fingers.share(setup.settings.fingerProgress)
+                    missed: setup.fingerResult === "recording" && Fingers.missed(setup.settings.fingerProgress)
+                    complete: setup.fingerResult === "recorded"
+                }
+                Words {
+                    objectName: "finger-said"
+                    font { bold: true; pixelSize: setup.showsPrint ? 18 : 15 }
+                    horizontalAlignment: setup.showsPrint ? Text.AlignHCenter : Text.AlignLeft
+                    text: (setup.settings.fingerResult === "recording" && Fingers.stepText(setup.settings.fingerProgress)) || (setup.fingerResult === "recorded" && !setup.showsPrint ? "" : Fingers.resultText(setup.settings.fingerResult))
+                }
+                Push { objectName: "another-finger"; text: "Add another finger"; width: 190; anchors.horizontalCenter: parent.horizontalCenter; visible: setup.showsPrint && setup.fingerResult === "recorded"; onClicked: { setup.anotherFinger = true; fingerPin.forceActiveFocus(); } }
             }
 
             Column { // face
@@ -403,7 +427,7 @@ Rectangle {
             objectName: "next"
             text: Steps.onward(setup.step, setup.fingers, setup.face)
             // The PIN step has its own main button until there is a PIN.
-            main: setup.step === "welcome" || setup.step === "done" || (setup.step === "pin" && setup.provenPin !== "")
+            main: setup.step === "welcome" || setup.step === "done" || (setup.step === "pin" && setup.provenPin !== "") || (setup.step === "finger" && setup.showsPrint)
             enabled: setup.mayGoOn && (setup.reachable || setup.step === "done")
             onClicked: setup.goOn()
         }

@@ -37,8 +37,8 @@ TestCase {
 
     function test_each_touch_has_its_words() {
         compare(Fingers.stepText('{"step":"waiting","done":0,"needed":0}'), "Touch the sensor.");
-        compare(Fingers.stepText('{"step":"lift","done":2,"needed":0}'), "Lift your finger and touch again (2 done).");
-        compare(Fingers.stepText('{"step":"passed","done":3,"needed":8}'), "Good (3 of 8 done).");
+        compare(Fingers.stepText('{"step":"lift","done":2,"needed":0}'), "Good. Lift your finger and touch again.");
+        compare(Fingers.stepText('{"step":"passed","done":3,"needed":8}'), "Good.");
         compare(Fingers.stepText(""), "");
     }
 
@@ -66,5 +66,17 @@ TestCase {
         verify(Reset.resultText("cancelled: ").indexOf("Nothing was changed") > 0);
         verify(Reset.resultText("failure: not-recognised").indexOf("Nothing was changed") > 0);
         compare(Reset.resultText("reset"), "Done. Set a new PIN above.");
+    }
+
+    function test_the_share_of_a_recording() {
+        compare(Fingers.share(""), 0);
+        compare(Fingers.share('{"step":"waiting","done":0,"needed":8}'), 0);
+        compare(Fingers.share('{"step":"lift","done":4,"needed":8}'), 0.5);
+        compare(Fingers.share('{"step":"lift","done":9,"needed":8}'), 1);
+        var few = Fingers.share('{"step":"lift","done":2,"needed":0}'), more = Fingers.share('{"step":"lift","done":9,"needed":0}');
+        verify(few > 0 && more > few && more < 1, "a sensor that does not say how many");
+        compare(Fingers.missed('{"step":"retry","done":4,"needed":8}'), true);
+        compare(Fingers.missed('{"step":"lift","done":4,"needed":8}'), false);
+        compare(Fingers.missed(""), false);
     }
 }
