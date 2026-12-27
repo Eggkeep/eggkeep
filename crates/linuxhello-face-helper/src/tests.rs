@@ -618,3 +618,10 @@ fn the_log_gets_the_last_words_of_howdy_as_plain_text() {
     assert_eq!(last_words("\n \n"), "it said nothing");
     assert_eq!(last_words(&"x".repeat(900)).len(), 500);
 }
+
+#[test]
+fn a_camera_that_gives_no_picture_is_unavailable_not_a_failure() {
+    let said = "Please look straight into the camera\nFailed to read camera specified in the 'device_path' config option, aborting\n";
+    assert_eq!(add_answer(14, said), NOT_RUN);
+    assert_eq!(add_answer(1, "No face detected, aborting"), NO_FACE);
+}

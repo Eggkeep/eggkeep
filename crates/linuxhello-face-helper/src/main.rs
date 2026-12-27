@@ -43,11 +43,19 @@ fn camera_of(arguments: &[String]) -> Option<&Path> {
     }
 }
 
-/// What `infrared <device>` answers: 0 when the camera counts as infrared, 1 when it does not, 2 when
-/// it cannot be asked (`a_camera_is_judged_by_its_formats`).
+/// What `infrared <device>` answers: 0 when the camera delivers nothing but greyscale, 4 when it counts
+/// as infrared but offers other formats too, 1 when it does not count as infrared, 2 when it cannot be
+/// asked (`a_camera_is_judged_by_its_formats`). A sign-in accepts 0 and 4; the set-up prefers 0, because
+/// a raw entry of a laptop's camera chip offers everything and gives Howdy no picture (#784).
 fn judge(device: &Path, formats_of: FormatsOf) -> u8 {
     match formats_of(device) {
-        Ok(formats) if is_infrared(&formats) => 0,
+        Ok(formats) if is_infrared(&formats) => {
+            if formats.iter().all(|format| is_infrared(&[*format])) {
+                0
+            } else {
+                4
+            }
+        }
         Ok(_) => 1,
         Err(_) => 2,
     }
@@ -166,6 +174,13 @@ mod tests {
         let camera = Path::new("/dev/video0");
         assert_eq!(judge(camera, |_| Ok(vec![u32::from_le_bytes(*b"GREY")])), 0);
         assert_eq!(judge(camera, |_| Ok(vec![u32::from_le_bytes(*b"YUYV")])), 1);
+        let grey_and_colour = |_: &Path| {
+            Ok(vec![
+                u32::from_le_bytes(*b"GREY"),
+                u32::from_le_bytes(*b"YUYV"),
+            ])
+        };
+        assert_eq!(judge(camera, grey_and_colour), 4);
         assert_eq!(judge(camera, |_| Ok(vec![])), 1);
         assert_eq!(
             judge(camera, |_| Err(std::io::Error::other("not a camera"))),

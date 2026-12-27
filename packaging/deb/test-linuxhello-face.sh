@@ -13,11 +13,13 @@ cmd="$here/linuxhello-face"
 pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); echo "FAIL $1: $2"; fi; }
 
-# A camera is a file that holds its formats; the helper answers 0 for GREY, 1 for others, 2 for none.
+# A camera is a file that holds its formats; the helper answers 0 for GREY alone, 4 for GREY
+# among others, 1 for others, 2 for none.
 cat > "$dir/bin/helper" <<'SH'
 #!/bin/sh
 [ "$1" = infrared ] && [ -s "$2" ] || exit 2
-grep -q GREY "$2"
+grep -q GREY "$2" || exit 1
+! grep -q YUYV "$2" || exit 4
 SH
 # The sockets are on while the file "on" exists.
 cat > "$dir/bin/systemctl" <<'SH'
@@ -96,6 +98,22 @@ check "restore does not add Howdy where it was not" '! grep -q pam_howdy "$auth"
 reset; howdy; ln -s ../../video2 "$LH_FACE_ROOT/dev/v4l/by-path/pci-ir"
 "$cmd" enable > /dev/null
 check "a name that stays the same is preferred" '[ "$(camera)" = "$LH_FACE_ROOT/dev/v4l/by-path/pci-ir" ]'
+
+# The camera chip of a laptop comes first and offers everything; the infrared camera is on USB (#784).
+reset; howdy; printf 'GREY\nYUYV\n' > "$LH_FACE_ROOT/dev/video0"; ln -s ../../video0 "$LH_FACE_ROOT/dev/v4l/by-path/pci-chip"
+ln -s ../../video2 "$LH_FACE_ROOT/dev/v4l/by-path/pci-usb-ir"
+"$cmd" enable > /dev/null
+check "a camera with nothing but grey is preferred to one that offers grey too" '[ "$(camera)" = "$LH_FACE_ROOT/dev/v4l/by-path/pci-usb-ir" ]'
+
+reset; howdy; rm "$LH_FACE_ROOT/dev/video2"; printf 'GREY\nYUYV\n' | tee "$LH_FACE_ROOT/dev/video0" > "$LH_FACE_ROOT/dev/video3"
+ln -s ../../video0 "$LH_FACE_ROOT/dev/v4l/by-path/pci-chip"; ln -s ../../video3 "$LH_FACE_ROOT/dev/v4l/by-path/pci-0-usb-0"
+"$cmd" enable > /dev/null
+check "else one on USB that offers grey among others" '[ "$(camera)" = "$LH_FACE_ROOT/dev/v4l/by-path/pci-0-usb-0" ]'
+check "status calls it infrared, as a sign-in does" 'grep -q "pci-0-usb-0, infrared" <<<"$("$cmd" status)"'
+
+reset; howdy; rm "$LH_FACE_ROOT/dev/video2"; printf 'GREY\nYUYV\n' > "$LH_FACE_ROOT/dev/video0"
+"$cmd" enable > /dev/null 2>&1
+check "an entry of the camera chip is never chosen" '[ "$(camera)" = none ]'
 
 reset; howdy; sed -i 's/= none/= \/dev\/mine/' "$config"
 "$cmd" enable > /dev/null

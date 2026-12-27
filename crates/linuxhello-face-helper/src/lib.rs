@@ -501,6 +501,9 @@ fn add_answer(code: u8, output: &str) -> u8 {
         TOO_DARK
     } else if output.contains("no face detected") || output.contains("multiple faces") {
         NO_FACE
+    } else if output.contains("failed to read camera") || output.contains("find a camera device") {
+        // Howdy 3 has a camera in its settings that gives no picture (#784).
+        NOT_RUN
     } else {
         FAILED
     }
@@ -554,7 +557,7 @@ pub fn serve(stream: &mut UnixStream, howdy: &Howdy, role: Role) -> Outcome {
             Verb::Add => match run(&howdy.add, &name, stream, true) {
                 Some((code, output)) => {
                     let answer = add_answer(code, &output);
-                    if answer == FAILED {
+                    if answer == FAILED || answer == NOT_RUN {
                         // The Agent gets one byte, so the reason is only in the log.
                         eprintln!(
                             "linuxhello-face-helper: Howdy could not record the face: {}",
