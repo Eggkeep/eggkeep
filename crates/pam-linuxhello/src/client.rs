@@ -979,6 +979,17 @@ impl Attempt<'_> {
     }
 }
 
+/// Whether the module shows messages, when the program that asks set `PAM_SILENT` as `silent` says.
+///
+/// `sudo` always hears them. The `sudo` of Ubuntu 26.04 (sudo-rs 0.2.13) sets the flag for every
+/// command that opens no login shell, and then the person was told neither that the PIN was wrong nor
+/// that it is locked, for how long, and that the password still works. Any other program that asks
+/// for silence gets it.
+#[must_use]
+pub fn speaks(silent: bool, context: Option<&str>) -> bool {
+    !silent || context == Some("sudo")
+}
+
 /// The PAM code of the Agent's `result`, telling the person what happened (ADR-0023, amendment of
 /// 2026-11-21, point 5).
 fn outcome(

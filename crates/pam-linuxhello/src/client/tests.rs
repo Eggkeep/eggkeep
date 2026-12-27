@@ -1883,3 +1883,13 @@ fn another_owner_change_does_not_end_the_attempt() {
     assert_eq!(code, Code::Denied);
     server.join().unwrap();
 }
+
+#[test]
+fn sudo_hears_why_it_was_refused_also_when_it_asks_for_silence() {
+    assert!(speaks(true, Some("sudo")));
+    for context in ["login", "unlock", "session"] {
+        assert!(!speaks(true, Some(context)), "{context}");
+        assert!(speaks(false, Some(context)), "{context}");
+    }
+    assert!(!speaks(true, None));
+}

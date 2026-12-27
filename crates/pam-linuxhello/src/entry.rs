@@ -138,7 +138,7 @@ struct PamConversation {
     conv: Option<ConvFn>,
     /// The application's data.
     appdata: *mut c_void,
-    /// Whether messages are shown (`PAM_SILENT` not set).
+    /// Whether messages are shown ([`client::speaks`]).
     speak: bool,
 }
 
@@ -268,7 +268,7 @@ unsafe fn authenticate(
     let mut conversation = PamConversation {
         conv: function,
         appdata,
-        speak: flags & PAM_SILENT == 0,
+        speak: client::speaks(flags & PAM_SILENT != 0, context.as_deref()),
     };
     // SAFETY: `pamh` is PAM's handle.
     let service = unsafe { item_text(pamh, PAM_SERVICE) };
