@@ -19,11 +19,11 @@ Window {
 
     visible: opened && !keeper.away
     title: "Set up Linux Hello"
-    width: 560
-    height: 480
-    minimumWidth: 480
-    minimumHeight: 420
-    color: "#1d2433"
+    width: 780
+    height: 640
+    minimumWidth: 660
+    minimumHeight: 480
+    color: "#1f2e45"
 
     // The tests put their own functions here. 3: nothing was shown (NOT_SHOWN in main.rs).
     property var quit: function () { Qt.quit(); }

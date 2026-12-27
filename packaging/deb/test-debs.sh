@@ -28,7 +28,7 @@ declare -A must=(
   [libpam-linuxhello]="usr/lib/x86_64-linux-gnu/security/pam_linuxhello.so usr/sbin/linuxhello-pam usr/share/linuxhello/pam/pam-insert.awk usr/share/linuxhello/pam/lock-screen-pam.sh usr/share/linuxhello/pam/kde-unavailable usr/share/doc/libpam-linuxhello/copyright"
   [linuxhello-passkeys]="$lib/linuxhello-ctap $lib/linuxhello-prompt usr/share/linuxhello/prompt/Main.qml usr/share/linuxhello/prompt/Prompt.qml usr/share/linuxhello/prompt/KeepsKeyboard.qml usr/share/dbus-1/system.d/io.github.LinuxHello.Ctap1.conf $polkit/rules.d/51-linuxhello-prompt.rules etc/apparmor.d/linuxhello-ctap etc/apparmor.d/linuxhello-prompt $units/linuxhello-ctap.service $units/linuxhello-prompt@.service usr/lib/udev/rules.d/70-linuxhello-uhid.rules usr/lib/udev/rules.d/71-linuxhello-session-key.rules usr/lib/udev/rules.d/72-linuxhello-uhid-input.rules usr/share/applications/linuxhello-prompt.desktop usr/share/doc/linuxhello-passkeys/copyright"
   [linuxhello-qml]="$qml/AgentLink/qmldir $qml/AgentLink/plugin.qmltypes $qml/AgentLink/libio_github_LinuxHello_AgentLink.so usr/share/icons/hicolor/scalable/apps/linuxhello.svg usr/share/doc/linuxhello-qml/copyright"
-  [linuxhello-setup]="usr/bin/linuxhello-setup usr/share/linuxhello/setup/Main.qml usr/share/linuxhello/setup/FirstRun.qml usr/share/linuxhello/setup/Setup.qml usr/share/linuxhello/setup/KeepsKeyboard.qml usr/share/linuxhello/setup/setup.js usr/share/linuxhello/setup/pin.js usr/share/linuxhello/setup/fingers.js usr/share/linuxhello/setup/face.js usr/share/applications/linuxhello-setup.desktop etc/xdg/autostart/linuxhello-setup-first-run.desktop usr/share/doc/linuxhello-setup/copyright"
+  [linuxhello-setup]="usr/bin/linuxhello-setup usr/share/linuxhello/setup/Main.qml usr/share/linuxhello/setup/FirstRun.qml usr/share/linuxhello/setup/Setup.qml usr/share/linuxhello/setup/KeepsKeyboard.qml usr/share/linuxhello/setup/Hands.qml usr/share/linuxhello/setup/setup.js usr/share/linuxhello/setup/pin.js usr/share/linuxhello/setup/fingers.js usr/share/linuxhello/setup/face.js usr/share/linuxhello/setup/linuxhello.svg usr/share/applications/linuxhello-setup.desktop etc/xdg/autostart/linuxhello-setup-first-run.desktop usr/share/doc/linuxhello-setup/copyright"
   [linuxhello-greeter]="usr/bin/linuxhello-greeter usr/sbin/linuxhello-greetd usr/lib/linuxhello/qml/io/github/LinuxHello/AuthPrompt/qmldir usr/lib/linuxhello/qml/io/github/LinuxHello/AuthPrompt/AuthPrompt.qml usr/share/linuxhello/greeter/Main.qml usr/share/linuxhello/greeter/Greeter.qml usr/share/linuxhello/greeter/greeter.js usr/share/doc/linuxhello-greeter/copyright"
   [linuxhello-settings]="usr/lib/x86_64-linux-gnu/qt6/plugins/plasma/kcms/systemsettings/kcm_linuxhello.so usr/share/doc/linuxhello-settings/copyright"
 )
@@ -99,6 +99,10 @@ desktop="$(one linuxhello-desktop)" && {
 }
 dpkg-deb --ctrl-tarfile "$(one linuxhello-greeter)" | tar -xOf - ./triggers 2>/dev/null | grep -qx 'interest-noawait /usr/bin/sddm' \
   && ok "the greeter package hears of an update of SDDM" || bad "the greeter package hears of an update of SDDM" "no trigger"
+dpkg-deb --ctrl-tarfile "$desktop" | tar -xOf - ./triggers 2>/dev/null | grep -qx 'interest-noawait linuxhello-next-step' \
+  && ok "linuxhello-desktop says the next step after everything else" || bad "linuxhello-desktop says the next step after everything else" "no trigger"
+dpkg-deb --ctrl-tarfile "$desktop" | tar -xOf - ./templates 2>/dev/null | grep -qx 'Template: linuxhello-desktop/use-for' \
+  && ok "linuxhello-desktop asks where to use Linux Hello" || bad "linuxhello-desktop asks where to use Linux Hello" "no template"
 dpkg-deb --field "$services" Depends | grep -q 'libtss2-esys' \
   && ok "the services depend on the TSS2 library the provider links" \
   || bad "the services depend on the TSS2 library the provider links" "$(dpkg-deb --field "$services" Depends)"

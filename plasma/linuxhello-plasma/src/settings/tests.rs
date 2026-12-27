@@ -86,6 +86,12 @@ impl FakeAgent {
             .unwrap()
             .push(format!("SetPasskeyFile {id}"));
     }
+    async fn authenticate(&self, id: &str, context: &str) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("Authenticate {id} {context}"));
+    }
     async fn expect_pin(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("ExpectPin {id}"));
     }
@@ -652,6 +658,45 @@ fn recording_a_face_sends_the_pin_only_over_the_pin_socket() {
         );
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn testing_the_pin_is_a_sign_in_at_the_lock_screen_with_the_pin_only_on_the_socket() {
+    let daemon = Daemon::start();
+    let dir = std::env::temp_dir().join(format!("lh-test-pin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("pin.sock");
+    let _ = std::fs::remove_file(&path);
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let socket = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut frame = Vec::new();
+        stream.read_to_end(&mut frame).unwrap();
+        stream.write_all(&[REPLY_ACCEPTED]).unwrap();
+        frame
+    });
+    futures_lite::future::block_on(async {
+        let (agent, calls, client) = setup(&daemon, false).await;
+        let answer = answer_when_called(
+            agent,
+            Arc::clone(&calls),
+            "ExpectPin",
+            ("failure", "not-recognised"),
+        );
+        let pin = Zeroizing::new(b"246810".to_vec());
+        let outcome = test_pin_flow(&client, &path, 1000, pin).await;
+        let _agent = answer.join().unwrap();
+        assert_eq!(outcome, Err("failure: not-recognised".to_string()));
+        let calls = calls.lock().unwrap().clone();
+        assert!(calls
+            .iter()
+            .any(|c| c.starts_with("Authenticate ") && c.ends_with(" unlock")));
+        assert!(!calls.iter().any(|c| c.contains("246810")));
+        assert!(calls.last().unwrap().starts_with("ClosePrompt "));
+    });
+    assert_eq!(&socket.join().unwrap()[2..], b"246810");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

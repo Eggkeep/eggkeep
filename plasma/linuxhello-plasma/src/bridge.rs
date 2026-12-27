@@ -75,6 +75,9 @@ pub mod qobject {
         fn set_pin(self: Pin<&mut AgentSettings>, new_pin: &QString);
 
         #[qinvokable]
+        fn test_pin(self: Pin<&mut AgentSettings>, pin: &QString);
+
+        #[qinvokable]
         fn change_pin(self: Pin<&mut AgentSettings>, current_pin: &QString, new_pin: &QString);
 
         #[qinvokable]

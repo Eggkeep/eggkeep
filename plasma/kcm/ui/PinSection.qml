@@ -61,5 +61,7 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         text: section.problem !== "" ? section.problem : Pin.resultText(section.settings.pinResult)
         visible: text !== ""
+        color: section.problem === "" && Pin.waiting(section.settings.pinResult) ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+        font.bold: Pin.waiting(section.settings.pinResult)
     }
 }

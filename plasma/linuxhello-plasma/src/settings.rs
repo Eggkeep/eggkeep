@@ -89,7 +89,8 @@ pub struct AgentSettingsRust {
     pub(crate) user_policy: QString,
     /// The name of the last error (`Denied`, `Unavailable`, `InvalidPolicy`, …), or empty.
     pub(crate) error: QString,
-    /// The last PIN change: empty, `running`, `success`, or why it failed.
+    /// The last PIN change: empty, `running`, `success`, or why it failed; for a test of the PIN
+    /// `testing`, `right`, or why not.
     pub(crate) pin_result: QString,
     /// `{"has": bool}`: whether the person has a face model; `null` when the Agent cannot say
     /// (no face helper, or Howdy not installed); the page then says what is missing.
@@ -351,6 +352,31 @@ pub(crate) async fn pin_flow(
         "pin",
         (member, None),
         &pins,
+        &mut |_, _, _| {},
+    )
+    .await
+}
+
+/// Tests the caller's PIN by a sign-in as the lock screen does it: `Authenticate` for `unlock` on a prompt,
+/// with the PIN on the PIN socket. `Ok(())` when it signs in; otherwise as for [`pin_flow`]. A wrong PIN
+/// counts like one at the lock screen.
+///
+/// # Errors
+///
+/// As described; never the PIN.
+pub(crate) async fn test_pin_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    pin: Zeroizing<Vec<u8>>,
+) -> Result<(), String> {
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "test-pin",
+        ("Authenticate", Some("unlock")),
+        &[pin],
         &mut |_, _, _| {},
     )
     .await
@@ -845,6 +871,19 @@ impl AgentSettings {
     /// Sets the caller's first PIN.
     pub fn set_pin(self: Pin<&mut Self>, new_pin: &QString) {
         self.run_pin(None, Zeroizing::new(new_pin.to_string().into_bytes()));
+    }
+
+    /// Tests the caller's PIN; `pinResult` becomes `testing`, then `right`, or why not.
+    pub fn test_pin(self: Pin<&mut Self>, pin: &QString) {
+        let pin = Zeroizing::new(pin.to_string().into_bytes());
+        self.run_action(
+            Self::set_pin_result,
+            "testing",
+            "right",
+            move |connection, socket| {
+                Box::pin(async move { test_pin_flow(connection, socket, my_uid(), pin).await })
+            },
+        );
     }
 
     /// Changes the caller's PIN.

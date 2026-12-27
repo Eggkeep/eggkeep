@@ -51,6 +51,11 @@ function problem(newPin, again, rulesJson) {
     return "";
 }
 
+// Whether the words for pinResult ask the person to wait; they are then red, so that nobody misses them.
+function waiting(pinResult) {
+    return pinResult === "running";
+}
+
 // Whether the person has a PIN, from pinJson; null when it is not known.
 function isSet(pinJson) {
     try { var p = JSON.parse(pinJson); return p ? !!p.set : null; } catch (e) { return null; }
@@ -59,7 +64,7 @@ function isSet(pinJson) {
 // The words for pinResult: how the last set or change ended.
 function resultText(pinResult) {
     if (pinResult === "" ) return "";
-    if (pinResult === "running") return "Checking…";
+    if (pinResult === "running") return "Please wait: this can take up to 40 seconds.";
     if (pinResult === "success") return "Done. Your PIN is saved.";
     if (pinResult.indexOf("failure: not-recognised") === 0) return "The current PIN is not right. Nothing was changed.";
     if (pinResult.indexOf("locked") === 0 || pinResult.indexOf("failure: locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";

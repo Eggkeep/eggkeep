@@ -75,7 +75,10 @@ fn the_window_starts_no_program() {
     let mut files = 0;
     for file in std::fs::read_dir(qml).unwrap() {
         let path = file.unwrap().path();
-        let text = std::fs::read_to_string(&path).unwrap();
+        // The name of the SVG format looks like an address, but nothing opens it.
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
         files += 1;
         for word in [
             "Process",
