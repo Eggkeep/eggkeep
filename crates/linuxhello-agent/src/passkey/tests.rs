@@ -1718,6 +1718,7 @@ mod portable {
             _uid: u32,
             _gesture: &Gesture,
             new: &NewPasskey<'_>,
+            _cancel: &Cancel,
         ) -> Result<Made, NoSignature> {
             self.made.lock().unwrap().push((
                 new.rp_id.into(),
@@ -2018,6 +2019,10 @@ mod portable {
         made: AtomicBool,
         /// The name of each operation that was asked for.
         asked: Mutex<Vec<&'static str>>,
+        /// Fired while a passkey is made: the browser gives up at that moment.
+        cancelled_while_making: Mutex<Option<Cancel>>,
+        /// The website and the credential ID of each passkey that was deleted.
+        deleted: Mutex<Vec<(String, Vec<u8>)>>,
     }
 
     impl Bridge for FakeBridge {
@@ -2048,10 +2053,22 @@ mod portable {
                 Operation::Create { user_name, .. } if there => {
                     assert_eq!(user_name, "ada@home");
                     self.made.store(true, Ordering::SeqCst);
+                    if let Some(cancel) = &*self.cancelled_while_making.lock().unwrap() {
+                        cancel.fire();
+                    }
                     Ok(Answer::Created {
                         credential_id: vec![2; 32],
                         public_key: [4; 65],
                     })
+                }
+                Operation::Delete {
+                    relying_party,
+                    credential_id,
+                } if there => {
+                    let which = (relying_party.clone(), credential_id.clone());
+                    self.deleted.lock().unwrap().push(which);
+                    self.made.store(false, Ordering::SeqCst);
+                    Ok(Answer::Deleted)
                 }
                 _ => Err(BridgeError::Refused(Refusal::NoFile)),
             }
@@ -2099,6 +2116,8 @@ mod portable {
             there: AtomicBool::new(true),
             made: AtomicBool::new(false),
             asked: Mutex::default(),
+            cancelled_while_making: Mutex::default(),
+            deleted: Mutex::default(),
         });
         let root = soft.dir.path().join("users");
         let renewal = Arc::new(Renewal::new(
@@ -2224,11 +2243,14 @@ mod portable {
             user_name: "ada@home",
         };
         let wrong = typed(&soft.lock.0, soft.auth(b"9999"));
-        assert_eq!(file.make(1000, &wrong, &new), Err(NoSignature::NotOpened));
+        assert_eq!(
+            file.make(1000, &wrong, &new, &Cancel::default()),
+            Err(NoSignature::NotOpened)
+        );
         assert!(bridge.asked.lock().unwrap().is_empty());
         drop(wrong);
         let pin = typed(&soft.lock.0, soft.auth(b"1234"));
-        let made = file.make(1000, &pin, &new).unwrap();
+        let made = file.make(1000, &pin, &new, &Cancel::default()).unwrap();
         assert_eq!(made.credential_id, [2; 32]);
         assert_eq!(bridge.asked_until_the_renewal(), ["create", "list-all"]);
         let until = Instant::now() + Duration::from_secs(10);
@@ -2236,5 +2258,63 @@ mod portable {
             assert!(Instant::now() < until, "not listed");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_portable_creation_cancelled_before_it_is_made_writes_nothing() {
+        let Some(soft) = SoftKeys::start(b"1234", false) else {
+            return;
+        };
+        let (file, bridge) = real(&soft);
+        let new = NewPasskey {
+            rp_id: "github.com",
+            user_id: b"ada",
+            user_name: "ada@home",
+        };
+        let cancel = Cancel::default();
+        cancel.fire();
+        let pin = typed(&soft.lock.0, soft.auth(b"1234"));
+        let made = file.make(1000, &pin, &new, &cancel);
+        assert_eq!(made, Err(NoSignature::Cancelled));
+        assert_eq!(bridge.asked_until_the_renewal(), ["list-all"]);
+        assert!(!bridge.made.load(Ordering::SeqCst));
+    }
+
+    /// The bridge writes the passkey while it makes it, and the website never hears of one that the
+    /// browser gave up. Kept, it would be offered at every sign-in and always fail (#809).
+    #[test]
+    fn a_portable_creation_cancelled_while_it_is_made_is_taken_out_again() {
+        let Some(soft) = SoftKeys::start(b"1234", false) else {
+            return;
+        };
+        let (file, bridge) = real(&soft);
+        let new = NewPasskey {
+            rp_id: "github.com",
+            user_id: b"ada",
+            user_name: "ada@home",
+        };
+        let cancel = Cancel::default();
+        *bridge.cancelled_while_making.lock().unwrap() = Some(cancel.clone());
+        let pin = typed(&soft.lock.0, soft.auth(b"1234"));
+        let made = file.make(1000, &pin, &new, &cancel);
+        assert_eq!(made, Err(NoSignature::Cancelled));
+        assert_eq!(
+            bridge.asked_until_the_renewal(),
+            ["create", "delete", "list-all"]
+        );
+        // Exactly the new one: the earlier passkey [1; 32] for the same website stays.
+        let deleted = bridge.deleted.lock().unwrap();
+        assert_eq!(*deleted, [("github.com".to_string(), vec![2; 32])]);
+        let listed = file.listed(1000, &rp_id_hash("github.com"));
+        assert_eq!(listed, [named(1)]);
+    }
+
+    #[test]
+    fn a_cancelled_portable_creation_is_answered_as_cancelled() {
+        let (s, _) = routed(&[], Err(NoSignature::Cancelled));
+        let (status, fields) = run(&s, Command::MakeCredential, &creation(true));
+        assert_eq!(status, ctap_status::KEEPALIVE_CANCEL);
+        assert!(fields.is_empty());
+        assert!(!locked_out(&s), "the PIN was right");
     }
 }

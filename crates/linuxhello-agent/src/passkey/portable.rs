@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{Gesture, TpmKeys};
+use crate::bus::ctap::Cancel;
 use crate::methods::pin::enrol::PasskeyFiles;
 use crate::pinrecord::{hex, read_trusted, replace_file, unhex, PinRecordStore, RecordError};
 use crate::webauthn::{assertion_auth_data, rp_id_hash, FLAG_BE, FLAG_BS};
@@ -339,6 +340,8 @@ pub enum NoSignature {
         /// Whether the TPM accepted the gesture before the failure.
         opened: bool,
     },
+    /// The browser gave up while the passkey was made. The gesture was right, and none was kept.
+    Cancelled,
 }
 
 /// The portable passkeys of the Agent's users.
@@ -362,12 +365,20 @@ pub trait PortableKeys: Send + Sync {
     /// Whether `uid` has set up a passkey file. Nothing is opened: it may still turn out to be gone.
     fn has_file(&self, uid: u32) -> bool;
 
-    /// Makes `new` in the file of `uid`, opened with `gesture`.
+    /// Makes `new` in the file of `uid`, opened with `gesture`. When `cancel` fires first, the website
+    /// never hears of the passkey, so it is not kept.
     ///
     /// # Errors
     ///
-    /// [`NoSignature`]; the file is then unchanged.
-    fn make(&self, uid: u32, gesture: &Gesture, new: &NewPasskey<'_>) -> Result<Made, NoSignature>;
+    /// [`NoSignature`]; the file is then without the new passkey, unless taking it out again failed too,
+    /// which the journal says.
+    fn make(
+        &self,
+        uid: u32,
+        gesture: &Gesture,
+        new: &NewPasskey<'_>,
+        cancel: &Cancel,
+    ) -> Result<Made, NoSignature>;
 }
 
 /// The portable passkeys in the persons' passkey files, opened by the KeePassXC bridge.
@@ -450,23 +461,46 @@ impl PortableKeys for PasskeyFile {
         matches!(self.renewal.records.load_sealed(uid), Ok(Some(_)))
     }
 
-    fn make(&self, uid: u32, gesture: &Gesture, new: &NewPasskey<'_>) -> Result<Made, NoSignature> {
+    /// The bridge writes the passkey while it makes it. So a cancel is looked for before, when nothing is
+    /// written, and after, when exactly the new passkey is deleted
+    /// (`a_portable_creation_cancelled_while_it_is_made_is_taken_out_again`).
+    fn make(
+        &self,
+        uid: u32,
+        gesture: &Gesture,
+        new: &NewPasskey<'_>,
+        cancel: &Cancel,
+    ) -> Result<Made, NoSignature> {
         self.with_file(uid, gesture, |ask| {
+            if cancel.is_fired() {
+                return Err(NoSignature::Cancelled);
+            }
             let answer = ask(Operation::Create {
                 relying_party: new.rp_id.to_owned(),
                 user_handle: new.user_id.to_vec(),
                 user_name: new.user_name.to_owned(),
             })?;
-            match answer {
-                Answer::Created {
+            let Answer::Created {
+                credential_id,
+                public_key,
+            } = answer
+            else {
+                return Err(NoSignature::Failed { opened: true });
+            };
+            if cancel.is_fired() {
+                let taken_out = ask(Operation::Delete {
+                    relying_party: new.rp_id.to_owned(),
                     credential_id,
-                    public_key,
-                } => Ok(Made {
-                    credential_id,
-                    public_key,
-                }),
-                _ => Err(NoSignature::Failed { opened: true }),
+                });
+                if taken_out != Ok(Answer::Deleted) {
+                    eprintln!("linuxhello-agent: a cancelled passkey is still in the passkey file");
+                }
+                return Err(NoSignature::Cancelled);
             }
+            Ok(Made {
+                credential_id,
+                public_key,
+            })
         })
     }
 }

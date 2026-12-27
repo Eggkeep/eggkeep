@@ -860,7 +860,7 @@ impl PasskeyBackend {
             user_id: &request.user_id,
             user_name: request.user_name.as_deref().unwrap_or_default(),
         };
-        let (answer, opened) = match portable.make(uid, &gesture, &new) {
+        let (answer, opened) = match portable.make(uid, &gesture, &new, cancel) {
             Ok(made) => {
                 // The bridge makes every passkey with both flags set: it may be copied, and counts as copied.
                 let verified = if request.uv { FLAG_UV } else { 0 };
@@ -877,6 +877,7 @@ impl PasskeyBackend {
             }
             Err(NoSignature::NotOpened) => (status(OPERATION_DENIED), Some(false)),
             Err(NoSignature::Gone) => (status(NOT_ALLOWED), Some(true)),
+            Err(NoSignature::Cancelled) => (status(ctap_status::KEEPALIVE_CANCEL), Some(true)),
             Err(NoSignature::Failed { opened }) => {
                 (status(OPERATION_DENIED), opened.then_some(true))
             }
@@ -971,6 +972,7 @@ impl PasskeyBackend {
             }
             Err(NoSignature::NotOpened) => (status(OPERATION_DENIED), Some(false)),
             Err(NoSignature::Gone) => (status(ctap_status::NO_CREDENTIALS), Some(true)),
+            Err(NoSignature::Cancelled) => (status(ctap_status::KEEPALIVE_CANCEL), Some(true)),
             Err(NoSignature::Failed { opened }) => {
                 (status(OPERATION_DENIED), opened.then_some(true))
             }
