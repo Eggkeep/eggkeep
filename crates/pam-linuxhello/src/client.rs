@@ -843,6 +843,9 @@ impl Attempt<'_> {
                 if empty != 1 || pin_sent || !methods.iter().any(|m| m == "pin") {
                     return Ok(Ended::With(Code::Unavailable));
                 }
+                if std::mem::take(&mut reader_gone) {
+                    self.conversation.info(READER_GONE_LINE);
+                }
                 let asked_at = Instant::now();
                 let mut asked = self.ask(&methods, empty)?;
                 // KDE's lock screen keeps an Enter that is pressed while no question is open and gives
@@ -924,6 +927,13 @@ impl Attempt<'_> {
                     }
                     answered = Some(methods.clone());
                     let other = methods.iter().any(|m| m == "fingerprint" || m == "face");
+                    if empty > 0 && pin_runs && other && !pin_sent && answer.is_none() {
+                        // The person pressed Enter and the camera or the reader has given up meanwhile, while
+                        // the other one goes on. That is no reason for another question: it would take
+                        // the account password for a PIN, and the count of empty answers would start again
+                        // (`two_empty_answers_give_the_password_also_when_the_camera_gives_up_in_between`).
+                        continue;
+                    }
                     if pin_sent && pin_runs {
                         // The Agent is still checking the PIN that was typed, and another method ended
                         // meanwhile. Asking again would let the next answer decide the attempt and

@@ -1061,6 +1061,55 @@ fn a_second_empty_answer_gives_the_password() {
     assert!(socket.sent.is_empty() && person.shown.is_empty());
 }
 
+/// A lock screen where the face is recorded too: the camera gives up after some seconds, at `gone` in `signals`.
+fn with_a_camera_that_gives_up(
+    answers: &[&'static str],
+    signals: Vec<Option<Signal>>,
+) -> (Code, Person, Socket) {
+    let mut agent = Script {
+        signals: std::iter::once(active(&["face", "fingerprint", "pin"]))
+            .chain(signals)
+            .collect(),
+        ..Script::default()
+    };
+    let mut socket = Socket {
+        accept: true,
+        ..Socket::default()
+    };
+    let mut person = Person {
+        answers: answers.iter().map(|a| Some(*a)).collect(),
+        ..Person::default()
+    };
+    let code = go(&mut agent, &mut socket, &mut person);
+    (code, person, socket)
+}
+
+#[test]
+fn two_empty_answers_give_the_password_also_when_the_camera_gives_up_in_between() {
+    // #774, case 3.7: the end of the camera asked for the PIN once more, and the account password that
+    // the person then typed was sent as a wrong PIN.
+    let gone = || active(&["fingerprint", "pin"]);
+    for signals in [
+        vec![gone(), None, None], // before the first Enter, or while the sensor is looked at
+        vec![None, gone(), None], // while the second question is open
+    ] {
+        let (code, person, socket) =
+            with_a_camera_that_gives_up(&["", "", "the account password"], signals);
+        assert_eq!(code, Code::Unavailable);
+        assert_eq!(person.asked.len(), 2, "{:?}", person.asked);
+        assert!(socket.sent.is_empty(), "a password is never sent as a PIN");
+    }
+}
+
+#[test]
+fn a_finger_still_signs_in_after_the_camera_gave_up() {
+    let (code, _, _) = with_a_camera_that_gives_up(
+        &[""],
+        vec![active(&["fingerprint", "pin"]), result("success", "", 0)],
+    );
+    assert_eq!(code, Code::Success);
+}
+
 #[test]
 fn a_finger_that_matched_before_the_second_empty_enter_signs_in() {
     let (code, person, _, _) = at_the_lock_screen(&["", ""], vec![None, result("success", "", 0)]);
