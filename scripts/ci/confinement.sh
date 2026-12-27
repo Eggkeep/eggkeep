@@ -333,7 +333,60 @@ check "the_check_socket_refuses_to_record" '[ "$(ask /run/linuxhello-face/face.s
 check "a_recording_runs_in_the_recording_unit_and_writes_the_users_model" '[ "$(ask /run/linuxhello-face/enrol.sock "add lh")" = 0 ] && sudo test -s $models/lh.dat'
 check "has_says_the_user_has_a_face_model" '[ "$(ask /run/linuxhello-face/face.sock "has lh")" = 0 ]'
 check "the_recording_socket_refuses_to_check" '[ "$(ask /run/linuxhello-face/enrol.sock "check lh")" = none ]'
-check "clearing_deletes_the_users_model" '[ "$(ask /run/linuxhello-face/enrol.sock "clear lh")" = 0 ] && ! sudo test -e $models/lh.dat && [ "$(ask /run/linuxhello-face/face.sock "has lh")" = 1 ]'
+# Without a model the helper answers 1; where a real Howdy is installed and the machine has no camera,
+# it answers 255, because no face can be recorded there.
+no_model=1
+if sudo test -f /etc/howdy/config.ini && ! compgen -G "/dev/video*" >/dev/null; then no_model=255; fi
+check "clearing_deletes_the_users_model" '[ "$(ask /run/linuxhello-face/enrol.sock "clear lh")" = 0 ] && ! sudo test -e $models/lh.dat && [ "$(ask /run/linuxhello-face/face.sock "has lh")" = $no_model ]'
+# A check or a recording that is cancelled ends Howdy at once, so that the camera goes dark (P-92, #806).
+# The stand-in runs for 30 seconds; the connection is closed as soon as it runs. Without the signal
+# rule of the profiles the helper could not end it where the kernel stacks the profile onto the
+# service (Ubuntu 26.04), and it went on for two seconds, until the unit ended. The label is printed,
+# because only a stacked one ("//&unconfined") shows that the rule is needed.
+cat > /tmp/cancelled.py <<'EOF'
+import glob, socket, sys, time
+path, request, script = sys.argv[1:]
+def running():
+    """The process id of the stand-in, or none."""
+    for name in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            words = open(name).read().split("\0")
+        except OSError:
+            continue
+        if words[0].startswith("/usr/bin/python3") and any(w.endswith(script) for w in words[1:]):
+            return name.split("/")[2]
+    return None
+def wait(state, seconds):
+    """Whether the stand-in runs (or no longer runs) within that time."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if (running() is not None) == state:
+            return True
+        time.sleep(0.05)
+    return False
+s = socket.socket(socket.AF_UNIX)
+s.connect(path)
+s.sendall(request.encode() + b"\n")
+if not wait(True, 10):
+    sys.exit("the stand-in never ran")
+print("label:", open(f"/proc/{running()}/attr/current").read().strip("\0\n"))
+s.close()
+if not wait(False, 1):
+    wait(False, 10)
+    sys.exit("Howdy still ran one second after the cancel")
+EOF
+ends_at_once() { # socket, request, the stand-in's script
+  local since out
+  since=$(date '+%Y-%m-%d %H:%M:%S')
+  out=$(sudo python3 /tmp/cancelled.py "$@" 2>&1) || { echo "$out"; return 1; }
+  echo "$out" >> /tmp/cancelled.label
+  ! sudo journalctl -k --no-pager --since "$since" | grep 'apparmor="DENIED"' | grep 'operation="signal"' | grep linuxhello-face
+}
+stub_py 'import time' 'time.sleep(30)'
+printf '%s\n' '#!/usr/bin/python3' 'import time' 'time.sleep(30)' | sudo tee /lib/security/howdy/cli.py >/dev/null
+check "a_cancelled_face_check_ends_howdy_at_once" 'ends_at_once /run/linuxhello-face/face.sock "check lh" howdy/compare.py'
+check "a_cancelled_recording_ends_howdy_at_once" 'ends_at_once /run/linuxhello-face/enrol.sock "add lh" howdy/cli.py'
+sort -u /tmp/cancelled.label 2>/dev/null | sed "s/^/     /"; rm -f /tmp/cancelled.label
 sudo rm -rf /lib/security/howdy
 store_layer "$POLICY"
 check "the_user_can_neither_read_nor_write_its_layer_file_past_the_agent" '! sudo -u lh cat /var/lib/linuxhello/users/$LHUID/policy.toml >/dev/null 2>&1 && ! sudo -u lh sh -c "echo x >> /var/lib/linuxhello/users/$LHUID/policy.toml" 2>/dev/null'
