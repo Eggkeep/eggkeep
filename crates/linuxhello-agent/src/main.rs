@@ -32,7 +32,7 @@ use linuxhello_agent::bus::{
     bus_alive, serve_with_extras, Extras, Faces, Fingerprints, PinChange, PromptWindow,
 };
 use linuxhello_agent::credindex::CredentialIndex;
-use linuxhello_agent::methods::face::{infrared_required, FaceHelper, FaceMethod};
+use linuxhello_agent::methods::face::{infrared_required, waits_for_a_pin, FaceHelper, FaceMethod};
 use linuxhello_agent::methods::fingerprint::{FingerprintMethod, Fprintd};
 use linuxhello_agent::methods::pin::enrol::PasskeyFiles;
 use linuxhello_agent::methods::pin::tpm::TpmVerifier;
@@ -77,7 +77,8 @@ const PIN_SOCKET: &str = "/run/linuxhello/pin.sock";
 /// and is not offered), and the PIN. The face asks for an infrared camera when the user's policy,
 /// read from `policies` at each authentication, says so (#141). The PIN method is offered only when
 /// a verifier can check a PIN; a right PIN opens the user's unlock window only when `context` is
-/// the login or the lock screen ([`opens_window`], ADR-0029).
+/// the login or the lock screen ([`opens_window`], ADR-0029). At the login screen the face waits a
+/// moment for a PIN that was typed already ([`waits_for_a_pin`], #788).
 fn methods_of(
     subject: u32,
     target: &PinTarget,
@@ -89,7 +90,7 @@ fn methods_of(
 ) -> Vec<Box<dyn Method>> {
     // The PIN method waits for the PIN announced for this prompt and for no other; when the prompt
     // already has a wait, there is no PIN method (P-46).
-    let mut methods: Vec<Box<dyn Method>> = PinMethod::for_prompt(
+    let pin = PinMethod::for_prompt(
         subject,
         target.clone(),
         inbox,
@@ -97,13 +98,23 @@ fn methods_of(
         Arc::clone(verifier),
         wall_clock_seconds,
     )
-    .into_iter()
-    .map(|method| Box::new(method.opening_the_window(opens_window(context))) as Box<dyn Method>)
-    .collect();
+    .map(|method| method.opening_the_window(opens_window(context)));
+    let typed = pin
+        .as_ref()
+        .filter(|_| waits_for_a_pin(context))
+        .map(PinMethod::arrived);
+    let mut methods: Vec<Box<dyn Method>> = pin
+        .into_iter()
+        .map(|method| Box::new(method) as Box<dyn Method>)
+        .collect();
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     if let Some(name) = username_of(subject, &passwd) {
         let infrared = infrared_required(&policies.policy_of(subject));
-        methods.push(Box::new(FaceMethod::new(&name, infrared)));
+        let face = FaceMethod::new(&name, infrared);
+        methods.push(Box::new(match typed {
+            Some(pin) => face.unless_a_pin_arrives(pin),
+            None => face,
+        }));
         methods.push(Box::new(FingerprintMethod::new(name)));
     }
     methods

@@ -160,3 +160,82 @@ fn cancelling_hangs_up_on_the_helper_at_once() {
         hung_up.duration_since(cancelled)
     );
 }
+
+/// Runs `method` and returns how it ended and how long it took.
+fn timed(method: &mut FaceMethod, cancel: &Cancel) -> (MethodEnd, Duration) {
+    let began = Instant::now();
+    let end = method.run(cancel);
+    (end, began.elapsed())
+}
+
+#[test]
+fn a_pin_that_is_already_typed_keeps_the_camera_off() {
+    let (_dir, socket, told) = helper(Reply::Byte(0));
+    let pin = PinArrived::default();
+    let mut method = FaceMethod::with_socket("anna", &socket).unless_a_pin_arrives(pin.clone());
+    // SDDM hands the PIN over a moment after the methods have started.
+    let typed = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        pin.set();
+    });
+    let (end, took) = timed(&mut method, &Cancel::default());
+    typed.join().unwrap();
+    assert_eq!(end, MethodEnd::Cancelled);
+    assert!(took < PIN_FIRST, "{took:?}");
+    // The helper, which starts the camera, was never asked.
+    assert!(told.recv_timeout(PIN_FIRST * 2).is_err());
+}
+
+#[test]
+fn without_a_pin_the_face_starts_after_a_moment() {
+    let (_dir, socket, told) = helper(Reply::Byte(0));
+    let mut method =
+        FaceMethod::with_socket("anna", &socket).unless_a_pin_arrives(PinArrived::default());
+    let (end, took) = timed(&mut method, &Cancel::default());
+    assert_eq!(end, MethodEnd::Success);
+    assert!(took >= PIN_FIRST, "{took:?}");
+    assert_eq!(told.recv().unwrap().0, "check anna\n");
+}
+
+#[test]
+fn the_lock_screen_starts_the_face_at_once() {
+    assert!(waits_for_a_pin("login"));
+    for context in ["unlock", "sudo", "session"] {
+        assert!(!waits_for_a_pin(context), "{context}");
+    }
+    let (_dir, socket, _) = helper(Reply::Byte(0));
+    let (end, took) = timed(
+        &mut FaceMethod::with_socket("anna", &socket),
+        &Cancel::default(),
+    );
+    assert_eq!(end, MethodEnd::Success);
+    assert!(took < PIN_FIRST, "{took:?}");
+}
+
+#[test]
+fn a_second_factor_after_the_pin_starts_the_face_at_once() {
+    let (_dir, socket, told) = helper(Reply::Byte(0));
+    let pin = PinArrived::default();
+    pin.set();
+    let mut method = FaceMethod::with_socket("anna", &socket).unless_a_pin_arrives(pin);
+    // The stage that the PIN wins.
+    assert_eq!(method.run(&Cancel::default()), MethodEnd::Cancelled);
+    // The stage after it.
+    let (end, took) = timed(&mut method, &Cancel::default());
+    assert_eq!(end, MethodEnd::Success);
+    assert!(took < PIN_FIRST, "{took:?}");
+    assert_eq!(told.recv().unwrap().0, "check anna\n");
+}
+
+#[test]
+fn a_face_that_waits_stops_when_it_is_cancelled() {
+    let (_dir, socket, told) = helper(Reply::Byte(0));
+    let mut method =
+        FaceMethod::with_socket("anna", &socket).unless_a_pin_arrives(PinArrived::default());
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let (end, took) = timed(&mut method, &cancel);
+    assert_eq!(end, MethodEnd::Cancelled);
+    assert!(took < Duration::from_millis(100), "{took:?}");
+    assert!(told.recv_timeout(PIN_FIRST * 2).is_err());
+}
