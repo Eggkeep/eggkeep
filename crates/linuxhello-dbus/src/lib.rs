@@ -101,6 +101,11 @@ pub const CAPABILITIES: &[&str] = &[
     "WatchPrompts",
 ];
 
+/// What `GetPasskeyMethods` names instead of `fingerprint` while the reader is being started: a touch
+/// would be lost, and the prompt window shows that it is not ready yet. A window that does not know
+/// the word leaves it out.
+pub const FINGERPRINT_STARTING: &str = "fingerprint-starting";
+
 /// The codes that `GetPasskeyNotices` returns, for which the prompt window has a sentence each. A new
 /// notice is a new code; a window leaves out a code it does not know (ADR-0018, amendment of
 /// 2026-12-23).

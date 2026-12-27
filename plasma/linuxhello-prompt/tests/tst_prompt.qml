@@ -18,6 +18,7 @@ TestCase {
             property string website: "bank.example"
             property string phase: "waiting"
             property bool fingerprint: false
+            property bool fingerprintStarting: false
             property bool pin: false
             property string accountsJson: ""
             property int chosen: -1
@@ -30,7 +31,7 @@ TestCase {
             function sendPin(pin) { calls.push("pin " + pin); phase = "sending"; }
         }
     }
-    Component { id: promptItem; Prompt { width: 440 } }
+    Component { id: promptItem; Prompt { width: 480 } }
     Component { id: finishedSpy; SignalSpy { signalName: "finished" } }
 
     function show(properties) {
@@ -82,6 +83,41 @@ TestCase {
         // A second press sends nothing more.
         prompt.submit();
         compare(prompt.request.calls.length, 1);
+    }
+
+    function test_each_way_to_answer_has_its_picture_and_only_while_it_can_answer() {
+        var ways = [[true, true], [true, false], [false, true], [false, false]];
+        for (var way of ways) {
+            var prompt = show({ fingerprint: way[0], pin: way[1] });
+            compare(findChild(prompt, "fingerPicture").visible, way[0]);
+            compare(findChild(prompt, "pinPicture").visible, way[1]);
+            compare(findChild(prompt, "busy").visible, !way[0] && !way[1]);
+        }
+        var sent = show({ fingerprint: true, pin: true, phase: "sent" });
+        verify(!findChild(sent, "fingerPicture").visible, "nothing asks for a finger while the PIN is checked");
+        verify(!findChild(sent, "pinPicture").visible);
+        verify(findChild(sent, "busy").visible);
+    }
+
+    function test_a_reader_that_starts_shows_a_turning_ring_and_asks_for_no_touch() {
+        var prompt = show({ fingerprintStarting: true, pin: true });
+        verify(findChild(prompt, "fingerCard").visible);
+        verify(findChild(prompt, "readerStarts").visible);
+        compare(findChild(prompt, "hint").text.indexOf("Touch"), -1, "a touch would be lost");
+        verify(findChild(prompt, "field").visible, "the PIN does not wait for the reader");
+        prompt.request.fingerprintStarting = false;
+        prompt.request.fingerprint = true;
+        verify(!findChild(prompt, "readerStarts").visible);
+        verify(findChild(prompt, "hint").text.indexOf("Touch") === 0);
+    }
+
+    function test_the_pin_and_its_button_are_together_and_refusing_is_apart() {
+        var prompt = show({ fingerprint: true, pin: true });
+        wait(50);
+        var card = findChild(prompt, "pinCard"), send = findChild(prompt, "send"), refuse = findChild(prompt, "refuse");
+        verify(send.mapToItem(card, 0, 0).y > findChild(prompt, "field").mapToItem(card, 0, 0).y);
+        verify(send.mapToItem(card, 0, send.height).y <= card.height);
+        verify(refuse.mapToItem(prompt, 0, 0).y >= card.mapToItem(prompt, 0, card.height).y);
     }
 
     // Made on 3 and 4 December 2026, at noon UTC.
@@ -146,7 +182,7 @@ TestCase {
         wait(50);
         var list = findChild(prompt, "accounts");
         verify(list.contentHeight > list.height);
-        verify(prompt.implicitHeight < 500);
+        verify(prompt.implicitHeight < 560);
     }
 
     function test_refusing_is_possible_before_the_choice() {
@@ -269,7 +305,7 @@ TestCase {
         wait(50);
         var room = prompt.implicitHeight;
         verify(room > 100);
-        for (var change of [["pin", true], ["fingerprint", true], ["phase", "sent"]]) {
+        for (var change of [["pin", true], ["fingerprintStarting", true], ["fingerprint", true], ["phase", "sent"]]) {
             prompt.request[change[0]] = change[1];
             wait(50);
             compare(prompt.implicitHeight, room, change[0]);

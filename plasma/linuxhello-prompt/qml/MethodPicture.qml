@@ -1,0 +1,1 @@
+../../kcm/ui/MethodPicture.qml

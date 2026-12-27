@@ -14,6 +14,7 @@ QtObject {
     property string website: ""
     property string phase: ""
     property bool fingerprint: false
+    property bool fingerprintStarting: false
     property bool pin: false
     property string accountsJson: ""
     property int chosen: -1

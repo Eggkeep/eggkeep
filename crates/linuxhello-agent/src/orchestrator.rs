@@ -83,6 +83,13 @@ pub trait Method: Send {
     /// Runs until it succeeds, fails or `cancel` is set. It must look at `cancel` at least every
     /// 100 milliseconds.
     fn run(&mut self, cancel: &Cancel) -> MethodEnd;
+
+    /// The same, and calls `ready` once the method can take the person's gesture. A method that
+    /// needs no time to start is ready at once.
+    fn run_ready(&mut self, cancel: &Cancel, ready: &dyn Fn()) -> MethodEnd {
+        ready();
+        self.run(cancel)
+    }
 }
 
 /// Where the orchestrator tells the world what is happening.

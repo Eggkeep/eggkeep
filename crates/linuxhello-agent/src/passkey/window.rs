@@ -90,6 +90,18 @@ pub trait WindowUnit: Send + Sync {
     }
 }
 
+/// What the fingerprint reader does for a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reader {
+    /// It does not run.
+    #[default]
+    Off,
+    /// It is being started, or started again after a touch that did not match: a touch is lost.
+    Starting,
+    /// It waits for a finger.
+    Ready,
+}
+
 /// What the window of a waiting request shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -99,8 +111,8 @@ pub struct Waiting {
     pub rp_id: String,
     /// Whether the request takes a PIN.
     pub takes_pin: bool,
-    /// Whether the fingerprint reader runs for the request now.
-    pub scanning: bool,
+    /// What the fingerprint reader does for the request now.
+    pub reader: Reader,
     /// The accounts the person must pick one of; empty when there is nothing to pick.
     pub accounts: Vec<Account>,
     /// The place in `accounts` of the one the person picked.
@@ -222,12 +234,12 @@ impl Desk {
             .is_some_and(|e| e.waiting.request == request && e.waiting.takes_gesture())
     }
 
-    /// Notes whether the reader runs for request `request` of `uid`; nothing when that request does
+    /// Notes what the reader does for request `request` of `uid`; nothing when that request does
     /// not wait any more.
-    fn set_scanning(&self, uid: u32, request: u64, scanning: bool) {
+    fn set_reader(&self, uid: u32, request: u64, reader: Reader) {
         if let Some(entry) = self.lock().get_mut(&uid) {
             if entry.waiting.request == request {
-                entry.waiting.scanning = scanning;
+                entry.waiting.reader = reader;
             }
         }
     }
@@ -247,7 +259,7 @@ impl Desk {
             request,
             rp_id: rp_id.to_string(),
             takes_pin,
-            scanning: false,
+            reader: Reader::Off,
             accounts: accounts.to_vec(),
             chosen: None,
             notices: notices.to_vec(),
@@ -376,8 +388,8 @@ impl SensorCheck {
         std::thread::spawn(move || {
             // Dropped when the thread ends, also by a panic.
             let _over = over;
-            let running = |running| desk.set_scanning(uid, request, running);
-            if check.scan(uid, &flag, &running) {
+            let reader = |reader| desk.set_reader(uid, request, reader);
+            if check.scan(uid, &flag, &reader) {
                 // Refused when the request has ended meanwhile.
                 let _ = desk.answer(uid, request, Ok(Gesture::Match));
             }
@@ -386,8 +398,10 @@ impl SensorCheck {
     }
 
     /// Whether a finger of `uid` matched before `stop` was set. The reader is free again when this
-    /// returns. `running` hears when the reader starts and when it has stopped.
-    fn scan(&self, uid: u32, stop: &Stop, running: &dyn Fn(bool)) -> bool {
+    /// returns. `says` hears what the reader does: the window shows that it starts, because asking
+    /// the TPM and opening the reader can take a second or more
+    /// (`the_window_learns_that_the_reader_is_starting`).
+    fn scan(&self, uid: u32, stop: &Stop, says: &dyn Fn(Reader)) -> bool {
         if !(self.allowed)(uid) {
             return false;
         }
@@ -401,26 +415,29 @@ impl SensorCheck {
                 Err(TryLockError::WouldBlock) => std::thread::sleep(CANCEL_POLL),
             }
         };
-        // Asked last, so that the answer is as fresh as it can be.
-        if !(self.opens)(uid) {
-            return false;
-        }
         let Some(mut method) = (self.scanner)(uid) else {
             return false;
         };
-        running(true);
-        let _stopped = Stopped(running);
-        Self::touches(&mut *method, stop)
+        // Without a reader or a finger nothing is announced
+        // (`without_a_usable_reader_nothing_is_announced`).
+        if !method.available() {
+            return false;
+        }
+        says(Reader::Starting);
+        let _stopped = Stopped(says);
+        // Asked last, so that the answer is as fresh as it can be.
+        (self.opens)(uid) && Self::touches(&mut *method, stop, says)
     }
 
     /// Scans until a finger matches, for at most [`MAX_SCANS`] touches that do not. A reader that
     /// cannot be used ends it.
-    fn touches(method: &mut dyn Method, stop: &Stop) -> bool {
+    fn touches(method: &mut dyn Method, stop: &Stop, says: &dyn Fn(Reader)) -> bool {
         for _ in 0..MAX_SCANS {
             if stop.is_cancelled() {
                 return false;
             }
-            match method.run(stop) {
+            says(Reader::Starting);
+            match method.run_ready(stop, &|| says(Reader::Ready)) {
                 MethodEnd::Success => return true,
                 MethodEnd::Failure(_) => {}
                 MethodEnd::Unavailable | MethodEnd::Cancelled | MethodEnd::LockedOut(_) => {
@@ -433,11 +450,11 @@ impl SensorCheck {
 }
 
 /// Says that the reader has stopped when it is dropped, also when the scan panics.
-struct Stopped<'a>(&'a dyn Fn(bool));
+struct Stopped<'a>(&'a dyn Fn(Reader));
 
 impl Drop for Stopped<'_> {
     fn drop(&mut self) {
-        (self.0)(false);
+        (self.0)(Reader::Off);
     }
 }
 

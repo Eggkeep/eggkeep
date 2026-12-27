@@ -23,7 +23,7 @@
 use futures_lite::StreamExt;
 use linuxhello_dbus::{
     ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, AGENT_BUS_NAME, AGENT_INTERFACE,
-    AGENT_OBJECT_PATH, CAPABILITIES, INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
+    AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -49,7 +49,7 @@ use crate::methods::pin::enrol::{
 };
 use crate::methods::pin::{KeyProbe, PinInbox, PinVerifier};
 use crate::orchestrator::{Method, Orchestrator, Reporter};
-use crate::passkey::window::{pin_target, Desk, Waiting};
+use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
 use crate::passkey::NoGesture;
 use crate::passkeylist::{Listed, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
@@ -2119,7 +2119,8 @@ impl AgentService {
     }
 
     /// Tells the prompt window which methods can answer request `request` now, by their names on the
-    /// bus: none before the account is picked, `fingerprint` only while the reader runs for it, and `pin` when it takes a PIN. Only the
+    /// bus: none before the account is picked, `fingerprint` only while the reader waits for a finger, `fingerprint-starting` while it is
+    /// being started, and `pin` when it takes a PIN. Only the
     /// window the Agent started for that request gets an answer
     /// (`the_window_learns_whether_the_reader_runs`).
     async fn get_passkey_methods(
@@ -2133,17 +2134,14 @@ impl AgentService {
             if waiting.request != request {
                 return Err(ApiError::Denied);
             }
-            Ok([
-                (waiting.scanning, AuthMethod::Fingerprint),
-                (
-                    waiting.takes_pin && waiting.takes_gesture(),
-                    AuthMethod::Pin,
-                ),
-            ]
-            .into_iter()
-            .filter(|(usable, _)| *usable)
-            .map(|(_, method)| method.as_wire().to_string())
-            .collect())
+            let reader = match waiting.reader {
+                Reader::Off => None,
+                Reader::Starting => Some(FINGERPRINT_STARTING),
+                Reader::Ready => Some(AuthMethod::Fingerprint.as_wire()),
+            };
+            let pin =
+                (waiting.takes_pin && waiting.takes_gesture()).then_some(AuthMethod::Pin.as_wire());
+            Ok(reader.into_iter().chain(pin).map(String::from).collect())
         });
         self.api().audited(&caller, methods).map_err(to_bus)
     }

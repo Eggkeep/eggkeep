@@ -361,7 +361,7 @@ impl FingerprintMethod {
     /// is stopped, and a `Release` before that leaves the reader claimed, so that every later
     /// `Claim` is refused as `AlreadyInUse`
     /// (`a_finished_scan_is_stopped_before_the_reader_is_given_back`).
-    async fn verify(&self, cancel: &Cancel) -> MethodEnd {
+    async fn verify(&self, cancel: &Cancel, ready: &dyn Fn()) -> MethodEnd {
         let Some(connection) = self.connect().await else {
             return MethodEnd::Unavailable;
         };
@@ -378,7 +378,7 @@ impl FingerprintMethod {
             eprintln!("linuxhello-agent: fingerprint: Claim refused: {claimed:?}");
             return MethodEnd::Unavailable;
         }
-        let (end, started) = self.scan(&device, cancel).await;
+        let (end, started) = self.scan(&device, cancel, ready).await;
         if started {
             let _ = within(device.call::<_, _, ()>("VerifyStop", &())).await;
         }
@@ -387,8 +387,14 @@ impl FingerprintMethod {
     }
 
     /// Starts a scan on the claimed reader and waits for its end. Returns how it ended and whether
-    /// there is a scan to stop: `VerifyStart` was accepted and `fprintd` is still there.
-    async fn scan(&self, device: &Proxy<'_>, cancel: &Cancel) -> (MethodEnd, bool) {
+    /// there is a scan to stop: `VerifyStart` was accepted and `fprintd` is still there. `ready` is
+    /// called when `VerifyStart` was accepted: an earlier touch is lost.
+    async fn scan(
+        &self,
+        device: &Proxy<'_>,
+        cancel: &Cancel,
+        ready: &dyn Fn(),
+    ) -> (MethodEnd, bool) {
         let Ok(mut statuses) = device.receive_signal("VerifyStatus").await else {
             return (MethodEnd::Unavailable, false);
         };
@@ -401,6 +407,7 @@ impl FingerprintMethod {
             eprintln!("linuxhello-agent: fingerprint: VerifyStart refused: {started:?}");
             return (MethodEnd::Unavailable, false);
         }
+        ready();
         loop {
             if cancel.is_cancelled() {
                 return (MethodEnd::Cancelled, true);
@@ -446,7 +453,11 @@ impl Method for FingerprintMethod {
     }
 
     fn run(&mut self, cancel: &Cancel) -> MethodEnd {
-        future::block_on(self.verify(cancel))
+        self.run_ready(cancel, &|| ())
+    }
+
+    fn run_ready(&mut self, cancel: &Cancel, ready: &dyn Fn()) -> MethodEnd {
+        future::block_on(self.verify(cancel, ready))
     }
 }
 

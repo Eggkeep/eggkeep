@@ -11,6 +11,7 @@
 <file alias="feedback.js">ui/feedback.js</file>
 <file alias="ConfirmDelete.qml">ui/ConfirmDelete.qml</file>
 <file alias="FingerPrint.qml">ui/FingerPrint.qml</file>
+<file alias="MethodPicture.qml">ui/MethodPicture.qml</file>
 <file alias="ResetSection.qml">ui/ResetSection.qml</file>
 <file alias="PasskeyFileSection.qml">ui/PasskeyFileSection.qml</file>
 <file alias="PasskeysSection.qml">ui/PasskeysSection.qml</file>

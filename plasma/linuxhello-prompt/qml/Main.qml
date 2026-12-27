@@ -18,9 +18,9 @@ Window {
     title: "Linux Hello"
     width: prompt.implicitWidth
     height: prompt.implicitHeight
-    minimumWidth: 440
+    minimumWidth: 480
     minimumHeight: prompt.implicitHeight
-    color: "#1d2433"
+    color: "#1f2e45"
 
     KeepsKeyboard { id: keeper; window: window; open: prompt.open }
     // For the tests.

@@ -120,6 +120,7 @@ pub mod qobject {
         #[qproperty(QString, website)]
         #[qproperty(QString, phase)]
         #[qproperty(bool, fingerprint)]
+        #[qproperty(bool, fingerprint_starting)]
         #[qproperty(bool, pin)]
         #[qproperty(QString, accounts_json)]
         #[qproperty(i32, chosen)]

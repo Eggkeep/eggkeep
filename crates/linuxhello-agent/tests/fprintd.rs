@@ -807,6 +807,31 @@ fn a_cancelled_scan_ends_when_fprintd_answers_nothing_after_the_claim() {
 }
 
 #[test]
+fn a_touch_is_asked_for_only_once_the_reader_scans() {
+    let daemon = Daemon::start();
+    run(async {
+        let (_fprintd, log) =
+            fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let mut method = FingerprintMethod::new("anna").on_bus(daemon.address.clone());
+        // On a thread of its own, as in `run_method`. What `fprintd` had been told when it was ready:
+        let (end, seen) = std::thread::spawn(move || {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let ready = || seen.borrow_mut().push(log.lines());
+            let end = method.run_ready(&Cancel::default(), &ready);
+            (end, seen.into_inner())
+        })
+        .join()
+        .unwrap();
+        assert_eq!(end, MethodEnd::Success);
+        assert_eq!(seen.len(), 1, "said once");
+        assert!(
+            seen[0].iter().any(|line| line.starts_with("VerifyStart")),
+            "{seen:?}"
+        );
+    });
+}
+
+#[test]
 fn a_finished_scan_is_stopped_before_the_reader_is_given_back() {
     for result in ["verify-match", "verify-no-match", "verify-disconnected"] {
         let daemon = Daemon::start();

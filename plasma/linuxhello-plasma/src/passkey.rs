@@ -33,7 +33,7 @@ use std::path::Path;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use linuxhello_dbus::{passkey_notice, AuthMethod};
+use linuxhello_dbus::{passkey_notice, AuthMethod, FINGERPRINT_STARTING};
 use zbus::Connection;
 use zeroize::Zeroizing;
 
@@ -46,8 +46,10 @@ pub struct PasskeyRequestRust {
     pub(crate) website: QString,
     /// How far the request is; see the module's documentation.
     pub(crate) phase: QString,
-    /// Whether the fingerprint reader runs for the shown request, as last answered.
+    /// Whether the fingerprint reader waits for a finger for the shown request, as last answered.
     pub(crate) fingerprint: bool,
+    /// Whether the reader is being started for it, so that a touch is still lost.
+    pub(crate) fingerprint_starting: bool,
     /// Whether the shown request takes a PIN, as last answered.
     pub(crate) pin: bool,
     /// The accounts the person must pick one of, as a JSON list of objects with `name`,
@@ -68,6 +70,7 @@ impl Default for PasskeyRequestRust {
             website: QString::default(),
             phase: QString::default(),
             fingerprint: false,
+            fingerprint_starting: false,
             pin: false,
             accounts_json: QString::default(),
             chosen: -1,
@@ -160,16 +163,31 @@ pub(crate) async fn choose_account(
         .map_err(|e| error_name(&e))
 }
 
+/// What the window may offer for a request now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Offered {
+    /// The reader waits for a finger.
+    pub(crate) fingerprint: bool,
+    /// The reader is being started.
+    pub(crate) fingerprint_starting: bool,
+    /// The request takes a PIN.
+    pub(crate) pin: bool,
+}
+
 /// Whether a touch and whether a PIN can answer request `request` now. A question the Agent refuses
 /// offers neither (`an_agent_that_refuses_the_question_offers_nothing`), and a method this window
 /// does not know is left out.
-pub(crate) async fn methods(connection: &Connection, request: u64) -> (bool, bool) {
+pub(crate) async fn methods(connection: &Connection, request: u64) -> Offered {
     let named: Vec<String> = match call(connection, "GetPasskeyMethods", &(request,)).await {
         Ok(reply) => reply.body().deserialize().unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    let has = |method: AuthMethod| named.iter().any(|name| name == method.as_wire());
-    (has(AuthMethod::Fingerprint), has(AuthMethod::Pin))
+    let has = |method: &str| named.iter().any(|name| name == method);
+    Offered {
+        fingerprint: has(AuthMethod::Fingerprint.as_wire()),
+        fingerprint_starting: has(FINGERPRINT_STARTING),
+        pin: has(AuthMethod::Pin.as_wire()),
+    }
 }
 
 /// Tells the Agent that the person refused request `request`.
@@ -258,19 +276,21 @@ impl PasskeyRequest {
         });
     }
 
-    /// Asks which methods can answer the shown request now, for `fingerprint` and `pin`.
+    /// Asks which methods can answer the shown request now, for `fingerprint`, `fingerprint_starting` and `pin`.
     pub fn ask_methods(self: Pin<&mut Self>) {
         let Some(request) = self.rust().request else {
             return;
         };
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let (fingerprint, pin) =
-                on_system_bus(async |connection| Ok(methods(connection, request).await))
-                    .unwrap_or_default();
+            let offered = on_system_bus(async |connection| Ok(methods(connection, request).await))
+                .unwrap_or_default();
             let _ = qt.queue(move |mut object| {
-                object.as_mut().set_fingerprint(fingerprint);
-                object.as_mut().set_pin(pin);
+                object.as_mut().set_fingerprint(offered.fingerprint);
+                object
+                    .as_mut()
+                    .set_fingerprint_starting(offered.fingerprint_starting);
+                object.as_mut().set_pin(offered.pin);
             });
         });
     }
