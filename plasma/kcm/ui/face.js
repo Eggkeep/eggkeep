@@ -62,3 +62,9 @@ function recordingResultText(faceResult) {
     if (faceResult === "failure: not-recognised") return "The PIN is not right. No face was recorded.";
     return resultText(faceResult);
 }
+
+// The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).
+function deletingText(faceResult) {
+    if (faceResult === "failure: not-recognised") return "The PIN is not right. Your face was not deleted.";
+    return resultText(faceResult);
+}

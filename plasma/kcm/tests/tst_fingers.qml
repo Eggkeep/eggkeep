@@ -79,4 +79,9 @@ TestCase {
         compare(Fingers.missed('{"step":"lift","done":4,"needed":8}'), false);
         compare(Fingers.missed(""), false);
     }
+
+    function test_a_wrong_pin_at_a_deletion_is_named_as_the_pin() {
+        compare(Fingers.deletingText("failure: not-recognised"), "The PIN is not right. The finger was not deleted.");
+        compare(Fingers.deletingText("deleted"), Fingers.resultText("deleted"));
+    }
 }

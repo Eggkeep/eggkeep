@@ -90,13 +90,13 @@ pub mod qobject {
         fn test_face(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn delete_face(self: Pin<&mut AgentSettings>);
+        fn delete_face(self: Pin<&mut AgentSettings>, pin: &QString);
 
         #[qinvokable]
         fn enrol_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
 
         #[qinvokable]
-        fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString);
+        fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
 
         #[qinvokable]
         fn show_passkeys(self: Pin<&mut AgentSettings>, pin: &QString);

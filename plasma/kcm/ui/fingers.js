@@ -93,3 +93,9 @@ function resultText(fingerResult) {
     default: return "That did not work (" + fingerResult + ").";
     }
 }
+
+// The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).
+function deletingText(fingerResult) {
+    if (fingerResult === "failure: not-recognised") return "The PIN is not right. The finger was not deleted.";
+    return resultText(fingerResult);
+}

@@ -818,6 +818,43 @@ fn deleting_a_finger_names_only_the_finger() {
 }
 
 #[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn nothing_is_deleted_before_the_pin_was_right() {
+    for (result, deleted) in [
+        (("success", ""), true),
+        (("failure", "not-recognised"), false),
+        (("locked-out", ""), false),
+    ] {
+        let daemon = Daemon::start();
+        let dir = std::env::temp_dir().join(format!("lh-delete-{}-{deleted}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pin.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let socket = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut frame = Vec::new();
+            stream.read_to_end(&mut frame).unwrap();
+            stream.write_all(&[REPLY_ACCEPTED]).unwrap();
+        });
+        futures_lite::future::block_on(async {
+            let (agent, calls, client) = setup(&daemon, false).await;
+            let answer = answer_when_called(agent, Arc::clone(&calls), "ExpectPin", result);
+            let pin = Zeroizing::new(b"246810".to_vec());
+            let deletion = delete_finger(&client, "right-thumb");
+            let outcome = after_pin(&client, &path, 1000, pin, deletion).await;
+            let _agent = answer.join().unwrap();
+            assert_eq!(outcome.is_ok(), deleted, "{result:?}: {outcome:?}");
+            let calls = calls.lock().unwrap().clone();
+            let asked = calls.iter().any(|c| c.starts_with("DeleteFingerprint"));
+            assert_eq!(asked, deleted, "{calls:?}");
+        });
+        socket.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn an_error_of_another_kind_is_unavailable() {
     assert_eq!(error_name(&zbus::Error::InvalidReply), "Unavailable");
 }

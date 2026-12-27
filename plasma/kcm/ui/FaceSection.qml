@@ -17,6 +17,8 @@ ColumnLayout {
     readonly property bool busy: Face.busy(settings.faceResult)
     // The last action was a recording, so that a wrong PIN is named as such.
     property bool lastWasRecording: false
+    property bool lastWasDeleting: false
+    property bool asked: false // whether to delete the face
     spacing: Kirigami.Units.smallSpacing
 
     QQC2.Label {
@@ -41,6 +43,7 @@ ColumnLayout {
                 enabled: pin.text !== "" && !section.busy
                 onClicked: {
                     section.lastWasRecording = true;
+                    section.lastWasDeleting = false;
                     section.settings.enrolFace(pin.text);
                     pin.text = "";
                 }
@@ -49,21 +52,28 @@ ColumnLayout {
                 text: "Test"
                 visible: section.hasFace === true
                 enabled: !section.busy
-                onClicked: { section.lastWasRecording = false; section.settings.testFace(); }
+                onClicked: { section.lastWasRecording = false; section.lastWasDeleting = false; section.settings.testFace(); }
             }
             QQC2.Button {
                 text: "Delete"
                 visible: section.hasFace === true
-                enabled: !section.busy
-                onClicked: { section.lastWasRecording = false; section.settings.deleteFace(); }
+                objectName: "delete-face"
+                enabled: !section.busy && !section.asked
+                onClicked: section.asked = true
             }
         }
+    }
+    ConfirmDelete {
+        objectName: "confirm-delete"
+        what: section.asked ? "your face" : ""
+        onConfirmed: pin => { section.asked = false; section.lastWasRecording = false; section.lastWasDeleting = true; section.settings.deleteFace(pin); }
+        onCancelled: section.asked = false
     }
     QQC2.Label {
         objectName: "face-result"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: section.lastWasRecording ? Face.recordingResultText(section.settings.faceResult)
+        text: section.lastWasDeleting ? Face.deletingText(section.settings.faceResult) : section.lastWasRecording ? Face.recordingResultText(section.settings.faceResult)
                                        : Face.resultText(section.settings.faceResult)
         visible: text !== ""
     }

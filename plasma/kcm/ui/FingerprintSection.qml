@@ -36,10 +36,20 @@ ColumnLayout {
             QQC2.Label { text: Fingers.fingerWords(modelData); Layout.fillWidth: true }
             QQC2.Button {
                 text: "Delete"
-                enabled: !section.busy
-                onClicked: section.settings.deleteFinger(modelData)
+                objectName: "delete-" + modelData
+                enabled: !section.busy && section.asked === ""
+                onClicked: section.asked = modelData
             }
         }
+    }
+    // The finger that Delete was pressed for, until the PIN is typed or the person cancels.
+    property string asked: ""
+    property bool deleting: false // the last action was a deletion, for the words after a wrong PIN
+    ConfirmDelete {
+        objectName: "confirm-delete"
+        what: section.asked === "" ? "" : "your " + Fingers.fingerWords(section.asked).toLowerCase()
+        onConfirmed: pin => { section.deleting = true; section.settings.deleteFinger(section.asked, pin); section.asked = ""; }
+        onCancelled: section.asked = ""
     }
     // While a finger is recorded, and until the person goes on, the print takes the place of the form.
     property bool another: false
@@ -73,6 +83,7 @@ ColumnLayout {
                 enabled: pin.text !== "" && hands.chosen !== "" && !section.busy
                 onClicked: {
                     section.another = false;
+                    section.deleting = false;
                     section.settings.enrolFinger(hands.chosen, pin.text);
                     pin.text = "";
                 }
@@ -104,7 +115,7 @@ ColumnLayout {
         objectName: "finger-result"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: Fingers.resultText(section.settings.fingerResult)
+        text: section.deleting ? Fingers.deletingText(section.settings.fingerResult) : Fingers.resultText(section.settings.fingerResult)
         visible: text !== "" && !section.showsPrint && section.settings.fingerResult !== "recorded"
     }
 }
