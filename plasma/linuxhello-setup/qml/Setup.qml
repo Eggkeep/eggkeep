@@ -403,6 +403,12 @@ Rectangle {
                     head: "From now on: your PIN, not your password"
                     words: "The lock screen and sudo now want your PIN or your finger. To use your password there, press Enter without typing anything, until you are asked for the password."
                 }
+                Note {
+                    objectName: "login-order"
+                    visible: (setup.fingers !== null && setup.fingers.length > 0) || setup.face === true
+                    head: "When you sign in after a start"
+                    words: "The login screen waits for you to begin: press Enter in the empty field first, then " + (setup.fingers !== null && setup.fingers.length > 0 ? (setup.face === true ? "touch the sensor or look at the camera." : "touch the sensor.") : "look at the camera.")
+                }
                 Words { text: "Websites: when one offers you a passkey, choose \"security key\". Linux Hello then asks for your PIN or your finger. Keep a second way to sign in there." }
                 Words { text: "To change something later, open \"Set up Linux Hello\" again from the application menu." }
             }
