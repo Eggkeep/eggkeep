@@ -379,13 +379,13 @@ Rectangle {
 
             Column { // face
                 width: parent.width; spacing: 12; visible: setup.step === "face"
-                Words { text: setup.face ? "Your face is set up. You can test it, or record it again." : "Then you can sign in by looking at the camera. Websites always ask for your PIN or a finger as well." }
+                Words { text: setup.face ? "Your face is set up. You can test it, or add another picture so that it recognises you better: with glasses, or from a slightly different angle." : "Then you can sign in by looking at the camera. Websites always ask for your PIN or a finger as well." }
                 Todo { visible: setup.provenPin === ""; number: 1; words: "Type your PIN. It keeps others from adding their face." }
                 Secret { id: facePin; objectName: "face-pin"; visible: setup.provenPin === ""; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: setup.recordFace() }
                 Todo { number: setup.provenPin === "" ? 2 : 1; words: "Press Record and look at the camera." }
                 Row {
                     spacing: 8
-                    Push { id: faceButton; objectName: "record-face"; text: setup.face ? "Record again" : "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || facePin.text !== ""); onClicked: setup.recordFace() }
+                    Push { id: faceButton; objectName: "record-face"; text: setup.face ? "Add a picture" : "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || facePin.text !== ""); onClicked: setup.recordFace() }
                     Push { objectName: "test-face"; text: "Test"; visible: setup.face === true; enabled: !setup.busy; onClicked: { setup.faceTested = true; setup.settings.testFace(); } }
                 }
                 Words { objectName: "face-said"; font.bold: true; text: setup.faceTested ? Face.resultText(setup.settings.faceResult) : Face.recordingResultText(setup.settings.faceResult) }

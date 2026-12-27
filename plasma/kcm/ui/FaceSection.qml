@@ -39,7 +39,7 @@ ColumnLayout {
         RowLayout {
             QQC2.Button {
                 id: record
-                text: section.hasFace ? "Record again" : "Record"
+                text: section.hasFace ? "Improve recognition" : "Record"
                 enabled: pin.text !== "" && !section.busy
                 onClicked: {
                     section.lastWasRecording = true;

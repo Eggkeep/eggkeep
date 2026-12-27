@@ -30,7 +30,7 @@ function busy(faceResult) {
 function stateText(faceJson) {
     var has = hasFace(faceJson);
     if (has === null) return "";
-    return has ? "Your face is set up. You can sign in by looking at the camera."
+    return has ? "Your face is set up. You can sign in by looking at the camera. Does it not always recognise you? Type your PIN and press Improve recognition: it adds another picture and keeps the ones you have. Take one with your glasses, one from a slightly different angle, one in the evening light. Three or four are enough; more make it slower."
                : "Your face is not set up. Type your PIN and press Record; then look straight at the camera until it is done.";
 }
 
