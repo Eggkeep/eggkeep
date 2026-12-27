@@ -599,3 +599,48 @@ fn a_pin_method_opens_the_window_only_when_its_prompt_does() {
     assert_eq!(attempt(&mut s, b"1234"), MethodEnd::Success);
     assert_eq!(s.verifier.opened.load(Ordering::SeqCst), 1);
 }
+
+/// A verifier that notes whether the method had said "a PIN arrived" when it was asked.
+struct Watching {
+    arrived: Mutex<Option<PinArrived>>,
+    said: AtomicBool,
+}
+
+impl PinVerifier for Watching {
+    fn available(&self, _uid: u32) -> bool {
+        true
+    }
+
+    fn verify(&self, _uid: u32, _pin: &[u8]) -> Result<bool, VerifyError> {
+        let arrived = self.arrived.lock().unwrap();
+        self.said
+            .store(arrived.as_ref().unwrap().has_arrived(), Ordering::SeqCst);
+        Ok(true)
+    }
+}
+
+#[test]
+fn the_pin_method_says_that_a_pin_arrived_before_it_checks_it() {
+    let s = setup(false);
+    let verifier = Arc::new(Watching {
+        arrived: Mutex::new(None),
+        said: AtomicBool::new(false),
+    });
+    let mut method = PinMethod::for_prompt(
+        1000,
+        target(1000, 2),
+        &s.inbox,
+        Arc::clone(&s.lock),
+        Arc::clone(&verifier) as Arc<dyn PinVerifier>,
+        at_1000,
+    )
+    .unwrap();
+    let arrived = method.arrived();
+    *verifier.arrived.lock().unwrap() = Some(arrived.clone());
+    assert!(!arrived.has_arrived());
+    assert!(s
+        .inbox
+        .deliver_to(&target(1000, 2), Zeroizing::new(b"1234".to_vec())));
+    assert_eq!(method.run(&Cancel::default()), MethodEnd::Success);
+    assert!(verifier.said.load(Ordering::SeqCst));
+}

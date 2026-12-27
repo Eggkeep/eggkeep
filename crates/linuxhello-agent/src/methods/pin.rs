@@ -21,7 +21,7 @@
 //! C4 component: `methodOrch` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -374,6 +374,24 @@ impl Drop for Waiting {
     }
 }
 
+/// Says that a PIN has arrived for one prompt, and nothing about the PIN. The face method at the
+/// login screen reads it, so that the camera stays off for a person who has already typed their PIN
+/// (#788).
+#[derive(Clone, Debug, Default)]
+pub struct PinArrived(Arc<AtomicBool>);
+
+impl PinArrived {
+    /// Whether a PIN has arrived, right or wrong.
+    pub fn has_arrived(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Says that a PIN has arrived.
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// The PIN method for one user.
 pub struct PinMethod {
     /// The user being authenticated.
@@ -391,6 +409,8 @@ pub struct PinMethod {
     /// Whether a right PIN opens the user's unlock window: only at the login and the lock screen
     /// ([`opens_window`]).
     opens_window: bool,
+    /// Set as soon as a PIN arrives, before it is checked.
+    arrived: PinArrived,
 }
 
 impl PinMethod {
@@ -417,6 +437,7 @@ impl PinMethod {
             verifier,
             clock,
             opens_window: false,
+            arrived: PinArrived::default(),
         })
     }
 
@@ -428,6 +449,11 @@ impl PinMethod {
             opens_window: opens,
             ..self
         }
+    }
+
+    /// What says that a PIN has arrived for this method's prompt, for a method that waits for it.
+    pub fn arrived(&self) -> PinArrived {
+        self.arrived.clone()
     }
 
     /// What a PIN that arrived comes to. The try is reserved before the verifier, and so the TPM,
@@ -476,7 +502,11 @@ impl Method for PinMethod {
                 return MethodEnd::Cancelled;
             }
             match self.receiver.recv_timeout(CANCEL_POLL) {
-                Ok(pin) => return self.judge(&pin),
+                Ok(pin) => {
+                    // Before the check, which asks the TPM and takes longer than the face waits.
+                    self.arrived.set();
+                    return self.judge(&pin);
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return MethodEnd::Unavailable,
             }
