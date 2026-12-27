@@ -418,24 +418,17 @@ impl TpmKeys {
         }
     }
 
-    /// Whether a match would open the root key of `uid` now, which only the TPM knows (ADR-0029).
-    /// It makes and uses no passkey key. `false` when the window is closed and for every failure
+    /// Whether a match would open the root key of `uid` now, which only the TPM knows (ADR-0029). It
+    /// asks for the unlock window alone and opens no key: that is quick, and the TPM checks everything
+    /// when the match is used. `false` when the window is closed and for every failure
     /// (`the_agent_asks_the_tpm_whether_a_match_would_open_the_root_key`). The window can close
     /// right after a `true`, so a match can still be refused.
     pub fn match_opens(&self, uid: u32) -> bool {
         let Ok(record) = self.record(uid) else {
             return false;
         };
-        self.openable(&record).is_some_and(|(unlock, agent)| {
-            self.client
-                .open_by_match(
-                    record.blobs.clone(),
-                    unlock.clone(),
-                    agent.blobs.clone(),
-                    agent.password(),
-                )
-                .unwrap_or(false)
-        })
+        self.openable(&record)
+            .is_some_and(|(unlock, _)| self.client.window_is_open(unlock.clone()).unwrap_or(false))
     }
 }
 

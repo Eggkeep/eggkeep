@@ -344,6 +344,16 @@ impl Tpm {
         nonce: Nonce,
         signature: Signature,
     ) -> Result<(), TpmError> {
+        self.window_step(session, index)?;
+        self.policy_signed_by(session, salt, a, nonce, signature)
+    }
+
+    /// `PolicyNV(U == 1)` in `session`, on U open at `index`: refused while the window is closed.
+    pub(super) fn window_step(
+        &mut self,
+        session: PolicySession,
+        index: NvIndexHandle,
+    ) -> Result<(), TpmError> {
         let one = Digest::try_from(vec![1_u8]).map_err(failed)?;
         self.context
             .execute_with_session(Some(AuthSession::Password), |c| {
@@ -356,8 +366,8 @@ impl Tpm {
                     ArithmeticComparison::Eq,
                 )
             })
-            .map_err(classify)?;
-        self.policy_signed_by(session, salt, a, nonce, signature)
+            .map_err(classify)
+            .map(|_| ())
     }
 
     /// [`Tpm::enrol_with_unlock`] once U is made and written: works out the match branch's digest
@@ -655,6 +665,22 @@ impl Tpm {
         signature: Signature,
     ) -> Result<(), TpmError> {
         let salted = self.encrypted_session(r)?;
+        let signed = self.policy_signed_in(salted, session, a, nonce, signature);
+        self.end(salted);
+        signed
+    }
+
+    /// `PolicySigned` as [`Self::policy_signed_by`] sends it, in the salted session `salted` that the
+    /// caller made and ends.
+    pub(super) fn policy_signed_in(
+        &mut self,
+        salted: AuthSession,
+        session: PolicySession,
+        a: KeyHandle,
+        nonce: Nonce,
+        signature: Signature,
+    ) -> Result<(), TpmError> {
+        self.encrypt(salted, true, true).map_err(failed)?;
         let signed = self.context.execute_with_session(Some(salted), |c| {
             c.policy_signed(
                 session,
@@ -666,7 +692,6 @@ impl Tpm {
                 signature,
             )
         });
-        self.end(salted);
         signed.map_err(classify).map(|_| ())
     }
 
@@ -678,6 +703,23 @@ impl Tpm {
     pub(super) fn sign_policy(
         &mut self,
         r: KeyHandle,
+        a: KeyHandle,
+        agent_auth: &[u8; AUTH_BYTES],
+        nonce: &Nonce,
+    ) -> Result<Signature, TpmError> {
+        let session = self.encrypted_session(r)?;
+        let signed = self.sign_policy_in(session, a, agent_auth, nonce);
+        self.end(session);
+        signed
+    }
+
+    /// The signature of [`Self::sign_policy`], in the salted session `session` that the caller made and
+    /// ends. The TPM chooses a new nonce for every command of a session, so one session protects an
+    /// operation of many commands as well as one each would, and each one more costs a hardware TPM
+    /// about a second, for the RSA key that opens its salt.
+    pub(super) fn sign_policy_in(
+        &mut self,
+        session: AuthSession,
         a: KeyHandle,
         agent_auth: &[u8; AUTH_BYTES],
         nonce: &Nonce,
@@ -699,7 +741,7 @@ impl Tpm {
             .map_err(failed)?;
         // Sign answers with a signature, which is not a sized buffer, so its answer cannot be
         // encrypted; the command's first parameter, the digest, still is.
-        let session = self.salted_session(r, true, false)?;
+        self.encrypt(session, true, false).map_err(failed)?;
         let signed = self.context.execute_with_session(Some(session), |c| {
             c.sign(
                 a,
@@ -710,7 +752,6 @@ impl Tpm {
                 ticket,
             )
         });
-        self.end(session);
         signed.map_err(classify)
     }
 

@@ -435,17 +435,24 @@ impl Tpm {
         root: &OpenRoot<'_>,
         command: impl FnOnce(&mut Context) -> tss_esapi::Result<T>,
     ) -> Result<T, Step> {
-        self.encrypt(root.session, true, true)?;
         match &root.how {
-            RootAuth::Pin => Ok(self
-                .context
-                .execute_with_session(Some(root.session), command)?),
+            RootAuth::Pin => {
+                self.encrypt(root.session, true, true)?;
+                Ok(self
+                    .context
+                    .execute_with_session(Some(root.session), command)?)
+            }
             RootAuth::Match {
                 index,
                 agent,
                 agent_auth,
             } => {
-                let policy = self.match_session(root.key, *index, agent.clone(), agent_auth)?;
+                let policy = self.match_session(root.session, *index, agent.clone(), agent_auth)?;
+                // The policy's steps change what the session encrypts.
+                if let Err(error) = self.encrypt(root.session, true, true) {
+                    self.end(policy.into());
+                    return Err(error.into());
+                }
                 let done = self.context.execute_with_sessions(
                     (Some(policy.into()), Some(root.session), None),
                     command,
@@ -460,9 +467,13 @@ impl Tpm {
     /// open at `index`, then `PolicySigned` by A over this session's own TPM nonce. A is loaded
     /// from `agent` only to sign, and unloaded before the session is used: the command may need a
     /// free object slot, and a TPM may have as few as three (swtpm has), as in `use_by_match`.
+    ///
+    /// A's password and the policy's steps go through `salted`, the operation's own session, and no
+    /// new one is made for them: making one costs a hardware TPM about a second
+    /// (`a_sign_in_with_a_finger_opens_one_salted_session`).
     fn match_session(
         &mut self,
-        r: KeyHandle,
+        salted: AuthSession,
         index: NvIndexHandle,
         (public, private): (Public, Private),
         agent_auth: &[u8; AUTH_BYTES],
@@ -480,8 +491,9 @@ impl Tpm {
             .tr_sess_get_nonce_tpm(policy.into())
             .map_err(classify)
             .and_then(|nonce| {
-                let signature = self.sign_policy(r, a, agent_auth, &nonce)?;
-                self.match_steps(policy, index, r, a, nonce, signature)
+                let signature = self.sign_policy_in(salted, a, agent_auth, &nonce)?;
+                self.window_step(policy, index)?;
+                self.policy_signed_in(salted, policy, a, nonce, signature)
             });
         let _ = self.context.flush_context(a.into());
         match steps {

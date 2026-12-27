@@ -315,6 +315,17 @@ impl TpmClient {
         }
     }
 
+    /// Whether the unlock window of `unlock` is open now, so that a fingerprint or face match would
+    /// open the root key. It opens no key.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Failed`] when there is no such index, it is not one the provider made, or the
+    /// provider cannot be reached.
+    pub fn window_is_open(&self, unlock: Unlock) -> Result<bool, ClientError> {
+        self.yes_or_no(&Request::WindowIsOpen { unlock })
+    }
+
     /// Opens the root key through the match branch, as a fingerprint or face match does:
     /// `Ok(true)` when the TPM let it open, `Ok(false)` when the window is not open (P-06).
     ///

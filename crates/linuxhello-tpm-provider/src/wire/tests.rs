@@ -259,6 +259,9 @@ fn a_request_holding_an_auth_value_is_built_without_growing_its_buffer() {
             agent: blobs(),
             agent_auth: auth(4),
         },
+        Request::WindowIsOpen {
+            unlock: unlock(true),
+        },
         seal(None),
         seal(Some(unlock(true))),
         unseal(None),
@@ -451,6 +454,12 @@ fn the_unlock_requests_survive_the_wire() {
                 assert!(root == blobs() && u == unlock(with_match) && agent == blobs());
                 assert_eq!(*agent_auth, [4; AUTH_BYTES]);
             }
+            _ => panic!("another request"),
+        }
+        match roundtrip(&Request::WindowIsOpen {
+            unlock: unlock(with_match),
+        }) {
+            Request::WindowIsOpen { unlock: u } => assert!(u == unlock(with_match)),
             _ => panic!("another request"),
         }
         match roundtrip(&Request::OpenByMatch {
