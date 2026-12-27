@@ -1037,7 +1037,7 @@ impl PasskeyBackend {
         let (answer, opened) = if excluded {
             (status(CREDENTIAL_EXCLUDED), None)
         } else {
-            self.use_key(command, uid, request, rp_hash, &gesture, candidates)
+            self.use_key(command, uid, request, rp_hash, &gesture, candidates, cancel)
         };
         self.settled(uid, gesture, answer, opened)
     }
@@ -1045,6 +1045,7 @@ impl PasskeyBackend {
     /// Makes the passkey `request` asks for, or signs with the first of `candidates` that can.
     /// Returns the answer, and whether the gesture opened the root key: `None` when no key
     /// operation told.
+    #[allow(clippy::too_many_arguments)]
     fn use_key(
         &self,
         command: Command,
@@ -1053,6 +1054,7 @@ impl PasskeyBackend {
         rp_hash: [u8; 32],
         gesture: &Gesture,
         candidates: Vec<Candidate>,
+        cancel: &Cancel,
     ) -> (Answer, Option<bool>) {
         // 5. `Gesture` has only verifying gestures, so `UV` follows the request.
         let flags = if request.uv {
@@ -1072,6 +1074,12 @@ impl PasskeyBackend {
                     Ok(None) => return (status(OPERATION_DENIED), Some(false)),
                     Err(_) => return (status(OPERATION_DENIED), None),
                 };
+                // The browser gave up while the key was made, so the website never hears of it. Kept,
+                // it would be a passkey that cannot sign in, in place of an earlier one that can
+                // (`a_creation_cancelled_while_the_key_is_made_keeps_the_earlier_passkey`).
+                if cancel.is_fired() {
+                    return (status(ctap_status::KEEPALIVE_CANCEL), Some(true));
+                }
                 let id = if request.rk {
                     match self.keep(uid, request, rp_hash, &made) {
                         Ok(id) => id,

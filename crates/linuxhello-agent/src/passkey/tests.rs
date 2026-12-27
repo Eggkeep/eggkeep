@@ -116,6 +116,8 @@ struct FakeKeys {
     checks: Mutex<u32>,
     /// That check gets no answer.
     no_check: bool,
+    /// Fired while a key is made: the browser gives up at that moment.
+    cancelled_while_making: Option<Cancel>,
 }
 
 /// The public part of the root key of `FakeKeys`.
@@ -141,6 +143,9 @@ impl PasskeyKeys for FakeKeys {
         _rp_id_hash: [u8; 32],
     ) -> Result<Option<MadeCredential>, ClientError> {
         *self.makes.lock().unwrap() += 1;
+        if let Some(cancel) = &self.cancelled_while_making {
+            cancel.fire();
+        }
         if self.wrong_pin {
             return Ok(None);
         }
@@ -1123,6 +1128,43 @@ fn a_resident_creation_writes_one_record_and_returns_its_handle() {
     assert_eq!(
         index.for_rp(1000, &rp_id_hash("github.com")).unwrap().len(),
         1
+    );
+}
+
+/// The browser may give up after the gesture, while the TPM makes the key: the person pressed Cancel
+/// in the browser's own box. The website then never hears of the passkey, so keeping it would leave
+/// one that cannot sign in, in place of an earlier one that can (#803).
+#[test]
+fn a_creation_cancelled_while_the_key_is_made_keeps_the_earlier_passkey() {
+    let dir = tempfile::tempdir().unwrap();
+    let cancel = Cancel::default();
+    let keys = FakeKeys {
+        cancelled_while_making: Some(cancel.clone()),
+        ..FakeKeys::default()
+    };
+    let (s, index) = setup_with_index(FakePresence::new(Ok(())), keys, &dir);
+    let earlier = IndexRecord {
+        user_id: vec![9; 16],
+        ..stored("github.com", 9, 7, 1)
+    };
+    index.put(1000, earlier).unwrap();
+    let (status, fields) = s
+        .backend
+        .answer(
+            Command::MakeCredential,
+            1000,
+            &resident_creation(true),
+            &cancel,
+            &|| {},
+        )
+        .unwrap();
+    assert_eq!(status, ctap_status::KEEPALIVE_CANCEL);
+    assert!(fields.is_empty());
+    let kept = index.for_rp(1000, &rp_id_hash("github.com")).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        kept[0].handle, [7; 16],
+        "the earlier passkey is still there"
     );
 }
 
