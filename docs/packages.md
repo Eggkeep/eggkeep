@@ -62,12 +62,12 @@ If you install the packages without `linuxhello-desktop`, nothing about how you 
 
 ## Use your face
 
-Linux Hello recognises a face with [Howdy](https://github.com/boltgolt/howdy), a separate program, and an infrared camera, the kind that laptops made for Windows Hello have. Howdy does not come with Ubuntu, and Linux Hello never downloads it: installing it is your decision.
+Linux Hello recognises a face with [Howdy](https://github.com/boltgolt/howdy), a separate program, and an infrared camera, the kind that laptops made for Windows Hello have. Howdy does not come with Ubuntu, and Linux Hello does not install it for you: installing it is your decision.
 
 1. Download the file `howdy_<version>_amd64.deb` from [Howdy's releases](https://github.com/boltgolt/howdy/releases) (version 3) and install it with `sudo apt install ./howdy_<version>_amd64.deb`. This takes several minutes, because Howdy downloads its face-recognition library and builds it on your computer.
 2. Open *Linux Hello* in System Settings, or **Set up Linux Hello**, and record your face.
 
-Linux Hello does the rest, whichever of the two you install first. It chooses the infrared camera, unless Howdy's settings already name one, and switches on its own face service. It also takes Howdy's own entry out of the sign-in files: with it, Howdy would sign you in by itself everywhere, also where Linux Hello's rules do not allow the face, such as `sudo`. Removing Linux Hello puts that entry back.
+Linux Hello does the rest, whichever of the two you install first. It chooses the infrared camera, unless Howdy's settings already name one, and switches on its own face service. If Howdy has no face-recognition data yet, it runs Howdy's own script for them, which downloads them from the [dlib project](https://github.com/davisking/dlib-models); without a network connection, run `sudo linuxhello-face enable` later. It also takes Howdy's own entry out of the sign-in files: with it, Howdy would sign you in by itself everywhere, also where Linux Hello's rules do not allow the face, such as `sudo`. Removing Linux Hello puts that entry back.
 
 `linuxhello-face status` shows what is there and what is missing. `sudo linuxhello-face disable` switches the face off, and it stays off until `enable`.
 

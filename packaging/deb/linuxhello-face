@@ -3,8 +3,9 @@
 # recognises a face with an infrared camera, or takes it away again. Installed as /usr/sbin/linuxhello-face
 # by the package linuxhello. The package linuxhello-desktop runs it by itself (#773).
 #
-#   linuxhello-face enable    choose the infrared camera, let only Linux Hello ask for the face, and
-#                             switch Linux Hello's face service on
+#   linuxhello-face enable    choose the infrared camera, let Howdy fetch its face-recognition data if it
+#                             has none, let only Linux Hello ask for the face, and switch Linux Hello's
+#                             face service on
 #   linuxhello-face disable   switch the face service off; it stays off until the next enable
 #   linuxhello-face status    show what is there and what is missing
 #
@@ -27,7 +28,7 @@ SOCKETS=(linuxhello-face.socket linuxhello-face-enrol.socket)
 
 die() { echo "linuxhello-face: $*" >&2; exit 1; }
 say() { echo "linuxhello-face: $*"; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; }
 
 howdy_installed() { [[ -f $ROOT/lib/security/howdy/compare.py || -f $ROOT/usr/lib/security/howdy/compare.py ]]; }
 
@@ -76,6 +77,28 @@ set_camera() {
   mv "$tmp" "$1"
 }
 
+# The folder of Howdy's face-recognition data, next to its settings $1. Howdy 3.0.2 does not fetch the data
+# when it is first installed, and can neither record nor recognise a face without them.
+data_missing() {
+  local data
+  data="$(dirname "$1")/dlib-data"
+  [[ -f $data/install.sh ]] || return 1
+  [[ ! -s $data/shape_predictor_5_face_landmarks.dat || ! -s $data/dlib_face_recognition_resnet_model_v1.dat ]]
+}
+
+# Runs Howdy's own script for them. It downloads about 25 MB from the dlib project on GitHub.
+fetch_data() {
+  local data
+  data="$(dirname "$1")/dlib-data"
+  say "Howdy fetches its face-recognition data from github.com/davisking/dlib-models"
+  (cd "$data" && timeout 600 bash ./install.sh) >/dev/null 2>&1 || true
+  if data_missing "$1"; then
+    say "the data could not be fetched, so no face can be recorded yet. With a network connection, run: sudo linuxhello-face enable" >&2
+  else
+    chmod 644 "$data"/*.dat
+  fi
+}
+
 howdy_signs_in_itself() { grep -qs '^[^#]*pam_howdy' "$ROOT/etc/pam.d/common-auth"; }
 service_on() { systemctl is-enabled --quiet "${SOCKETS[0]}" 2>/dev/null; }
 
@@ -92,6 +115,7 @@ enable_face() {
       say "no infrared camera was found. The face stays unavailable until \"device_path\" in $settings names one." >&2
     fi
   fi
+  if data_missing "$settings"; then fetch_data "$settings"; fi
   mkdir -p "$STATE"
   if howdy_signs_in_itself; then
     : > "$STATE/howdy-signed-in-itself"
@@ -105,7 +129,9 @@ enable_face() {
   rm -f "$STATE/off"
   : > "$STATE/set-up"
   systemctl enable --now "${SOCKETS[@]}" >/dev/null 2>&1 || die "the face service did not start: systemctl status ${SOCKETS[0]}"
-  say "face sign-in is ready. Record your face in System Settings, Linux Hello."
+  if [[ -n $(camera_set "$settings") ]] && ! data_missing "$settings"; then
+    say "face sign-in is ready. Record your face in System Settings, Linux Hello."
+  fi
 }
 
 disable_face() {
@@ -147,6 +173,7 @@ show_status() {
       *) echo "camera         $camera, cannot be read$([[ $EUID -eq 0 ]] || echo " by you: try sudo linuxhello-face status")" ;;
     esac
   fi
+  if [[ -n $settings ]] && data_missing "$settings"; then echo "face data      missing: run sudo linuxhello-face enable"; else echo "face data      there"; fi
   if howdy_signs_in_itself; then echo "sign-in files  Howdy also signs people in by itself"; else echo "sign-in files  only Linux Hello asks for the face"; fi
   if service_on; then echo "face service   on"; else echo "face service   off"; fi
 }

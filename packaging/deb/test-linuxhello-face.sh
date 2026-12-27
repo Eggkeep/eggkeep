@@ -35,10 +35,16 @@ chmod +x "$dir"/bin/*
 
 config="$LH_FACE_ROOT/etc/howdy/config.ini"
 auth="$LH_FACE_ROOT/etc/pam.d/common-auth"
+data="$LH_FACE_ROOT/etc/howdy/dlib-data"
 howdy() {
-  mkdir -p "$LH_FACE_ROOT/lib/security/howdy" "$LH_FACE_ROOT/etc/howdy" "$LH_FACE_ROOT/usr/share/pam-configs"
+  mkdir -p "$LH_FACE_ROOT/lib/security/howdy" "$LH_FACE_ROOT/etc/howdy/dlib-data" "$LH_FACE_ROOT/usr/share/pam-configs"
   : > "$LH_FACE_ROOT/lib/security/howdy/compare.py"; : > "$LH_FACE_ROOT/usr/share/pam-configs/howdy"
   printf '[core]\ndevice_path = untouched\n[video]\n# The camera\ndevice_path = none\ntimeout = 4\n' > "$config"
+  # Howdy's script for its data: fails while the file "offline" exists, and counts its runs.
+  cat > "$data/install.sh" <<'SH'
+echo run >> runs; [ ! -e "$LH_FACE_ROOT/offline" ] || exit 1
+echo x > shape_predictor_5_face_landmarks.dat; echo x > dlib_face_recognition_resnet_model_v1.dat
+SH
   sed -i '1i auth [success=2 default=ignore] /lib/security/howdy/pam_howdy.so' "$auth"
 }
 reset() {
@@ -62,7 +68,8 @@ check "with Howdy the infrared camera is chosen, not the first one" '[ "$(camera
 check "no other line of Howdy's settings changes" '[ "$(grep -c . "$config")" = 6 ] && grep -qx "device_path = untouched" "$config" && grep -qx "timeout = 4" "$config"'
 check "Howdy no longer signs anyone in by itself" '! grep -q pam_howdy "$auth" && grep -q pam_unix "$auth"'
 check "the face service is on" on
-check "status shows all four" '[ "$("$cmd" status | grep -Ec "installed$|, infrared$|only Linux Hello|service   on$")" = 4 ]'
+check "Howdy's data are fetched with its own script" '[ -s "$data/shape_predictor_5_face_landmarks.dat" ]'
+check "status shows all five" '[ "$("$cmd" status | grep -Ec "installed$|, infrared$|data +there$|only Linux Hello|service   on$")" = 5 ]'
 
 "$cmd" disable > /dev/null
 "$cmd" auto > "$dir/out" 2>&1
@@ -70,6 +77,7 @@ check "auto leaves off what disable switched off" '! on && [ ! -s "$dir/out" ]'
 check "disable does not hand sign-in back to Howdy" '! grep -q pam_howdy "$auth"'
 "$cmd" enable > /dev/null
 check "enable switches it on again" on
+check "data that are there are not fetched again" '[ "$(grep -c run "$data/runs")" = 1 ]'
 rm "$LH_FACE_ROOT/on"; "$cmd" auto > /dev/null
 check "auto leaves off what systemctl switched off" '! on'
 
@@ -97,6 +105,12 @@ check "status says that this camera cannot be read" 'grep -q "/dev/mine, cannot 
 reset; howdy; rm "$LH_FACE_ROOT/dev/video2"
 "$cmd" enable > "$dir/out" 2>&1
 check "without an infrared camera none is chosen, and it says so" '[ "$(camera)" = none ] && grep -q "no infrared camera" "$dir/out"'
+
+reset; howdy; : > "$LH_FACE_ROOT/offline"
+"$cmd" enable > "$dir/out" 2>&1; code=$?
+check "without a network it says so, does not fail and does not call the face ready" '[ $code -eq 0 ] && grep -q "could not be fetched" "$dir/out" && ! grep -q "is ready" "$dir/out" && grep -q "data .*missing" <<<"$("$cmd" status)"'
+rm "$LH_FACE_ROOT/offline"; "$cmd" enable > "$dir/out" 2>&1
+check "the next enable fetches them" 'grep -q "is ready" "$dir/out"'
 
 reset; howdy; : > "$LH_FACE_ROOT/edited-by-hand"
 "$cmd" enable > "$dir/out" 2>&1
