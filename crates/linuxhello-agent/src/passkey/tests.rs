@@ -1212,6 +1212,47 @@ fn the_chosen_passkey_is_the_one_that_signs() {
 }
 
 #[test]
+fn a_picked_account_is_reported_as_the_persons_choice() {
+    let (s, _dir) = with_residents(2);
+    let (code, fields) = run(&s, Command::GetAssertion, &assertion(vec![], true));
+    assert_eq!(code, ctap_status::OK);
+    assert_eq!(s.presence.offered.lock().unwrap().len(), 2);
+    assert_eq!(fields.get("user_selected"), Some(&OwnedVariant::from(true)));
+}
+
+#[test]
+fn an_account_nobody_picked_is_not_reported_as_a_choice() {
+    // One passkey; or two, and the website names one; or a silent probe.
+    let named = || vec![resident_id(&[10; 16])];
+    for (passkeys, params) in [
+        (1, assertion(vec![], true)),
+        (2, assertion(named(), true)),
+        (2, probe(named())),
+    ] {
+        let (s, _dir) = with_residents(passkeys);
+        let (code, fields) = run(&s, Command::GetAssertion, &params);
+        assert_eq!(code, ctap_status::OK);
+        assert!(s.presence.offered.lock().unwrap().is_empty());
+        assert!(!fields.contains_key("user_selected"));
+    }
+}
+
+/// A back end that holds this many passkeys for `github.com` and can sign with each.
+fn with_residents(count: u8) -> (Setup, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = FakeKeys {
+        signs: (0..count).map(|n| blobs(10 + n).public).collect(),
+        ..FakeKeys::default()
+    };
+    let (s, index) = setup_with_index(FakePresence::new(Ok(())), keys, &dir);
+    for n in 0..count {
+        let record = stored("github.com", n, 10 + n, u64::from(n));
+        index.put(1000, record).unwrap();
+    }
+    (s, dir)
+}
+
+#[test]
 fn a_website_that_names_its_passkeys_or_has_one_asks_for_no_choice() {
     let dir = tempfile::tempdir().unwrap();
     let keys = FakeKeys {
@@ -1794,6 +1835,7 @@ mod portable {
         assert_eq!(offered, [account(1), account(2), account(3)]);
         // Only the picked one goes further.
         assert_eq!(bytes(&fields, "credential_id"), [PICKED; 32]);
+        assert_eq!(fields.get("user_selected"), Some(&OwnedVariant::from(true)));
         let asked = portable.asked.lock().unwrap();
         assert_eq!(*asked, [(vec![vec![PICKED; 32]], FLAG_UP | FLAG_UV)]);
         assert_eq!(prompts(&s), 1);
@@ -1807,6 +1849,7 @@ mod portable {
         assert_eq!(status, ctap_status::OK);
         assert_eq!(bytes(&fields, "credential_id"), [2; 32]);
         assert!(s.presence.offered.lock().unwrap().is_empty());
+        assert!(!fields.contains_key("user_selected"));
         assert_eq!(portable.asked.lock().unwrap().len(), 1);
     }
 
