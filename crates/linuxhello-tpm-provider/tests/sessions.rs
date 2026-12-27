@@ -563,6 +563,34 @@ fn a_sign_in_with_a_finger_opens_one_salted_session() {
     );
 }
 
+/// The Agent waits for a close only as long as logind holds back a suspend, so it has to be quick.
+#[test]
+fn closing_the_window_opens_one_salted_session() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let dialogue = Dialogue::default();
+    let mut tpm = linuxhello_tpm_provider::testing::open_when_ready(&dialogue.start(&soft));
+    let agent_auth = [9; AUTH_BYTES];
+    let agent = tpm.make_agent_key(&agent_auth).unwrap();
+    let (root, unlock) = tpm.enrol_with_unlock(&OLD, &agent, &agent_auth).unwrap();
+    assert_eq!(tpm.window(&unlock), Ok(Some(1)));
+    dialogue.clear();
+    assert_eq!(
+        tpm.close_window(&root, &unlock, &agent, &agent_auth),
+        Ok(true)
+    );
+    let salts = dialogue.salts();
+    assert_eq!(salts.to_the_loaded_key, 1, "{salts:?}");
+    assert_eq!(salts.to_the_primary, 0, "{salts:?}");
+    for command in dialogue.commands().iter().filter(|c| c.code == SIGN) {
+        assert_eq!(
+            command.encrypted_by,
+            Some(Salt::To(Key::UnderThePrimary)),
+            "not in a session salted to the root key: {command:?}"
+        );
+    }
+    assert_eq!(tpm.window(&unlock), Ok(Some(0)));
+}
+
 #[test]
 fn the_storage_primary_is_loaded_only_while_a_command_names_it() {
     // The resource manager saves and restores every loaded key around each command.

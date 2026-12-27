@@ -31,8 +31,9 @@ use crate::audit::{Audit, CloseCause, Event};
 
 /// How long one event's closes may take together before the ones still running count as not
 /// closed: below logind's own limit on a delay of sleep (`InhibitDelayMaxSec`, 5 seconds by
-/// default), so that the Agent's closes end before the machine sleeps.
-pub const CLOSE_LIMIT: Duration = Duration::from_secs(3);
+/// default), so that the Agent's closes end before the machine sleeps. Three seconds were too few for a
+/// hardware TPM (#774).
+pub const CLOSE_LIMIT: Duration = Duration::from_millis(4500);
 
 /// Why a close failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,7 +189,15 @@ impl UnlockState {
         let queue = users.to_vec();
         std::thread::spawn(move || {
             for uid in queue {
+                let start = Instant::now();
                 let done = closer.close(uid).is_ok();
+                // For the journal: also a close that ends after the limit, which the audit record,
+                // written at the limit, calls not closed.
+                eprintln!(
+                    "linuxhello-agent: closing an unlock window {} after {} ms",
+                    if done { "succeeded" } else { "failed" },
+                    start.elapsed().as_millis()
+                );
                 if sender.send((uid, done)).is_err() {
                     return;
                 }

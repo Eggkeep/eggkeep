@@ -506,14 +506,24 @@ impl Tpm {
         unlock: &Unlock,
         agent_auth: &[u8; AUTH_BYTES],
     ) -> Result<(), TpmError> {
-        let policy = self.policy_session(SessionType::Policy)?;
+        // One salted session for both commands that need one: each more costs a hardware TPM about a
+        // second, and a suspend waits only a few (`closing_the_window_opens_one_salted_session`).
+        let salted = self.encrypted_session(r)?;
+        let policy = match self.policy_session(SessionType::Policy) {
+            Ok(policy) => policy,
+            Err(error) => {
+                self.end(salted);
+                return Err(error);
+            }
+        };
         let written = self
             .context
             .tr_sess_get_nonce_tpm(policy.into())
             .map_err(classify)
             .and_then(|nonce| {
-                let signature = self.sign_policy(r, a, agent_auth, &nonce)?;
-                self.signed_steps(policy, r, a, nonce, signature)
+                let signature = self.sign_policy_in(salted, a, agent_auth, &nonce)?;
+                self.lock_steps(policy)?;
+                self.policy_signed_in(salted, policy, a, nonce, signature)
             })
             .and_then(|()| self.either_branch(policy, unlock))
             .and_then(|()| {
@@ -525,6 +535,7 @@ impl Tpm {
                     .map_err(classify)
             });
         self.end(policy.into());
+        self.end(salted);
         written
     }
 
@@ -645,13 +656,18 @@ impl Tpm {
         nonce: Nonce,
         signature: Signature,
     ) -> Result<(), TpmError> {
+        self.lock_steps(session)?;
+        self.policy_signed_by(session, r, a, nonce, signature)
+    }
+
+    /// The steps of the lock branch before the signature, for the trial and the real session alike.
+    fn lock_steps(&mut self, session: PolicySession) -> Result<(), TpmError> {
         self.context
             .policy_command_code(session, CommandCode::NvWrite)
             .map_err(classify)?;
         self.context
             .policy_nv_written(session, true)
-            .map_err(classify)?;
-        self.policy_signed_by(session, r, a, nonce, signature)
+            .map_err(classify)
     }
 
     /// `PolicySigned` in `session` with A at `a`, `nonce` and A's `signature` over it, sent in a
