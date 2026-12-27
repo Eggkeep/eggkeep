@@ -241,7 +241,7 @@ fn every_result_maps_to_its_pam_code() {
             result("locked-out", "", 61),
             Some("1"),
             Code::Denied,
-            &["error: Too many wrong PINs. Linux Hello is locked for 2 more minutes."],
+            &["error: Too many wrong PINs. The PIN is locked for 2 more minutes. Your account password still works."],
         ),
         (
             result("failure", "timeout", 0),
@@ -1444,7 +1444,7 @@ fn a_wrong_pin_ends_the_attempt_at_once() {
     assert_eq!(code, Code::Denied);
     assert_eq!(
         person.shown,
-        ["error: Too many wrong PINs. Linux Hello is locked for 2 more minutes."]
+        ["error: Too many wrong PINs. The PIN is locked for 2 more minutes. Your account password still works."]
     );
 }
 

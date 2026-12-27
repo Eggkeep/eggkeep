@@ -993,7 +993,7 @@ fn outcome(
         ("locked-out", _) => {
             let minutes = seconds.div_ceil(60).max(1);
             conversation.error(&format!(
-                "Too many wrong PINs. Linux Hello is locked for {minutes} more minute{}.",
+                "Too many wrong PINs. The PIN is locked for {minutes} more minute{}. Your account password still works.",
                 if minutes == 1 { "" } else { "s" }
             ));
             Code::Denied

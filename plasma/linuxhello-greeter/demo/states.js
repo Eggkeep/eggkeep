@@ -14,7 +14,7 @@ var STATES = [
     { name: "5 · Not recognised", phase: "asking", question: QUESTION,
       lines: [{ kind: "error", text: "Not recognised." }] },
     { name: "6 · Locked out", phase: "asking", question: QUESTION,
-      lines: [{ kind: "error", text: "Too many wrong PINs. Linux Hello is locked for 12 more minutes." }] },
+      lines: [{ kind: "error", text: "Too many wrong PINs. The PIN is locked for 12 more minutes. Your account password still works." }] },
     { name: "7 · Linux Hello unavailable", phase: "asking", question: "Password:", reachable: false, lines: [] },
     { name: "8 · A condition before sign-in", phase: "asking", question: QUESTION,
       lines: [{ kind: "error", text: "The TPM no longer holds the key that your PIN opens (it was cleared or replaced), so your PIN cannot be used until your enrolment is reset." }] },

@@ -128,8 +128,8 @@ function cards(s) {
         var m = minutes(s.retryAfter);
         out.push({
             severity: "severe",
-            text: "Too many wrong PINs. Linux Hello is locked for " + m + " more minute" +
-                (m === 1 ? "" : "s") + "."
+            text: "Too many wrong PINs. The PIN is locked for " + m + " more minute" +
+                (m === 1 ? "" : "s") + ". Your account password still works."
         });
     } else if (s.outcomes && s.outcomes.pin === "wrong-pin") {
         var others = has(s.available, "fingerprint") || has(s.available, "face");

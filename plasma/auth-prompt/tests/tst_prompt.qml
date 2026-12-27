@@ -57,10 +57,10 @@ TestCase {
 
     function test_a_lockout_counts_whole_minutes_on_the_pin_tile_and_card() {
         compare(details(stateOf(5)).pin, "Locked, 12 min/failure");
-        compare(cardTexts(stateOf(5)), ["severe: Too many wrong PINs. Linux Hello is locked for 12 more minutes."]);
+        compare(cardTexts(stateOf(5)), ["severe: Too many wrong PINs. The PIN is locked for 12 more minutes. Your account password still works."]);
         compare(Prompt.placeholder(stateOf(5)), "PIN locked");
         var one = stateOf(5); one.retryAfter = 30;
-        compare(cardTexts(one), ["severe: Too many wrong PINs. Linux Hello is locked for 1 more minute."]);
+        compare(cardTexts(one), ["severe: Too many wrong PINs. The PIN is locked for 1 more minute. Your account password still works."]);
     }
 
     function test_an_agent_that_does_not_answer_greys_every_tile_and_asks_for_the_password() {
