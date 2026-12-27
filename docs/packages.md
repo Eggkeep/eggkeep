@@ -62,12 +62,18 @@ If you install the packages without `linuxhello-desktop`, nothing about how you 
 
 ## Use your face
 
-Linux Hello recognises a face with [Howdy](https://github.com/boltgolt/howdy), a separate program, and an infrared camera, the kind that laptops made for Windows Hello have. Howdy does not come with Ubuntu, and Linux Hello does not install it for you: installing it is your decision.
+Linux Hello recognises a face with [Howdy](https://github.com/boltgolt/howdy), a separate program, and an infrared camera, the kind that laptops made for Windows Hello have. Howdy does not come with Ubuntu, and Linux Hello installs it only when you ask for it.
 
-1. Download the file `howdy_<version>_amd64.deb` from [Howdy's releases](https://github.com/boltgolt/howdy/releases) (version 3) and install it with `sudo apt install ./howdy_<version>_amd64.deb`. This takes several minutes, because Howdy downloads its face-recognition library and builds it on your computer.
+1. Run `sudo linuxhello-face install`. It looks for an infrared camera first and stops if there is none. Then it downloads version 3.0.2 of Howdy, the one that Linux Hello was tested with, from [Howdy's releases](https://github.com/boltgolt/howdy/releases), compares the file's checksum (a number that changes when the file does) with the one it knows, and installs it. This takes several minutes, because Howdy downloads its face-recognition library and builds it on your computer.
 2. Open *Linux Hello* in System Settings, or **Set up Linux Hello**, and record your face.
 
-Linux Hello does the rest, whichever of the two you install first. It chooses the infrared camera, unless Howdy's settings already name one, and switches on its own face service. If Howdy has no face-recognition data yet, it runs Howdy's own script for them, which downloads them from the [dlib project](https://github.com/davisking/dlib-models); without a network connection, run `sudo linuxhello-face enable` later. It also takes Howdy's own entry out of the sign-in files: with it, Howdy would sign you in by itself everywhere, also where Linux Hello's rules do not allow the face, such as `sudo`. Removing Linux Hello puts that entry back.
+**What you decide with it.** Howdy is another project's program. While it installs, its scripts run as root and download more, such as the library dlib, and Linux Hello checks only Howdy's own file, not those downloads. If you do not want that, leave the command out: the PIN and the finger work without Howdy.
+
+**If it stops.** The command says why. When Howdy's own installation fails, the reason is near the end of `/var/log/linuxhello-howdy-install.log`; run the command again afterwards. An older `python3-dlib` from another source is in the way of Howdy, so the command asks you to remove it first.
+
+You can also install Howdy's package yourself, before or after Linux Hello, with `sudo apt install ./howdy_<version>_amd64.deb`.
+
+Linux Hello does the rest. It chooses the infrared camera, unless Howdy's settings already name one, and switches on its own face service. If Howdy has no face-recognition data yet, it runs Howdy's own script for them, which downloads them from the [dlib project](https://github.com/davisking/dlib-models); without a network connection, run `sudo linuxhello-face enable` later. It also takes Howdy's own entry out of the sign-in files: with it, Howdy would sign you in by itself everywhere, also where Linux Hello's rules do not allow the face, such as `sudo`. Removing Linux Hello puts that entry back.
 
 **A camera that comes later.** When you connect an infrared camera after installing Howdy, run `sudo linuxhello-face enable` once, so that Howdy gets to know it. Until then the settings page says that the face needs a camera.
 
