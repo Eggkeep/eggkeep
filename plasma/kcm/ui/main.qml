@@ -20,6 +20,7 @@ KCM.SimpleKCM {
         onReachableChanged: if (reachable) settings.refresh()
     }
     AgentSettings { id: settings }
+    WhenBack { onBack: if (link.reachable) settings.refresh() }
 
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing

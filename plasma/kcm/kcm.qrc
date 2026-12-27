@@ -1,5 +1,6 @@
 <RCC><qresource prefix="/kcm/kcm_linuxhello">
 <file alias="main.qml">ui/main.qml</file>
+<file alias="WhenBack.qml">ui/WhenBack.qml</file>
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
 <file alias="PinSection.qml">ui/PinSection.qml</file>
 <file alias="MethodsSection.qml">ui/MethodsSection.qml</file>
