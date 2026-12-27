@@ -92,13 +92,13 @@ pub struct AgentSettingsRust {
     /// The last PIN change: empty, `running`, `success`, or why it failed.
     pub(crate) pin_result: QString,
     /// `{"has": bool}`: whether the person has a face model; `null` when the Agent cannot say
-    /// (no face helper, or Howdy not installed), and the face sheet is then hidden.
+    /// (no face helper, or Howdy not installed); the page then says what is missing.
     pub(crate) face_json: QString,
     /// The last face action: empty, `recording`, `testing`, `deleting`, then `recorded`,
     /// `recognised`, `deleted`, or why it failed (`failure: no-face`, `Unavailable`, …).
     pub(crate) face_result: QString,
     /// The enrolled fingers by `fprintd`'s names, `["right-index-finger", …]`; `null` when the
-    /// Agent cannot say (no fingerprint reader or no `fprintd`), and the finger section is hidden.
+    /// Agent cannot say (no fingerprint reader or no `fprintd`); the page then says what is missing.
     pub(crate) fingers_json: QString,
     /// The websites for which the person has a passkey in the TPM, by name, `["bank.example", …]`;
     /// `null` when the Agent cannot say, which is not the same as none.

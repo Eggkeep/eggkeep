@@ -1,8 +1,8 @@
-// Where each method works (#456): a row per context and a switch per method. A row the
-// administrator manages shows a padlock and cannot be changed. A change writes only the person's
-// own layer, and only after the person's PIN (ADR-0018, amendment of 2026-12-06; #491): a toggled
-// switch waits for the PIN, and Cancel puts the switches back. The Agent refuses what the defaults
-// or the administrator do not allow, and the page says how the save ended.
+// Where each method works (#456): a row per context and a switch per method that this computer has
+// (#777). A row the administrator manages shows a padlock and cannot be changed. A change writes
+// only the person's own layer, and only after the person's PIN (ADR-0018, amendment of 2026-12-06;
+// #491): a toggled switch waits for the PIN, and Cancel puts the switches back. The Agent refuses
+// what the defaults or the administrator do not allow, and the page says how the save ended.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -13,6 +13,8 @@ ColumnLayout {
     id: section
     required property var settings
     readonly property var names: ({ login: "Logging in", unlock: "Unlocking the screen", sudo: "sudo", session: "Passkeys in apps" })
+    readonly property var titles: ({ pin: "PIN", fingerprint: "Fingerprint", face: "Face" })
+    readonly property var offered: Methods.offered(settings.fingersJson, settings.faceJson)
     readonly property int labelWidth: Kirigami.Units.gridUnit * 10
     readonly property int cellWidth: Kirigami.Units.gridUnit * 6
     // The layer a toggled switch would write, waiting for the PIN; empty when nothing waits.
@@ -22,8 +24,8 @@ ColumnLayout {
     RowLayout {
         QQC2.Label { text: ""; Layout.preferredWidth: section.labelWidth }
         Repeater {
-            model: ["PIN", "Fingerprint", "Face"]
-            delegate: QQC2.Label { required property string modelData; text: modelData; Layout.preferredWidth: section.cellWidth }
+            model: section.offered
+            delegate: QQC2.Label { required property string modelData; text: section.titles[modelData]; Layout.preferredWidth: section.cellWidth }
         }
     }
     Repeater {
@@ -33,7 +35,7 @@ ColumnLayout {
             required property var modelData
             QQC2.Label { text: section.names[line.modelData.context] || line.modelData.context; Layout.preferredWidth: section.labelWidth }
             Repeater {
-                model: ["pin", "fingerprint", "face"]
+                model: section.offered
                 delegate: QQC2.Switch {
                     required property string modelData
                     Layout.preferredWidth: section.cellWidth
@@ -55,6 +57,13 @@ ColumnLayout {
                 HoverHandler { id: hover }
             }
         }
+    }
+    QQC2.Label {
+        objectName: "passkey-note"
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        text: Methods.passkeyNote(section.settings.policyJson, section.offered)
+        visible: text !== ""
     }
     RowLayout {
         visible: section.pendingText !== ""
