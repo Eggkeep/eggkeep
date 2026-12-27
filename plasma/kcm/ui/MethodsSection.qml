@@ -1,7 +1,7 @@
 // Where each method works (#456): a row per context and a switch per method that this computer has
 // (#777). A row the administrator manages shows a padlock and cannot be changed. A change writes
 // only the person's own layer, and only after the person's PIN (ADR-0018, amendment of 2026-12-06;
-// #491): a toggled switch waits for the PIN, and Cancel puts the switches back. The Agent refuses
+// #491). Toggled switches wait together: Apply asks for one PIN for all of them, Undo puts them back (#774). The Agent refuses
 // what the defaults or the administrator do not allow, and the page says how the save ended.
 import QtQuick
 import QtQuick.Controls as QQC2
@@ -17,21 +17,23 @@ ColumnLayout {
     readonly property var offered: Methods.offered(settings.fingersJson, settings.faceJson)
     readonly property int labelWidth: Kirigami.Units.gridUnit * 10
     readonly property int cellWidth: Kirigami.Units.gridUnit * 6
-    // The layer a toggled switch would write, waiting for the PIN; empty when nothing waits.
-    property string pendingText: ""
-    // The switch that was toggled, { context, method, on }, until its change is saved, refused or cancelled.
-    property var pending: null
+    // The switches that were toggled and are not applied yet, [{ context, method, on }].
+    property var changes: []
+    property bool asking: false // for the PIN
     readonly property string result: settings.policyResult
-    onResultChanged: if (result !== "saving" && result !== "saved") pending = null
-    // After a save the policy is read again; until then the switch shows what was saved. A person's own layer
-    // can only make the rules stricter, so a method may stay off although the save went well: then say so.
+    // After a refusal the changes still wait, and the person can type the PIN again.
+    onResultChanged: if (sent && result !== "saving") { sent = false; if (result === "saved") { asking = false; applied = true; } else pin.forceActiveFocus(); }
+    property bool sent: false
+    // A person's own layer can only make the rules stricter, so a method may stay off although the save went
+    // well: then say so. The policy is read again after a save, which takes a moment.
     property string notInForce: ""
     Timer {
         interval: 1000
-        running: section.pending !== null && section.pendingText === "" && section.result === "saved"
-        onTriggered: { section.notInForce = Methods.notInForce(section.pending, section.settings.policyJson); section.pending = null; }
+        running: section.changes.length > 0 && !section.asking && !section.sent && section.applied
+        onTriggered: { section.notInForce = Methods.notInForce(section.changes, section.settings.policyJson); section.changes = []; section.applied = false; }
     }
-    readonly property bool locked: section.pendingText !== "" || section.settings.policyResult === "saving"
+    property bool applied: false
+    readonly property bool locked: asking || applied || result === "saving"
 
     RowLayout {
         QQC2.Label { text: ""; Layout.preferredWidth: section.labelWidth }
@@ -52,15 +54,13 @@ ColumnLayout {
                     required property string modelData
                     Layout.preferredWidth: section.cellWidth
                     allowed: line.modelData.methods[modelData]
-                    waiting: section.pending !== null && section.pending.context === line.modelData.context && section.pending.method === modelData
-                    chosen: waiting && section.pending.on
+                    readonly property var change: Methods.changeOf(section.changes, line.modelData.context, modelData)
+                    waiting: change !== null
+                    chosen: change !== null && change.on
                     enabled: !line.modelData.managed && !section.locked
                     onChanged: on => {
-                        var text = Methods.toggled(section.settings.userPolicy, section.settings.policyJson, line.modelData.context, modelData, on);
-                        if (text === "") return;
-                        section.pending = { context: line.modelData.context, method: modelData, on: on };
-                        section.pendingText = text;
                         section.notInForce = "";
+                        section.changes = Methods.withChange(section.changes, section.settings.policyJson, line.modelData.context, modelData, on);
                     }
                 }
             }
@@ -82,35 +82,45 @@ ColumnLayout {
         text: Methods.passkeyNote(section.settings.policyJson, section.offered)
         visible: text !== ""
     }
+    QQC2.Label {
+        objectName: "waiting"
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        font.bold: true
+        text: Methods.waitingText(section.changes)
+        visible: text !== "" && !section.applied
+    }
     RowLayout {
-        visible: section.pendingText !== ""
-        QQC2.Label { objectName: "question"; text: Methods.question(section.pending) }
+        visible: section.changes.length > 0 && !section.asking && !section.applied
+        QQC2.Button { text: "Apply"; onClicked: section.asking = true }
+        QQC2.Button { text: "Undo"; onClicked: section.changes = [] }
+    }
+    RowLayout {
+        visible: section.asking
+        QQC2.Label { text: "Type your PIN to confirm:" }
         Kirigami.PasswordField {
             id: pin
             placeholderText: ""
+            enabled: section.result !== "saving"
             onVisibleChanged: if (visible) forceActiveFocus()
             onAccepted: if (confirm.enabled) confirm.clicked()
             Keys.onEscapePressed: cancel.clicked()
         }
         QQC2.Button {
             id: confirm
-            text: section.pending && section.pending.on ? "Turn on" : "Turn off"
-            enabled: pin.text !== ""
+            text: "Confirm"
+            enabled: pin.text !== "" && section.result !== "saving"
             onClicked: {
-                section.settings.setUserPolicyText(section.pendingText, pin.text);
+                section.sent = true;
+                section.settings.setUserPolicyText(Methods.changedLayer(section.settings.userPolicy, section.settings.policyJson, section.changes), pin.text);
                 pin.text = "";
-                section.pendingText = "";
             }
         }
         QQC2.Button {
             id: cancel
             text: "Cancel"
-            onClicked: {
-                pin.text = "";
-                section.pendingText = "";
-                section.pending = null;
-                section.settings.refresh();
-            }
+            enabled: section.result !== "saving"
+            onClicked: { pin.text = ""; section.asking = false; }
         }
     }
     QQC2.Label {

@@ -67,14 +67,6 @@ function withMethods(text, context, list) {
     return lines.join("\n");
 }
 
-// The new layer text for turning `method` on or off in `context`, or "" when the cell is managed.
-function toggled(userPolicy, policyJson, context, method, on) {
-    var row = table(policyJson).filter(function (r) { return r.context === context; })[0];
-    if (!row || row.managed) return "";
-    var list = METHODS.filter(function (m) { return m === method ? on : row.methods[m]; });
-    return withMethods(userPolicy, context, list);
-}
-
 // The words for policyResult: how the last save of the person's own layer ended.
 function saveResultText(policyResult) {
     if (policyResult === "") return "";
@@ -90,25 +82,53 @@ function saveResultText(policyResult) {
     return "The change was not saved (" + policyResult + ").";
 }
 
-// What the person is asked before a change of a switch, `pending` = { context, method, on }: it names the change,
-// so that nobody thinks the PIN is what gets saved (#774, case 2.7).
-function question(pending) {
-    if (!pending) return "";
-    return "Turn " + (pending.on ? "on " : "off ") + words(pending) + "? Type your PIN to confirm.";
+// The changes that wait for Apply, `changes` = [{ context, method, on }, …], after one more switch was toggled. A switch
+// that is back at what the policy says is no change, and a managed row takes none.
+function withChange(changes, policyJson, context, method, on) {
+    var row = table(policyJson).filter(function (r) { return r.context === context; })[0];
+    if (!row || row.managed) return changes;
+    var rest = changes.filter(function (c) { return c.context !== context || c.method !== method; });
+    return row.methods[method] === on ? rest : rest.concat([{ context: context, method: method, on: on }]);
 }
 
-// The switch of `pending` in words: "the fingerprint for sudo".
-function words(pending) {
-    var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[pending.method] || pending.method;
-    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" }[pending.context] || pending.context;
+// The change of one switch among `changes`, or null.
+function changeOf(changes, context, method) {
+    return changes.filter(function (c) { return c.context === context && c.method === method; })[0] || null;
+}
+
+// The person's own layer with all `changes` made: one text for one PIN.
+function changedLayer(userPolicy, policyJson, changes) {
+    var text = userPolicy;
+    table(policyJson).forEach(function (row) {
+        if (row.managed || !changes.some(function (c) { return c.context === row.context; })) return;
+        text = withMethods(text, row.context, METHODS.filter(function (m) {
+            var change = changeOf(changes, row.context, m);
+            return change ? change.on : row.methods[m];
+        }));
+    });
+    return text;
+}
+
+// A change in words: "the fingerprint for sudo".
+function words(change) {
+    var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[change.method] || change.method;
+    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" }[change.context] || change.context;
     return method + " for " + where;
 }
 
-// What to say when a method was turned on and the policy in force, read again after the save, still has it off:
-// a person's own layer only makes the rules stricter (ADR-0018). Empty when the change is in force.
-function notInForce(pending, policyJson) {
-    if (!pending || !pending.on) return "";
-    var row = table(policyJson).filter(function (r) { return r.context === pending.context; })[0];
-    if (!row || row.methods[pending.method]) return "";
-    return "This stays off: only the administrator of this computer can turn on " + words(pending) + ".";
+// What waits, for the line above Apply: "Not applied yet: turn off the fingerprint for sudo."
+function waitingText(changes) {
+    if (changes.length === 0) return "";
+    return "Not applied yet: " + changes.map(function (c) { return "turn " + (c.on ? "on " : "off ") + words(c); }).join("; ") + ".";
+}
+
+// What to say when methods were turned on and the policy in force, read again after the save, still has them off:
+// a person's own layer only makes the rules stricter (ADR-0018). Empty when all changes are in force.
+function notInForce(changes, policyJson) {
+    var rows = table(policyJson);
+    var off = changes.filter(function (c) {
+        var row = rows.filter(function (r) { return r.context === c.context; })[0];
+        return c.on && row && !row.methods[c.method];
+    });
+    return off.length === 0 ? "" : "This stays off: only the administrator of this computer can turn on " + off.map(words).join(", or ") + ".";
 }
