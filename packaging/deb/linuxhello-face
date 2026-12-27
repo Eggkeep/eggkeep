@@ -3,6 +3,8 @@
 # recognises a face with an infrared camera, or takes it away again. Installed as /usr/sbin/linuxhello-face
 # by the package linuxhello. The package linuxhello-desktop runs it by itself (#773).
 #
+#   linuxhello-face install   with an infrared camera only: download the version of Howdy that Linux Hello
+#                             was tested with, check it, install it, and then do what enable does
 #   linuxhello-face enable    choose the infrared camera, let Howdy fetch its face-recognition data if it
 #                             has none, let only Linux Hello ask for the face, and switch Linux Hello's
 #                             face service on
@@ -23,14 +25,31 @@ set -euo pipefail
 # Tests point these at a directory of their own.
 ROOT=${LH_FACE_ROOT:-}
 STATE=$ROOT/var/lib/linuxhello-face
+LOG=$ROOT/var/log/linuxhello-howdy-install.log
 HELPER=${LH_FACE_HELPER:-/usr/libexec/linuxhello/linuxhello-face-helper}
+APT_HELPER=${LH_FACE_APT_HELPER:-/usr/lib/apt/apt-helper}
 SOCKETS=(linuxhello-face.socket linuxhello-face-enrol.socket)
+
+# The Howdy that Linux Hello was tested with (ADR-0015, amendment 2026-12-27). For another version change all
+# three: the checksum is the one GitHub shows next to the file on Howdy's release page.
+HOWDY_VERSION=3.0.2
+HOWDY_URL=https://github.com/boltgolt/howdy/releases/download/v$HOWDY_VERSION/howdy_${HOWDY_VERSION}_amd64.deb
+HOWDY_SHA256=6c48fea3e231bb2a397169fe817a13295ac515e56e51a6df341cfdd4f1822d47
 
 die() { echo "linuxhello-face: $*" >&2; exit 1; }
 say() { echo "linuxhello-face: $*"; }
 usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; }
 
-howdy_installed() { [[ -f $ROOT/lib/security/howdy/compare.py || -f $ROOT/usr/lib/security/howdy/compare.py ]]; }
+howdy_files() { [[ -f $ROOT/lib/security/howdy/compare.py || -f $ROOT/usr/lib/security/howdy/compare.py ]]; }
+# What dpkg says about the package $1: "installed", "half-configured" and so on, or nothing.
+package_state() { dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || true; }
+# Howdy's package puts its files in place before it builds its library, which can fail. The files alone
+# therefore prove nothing when dpkg knows the package. Howdy built from source is unknown to dpkg.
+howdy_unfinished() {
+  howdy_files || return 1
+  case "$(package_state howdy)" in unpacked|half-installed|half-configured) return 0 ;; *) return 1 ;; esac
+}
+howdy_installed() { howdy_files && ! howdy_unfinished; }
 
 # Howdy's settings: Howdy 2 keeps them next to its scripts, Howdy 3 in /etc/howdy. The face helper
 # looks in the same order.
@@ -102,9 +121,41 @@ fetch_data() {
 howdy_signs_in_itself() { grep -qs '^[^#]*pam_howdy' "$ROOT/etc/pam.d/common-auth"; }
 service_on() { systemctl is-enabled --quiet "${SOCKETS[0]}" 2>/dev/null; }
 
+# Downloads the Howdy of HOWDY_VERSION and installs it. Everything that could stop it is checked first.
+install_howdy() {
+  local processor dir file
+  find_camera >/dev/null || die "no infrared camera was found, and Howdy needs one. Nothing was installed."
+  processor=$(dpkg --print-architecture)
+  [[ $processor == amd64 ]] || die "Howdy's package is for amd64 computers only, and this one is $processor. Nothing was installed."
+  # Howdy's package installs dlib with pip, which refuses to replace a dlib that came as a package, and
+  # says so only after building for minutes.
+  if [[ $(package_state python3-dlib) == installed ]]; then
+    die "the package python3-dlib is in the way of Howdy, which brings its own dlib. Remove it, then try again: sudo apt remove python3-dlib"
+  fi
+  say "Howdy is another project's program (github.com/boltgolt/howdy). Its package runs as root and downloads more while it installs, which Linux Hello cannot check."
+  dir=$(mktemp -d)
+  # shellcheck disable=SC2064 # the directory of now is the one to delete
+  trap "rm -rf '$dir'" EXIT
+  chmod 755 "$dir" # so that apt can read the file without root
+  file=$dir/howdy.deb
+  "$APT_HELPER" download-file "$HOWDY_URL" "$file" "SHA256:$HOWDY_SHA256" >/dev/null 2>&1 ||
+    die "Howdy $HOWDY_VERSION could not be downloaded, or is not the file that Linux Hello was tested with. Nothing was installed. Address: $HOWDY_URL"
+  sha256sum --check --status <<<"$HOWDY_SHA256  $file" ||
+    die "the download is not the file that Linux Hello was tested with. Nothing was installed."
+  say "installing Howdy $HOWDY_VERSION. It builds its face-recognition library, which takes several minutes. Its output goes to $LOG"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "$file" >"$LOG" 2>&1 </dev/null || true
+  howdy_installed || die "Howdy could not be installed. The reason is near the end of $LOG. Then try again: sudo linuxhello-face install"
+}
+
+install_face() {
+  if howdy_installed; then say "Howdy is installed already"; else install_howdy; fi
+  enable_face
+}
+
 enable_face() {
   local settings camera
-  howdy_installed || die "Howdy is not installed. Install its package first; docs/packages.md says how."
+  if howdy_unfinished; then die "Howdy's installation was not finished. Finish it with: sudo linuxhello-face install"; fi
+  howdy_installed || die "Howdy is not installed. Install it with: sudo linuxhello-face install"
   settings=$(settings_file) || die "Howdy's settings (config.ini) are missing: install Howdy again"
   camera=$(camera_set "$settings")
   if [[ -z $camera ]]; then
@@ -144,7 +195,7 @@ disable_face() {
 # Gives Howdy its place in the sign-in files back, if enable took it.
 restore_howdy() {
   [[ -f $STATE/howdy-signed-in-itself ]] || return 0
-  if [[ -f $ROOT/usr/share/pam-configs/howdy ]] && howdy_installed; then
+  if [[ -f $ROOT/usr/share/pam-configs/howdy ]] && howdy_files; then
     DEBIAN_FRONTEND=noninteractive pam-auth-update --enable howdy || true
     say "Howdy signs people in by itself again, as before Linux Hello"
   fi
@@ -161,6 +212,7 @@ auto_face() {
 
 show_status() {
   local settings camera state=0
+  if howdy_unfinished; then echo "Howdy          not finished installing: run sudo linuxhello-face install"; return 0; fi
   if ! howdy_installed; then echo "Howdy          not installed: Linux Hello needs it to recognise a face"; return 0; fi
   echo "Howdy          installed"
   if settings=$(settings_file); then camera=$(camera_set "$settings"); else camera=; fi
@@ -180,9 +232,10 @@ show_status() {
 
 [[ $# -eq 1 ]] || { usage; exit 2; }
 case "$1" in
-  enable|disable|auto|restore) [[ $EUID -eq 0 || -n $ROOT ]] || die "run as root (sudo linuxhello-face $1)" ;;
+  install|enable|disable|auto|restore) [[ $EUID -eq 0 || -n $ROOT ]] || die "run as root (sudo linuxhello-face $1)" ;;
 esac
 case "$1" in
+  install) install_face ;;
   enable) enable_face ;;
   disable) disable_face ;;
   auto) auto_face ;;
