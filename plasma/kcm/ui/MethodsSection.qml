@@ -8,6 +8,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "methods.js" as Methods
+import "feedback.js" as Kinds
 
 ColumnLayout {
     id: section
@@ -123,11 +124,12 @@ ColumnLayout {
             onClicked: { pin.text = ""; section.asking = false; }
         }
     }
-    QQC2.Label {
-        objectName: "policy-result"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
+    Feedback {
+        objectName: "policy-feedback"
+        result: section.settings.policyResult
+        kind: section.notInForce !== "" ? "bad" : Kinds.kind(section.settings.policyResult)
         text: section.notInForce || Methods.saveResultText(section.settings.policyResult)
+        onAcknowledged: if (section.asking) pin.forceActiveFocus()
     }
     // The face for sudo: possible, at the administrator's own risk, and how (#774).
     ColumnLayout {

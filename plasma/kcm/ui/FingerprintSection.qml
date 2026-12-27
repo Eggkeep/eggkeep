@@ -111,11 +111,9 @@ ColumnLayout {
             QQC2.Button { text: "Add another finger"; visible: !section.recording && hands.addable.length > 0; onClicked: section.another = true }
         }
     }
-    QQC2.Label {
-        objectName: "finger-result"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
+    Feedback {
+        objectName: "finger-feedback"
+        result: section.showsPrint || section.settings.fingerResult === "recorded" ? "" : section.settings.fingerResult
         text: section.deleting ? Fingers.deletingText(section.settings.fingerResult) : Fingers.resultText(section.settings.fingerResult)
-        visible: text !== "" && !section.showsPrint && section.settings.fingerResult !== "recorded"
     }
 }

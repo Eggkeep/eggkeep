@@ -53,7 +53,12 @@ ColumnLayout {
     QQC2.Label {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: section.problem !== "" ? section.problem : PasskeyFile.resultText(section.settings.passkeyFileResult)
+        text: section.problem
         visible: text !== ""
+    }
+    Feedback {
+        objectName: "file-feedback"
+        result: section.settings.passkeyFileResult
+        text: PasskeyFile.resultText(section.settings.passkeyFileResult)
     }
 }

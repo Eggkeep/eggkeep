@@ -78,7 +78,7 @@ TestCase {
         section.settings.passkeysResult = "closed";
         compare(all(section, "account").filter(function (a) { return a.visible; }).length, 0);
         compare(section.asked, null);
-        verify(all(section, "passkeys-result")[0].text.indexOf("hidden again") > 0);
+        verify(all(section, "passkeys-feedback")[0].text.indexOf("hidden again") > 0);
         section.settings.passkeysJson = two;
         verify(!all(section, "really-delete")[0].visible, "a new list asks anew");
     }

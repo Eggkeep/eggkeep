@@ -61,6 +61,13 @@ ColumnLayout {
                 enabled: !section.busy && !section.asked
                 onClicked: section.asked = true
             }
+            Feedback {
+                objectName: "face-feedback"
+                result: section.settings.faceResult
+                text: section.lastWasDeleting ? Face.deletingText(section.settings.faceResult) : section.lastWasRecording ? Face.recordingResultText(section.settings.faceResult)
+                                       : Face.resultText(section.settings.faceResult)
+                onAcknowledged: pin.forceActiveFocus()
+            }
         }
     }
     ConfirmDelete {
@@ -68,13 +75,5 @@ ColumnLayout {
         what: section.asked ? "your face" : ""
         onConfirmed: pin => { section.asked = false; section.lastWasRecording = false; section.lastWasDeleting = true; section.settings.deleteFace(pin); }
         onCancelled: section.asked = false
-    }
-    QQC2.Label {
-        objectName: "face-result"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        text: section.lastWasDeleting ? Face.deletingText(section.settings.faceResult) : section.lastWasRecording ? Face.recordingResultText(section.settings.faceResult)
-                                       : Face.resultText(section.settings.faceResult)
-        visible: text !== ""
     }
 }

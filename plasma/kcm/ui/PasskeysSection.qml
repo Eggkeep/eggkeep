@@ -140,12 +140,10 @@ ColumnLayout {
         text: "Hide accounts"
         onClicked: section.settings.hidePasskeys()
     }
-    QQC2.Label {
-        objectName: "passkeys-result"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
+    Feedback {
+        objectName: "passkeys-feedback"
+        result: section.settings.passkeysResult
         text: Passkeys.resultText(section.settings.passkeysResult)
-        visible: text !== ""
     }
     QQC2.Label {
         Layout.fillWidth: true

@@ -48,24 +48,31 @@ ColumnLayout {
             Kirigami.FormData.label: "Again:"
             onAccepted: if (save.enabled) save.clicked()
         }
-        QQC2.Button {
-            id: save
-            text: section.hasPin ? "Change PIN" : "Set PIN"
-            enabled: newPin.text !== "" && section.problem === "" && section.settings.pinResult !== "running"
-                     && (section.hasPin !== true || current.text !== "")
-            onClicked: {
-                if (section.hasPin) section.settings.changePin(current.text, newPin.text);
-                else section.settings.setPin(newPin.text);
-                current.text = ""; newPin.text = ""; again.text = "";
+        RowLayout {
+            QQC2.Button {
+                id: save
+                text: section.hasPin ? "Change PIN" : "Set PIN"
+                enabled: newPin.text !== "" && section.problem === "" && section.settings.pinResult !== "running"
+                         && (section.hasPin !== true || current.text !== "")
+                onClicked: {
+                    if (section.hasPin) section.settings.changePin(current.text, newPin.text);
+                    else section.settings.setPin(newPin.text);
+                    current.text = ""; newPin.text = ""; again.text = "";
+                }
+            }
+            Feedback {
+                objectName: "pin-feedback"
+                result: section.settings.pinResult
+                text: Pin.resultText(section.settings.pinResult)
+                urgent: true
+                onAcknowledged: (section.hasPin ? current : newPin).forceActiveFocus()
             }
         }
     }
     QQC2.Label {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: section.problem !== "" ? section.problem : Pin.resultText(section.settings.pinResult)
+        text: section.problem
         visible: text !== ""
-        color: section.problem === "" && Pin.waiting(section.settings.pinResult) ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
-        font.bold: Pin.waiting(section.settings.pinResult)
     }
 }
