@@ -27,6 +27,11 @@
 //! sign-in that makes the face method unavailable; for the settings page's test and recording it is
 //! a failure with the reason `not-infrared` ([`infrared_required`]).
 //!
+//! At the login screen the camera waits a moment (#788). SDDM, KDE's login screen, asks for the PIN
+//! before the sign-in starts, so a typed PIN is there almost at once. The face method therefore
+//! waits [`PIN_FIRST`] in the context `login`; when a PIN arrives in that time the camera stays off
+//! ([`FaceMethod::unless_a_pin_arrives`]). In every other context it starts at once.
+//!
 //! The settings page's face calls (ADR-0027, point 3; #315) go through the same helper with
 //! [`FaceHelper`]: `has` and `check` on the same socket, and `add` and `clear` on the helper's
 //! second socket, `/run/linuxhello-face/enrol.sock`, whose unit alone may write Howdy's face models
@@ -44,6 +49,7 @@ use async_io::{Async, Timer};
 use futures_lite::{AsyncReadExt, AsyncWriteExt, FutureExt};
 use linuxhello_dbus::{AuthMethod, PromptReason, PromptResult};
 
+use crate::methods::pin::PinArrived;
 use crate::orchestrator::{Cancel, Method, MethodEnd};
 use crate::policy::load::Policy;
 use crate::state::Outcome;
@@ -63,6 +69,19 @@ const POLL: Duration = Duration::from_millis(50);
 /// The longest the Agent waits for an answer. The helper gives Howdy at most 60 seconds; this is a
 /// little more, so that the helper's own answer comes first.
 const ANSWER_LIMIT: Duration = Duration::from_secs(65);
+
+/// How long the face waits at the login screen for a PIN that was typed before the sign-in started.
+pub const PIN_FIRST: Duration = Duration::from_millis(500);
+
+/// How often a waiting face method looks for the PIN and at the cancel flag.
+const PIN_POLL: Duration = Duration::from_millis(10);
+
+/// Whether the face waits for a typed PIN in `context`: only at the login screen. At the lock screen
+/// the question is open before anybody types, and a face should open it at once
+/// (`the_lock_screen_starts_the_face_at_once`).
+pub fn waits_for_a_pin(context: &str) -> bool {
+    context == "login"
+}
 
 /// Whether `policy` lets only an infrared camera count for the face: `methods.face_requires_ir`,
 /// true when it is not set, and true when the policy could not be read (fail closed,
@@ -93,6 +112,9 @@ pub struct FaceMethod {
     socket: PathBuf,
     /// Whether only an infrared camera may count.
     infrared: bool,
+    /// The PIN to wait for before the camera starts; `None` when there is nothing to wait for, or
+    /// the wait is over.
+    pin_first: Option<PinArrived>,
 }
 
 impl FaceMethod {
@@ -109,6 +131,7 @@ impl FaceMethod {
             username: username.to_string(),
             socket: socket.into(),
             infrared: false,
+            pin_first: None,
         }
     }
 
@@ -117,6 +140,33 @@ impl FaceMethod {
     pub const fn infrared(mut self, infrared: bool) -> Self {
         self.infrared = infrared;
         self
+    }
+
+    /// The same method, which waits [`PIN_FIRST`] before it starts the camera and does not start it
+    /// when `pin` says that a PIN arrived. It waits once: where two methods are needed, the PIN wins
+    /// the first stage and the face starts at once in the second
+    /// (`a_second_factor_after_the_pin_starts_the_face_at_once`).
+    #[must_use]
+    pub fn unless_a_pin_arrives(mut self, pin: PinArrived) -> Self {
+        self.pin_first = Some(pin);
+        self
+    }
+
+    /// Waits for the PIN if there is one to wait for; whether the camera may start now.
+    fn may_start(&mut self, cancel: &Cancel) -> bool {
+        let Some(pin) = self.pin_first.take() else {
+            return true;
+        };
+        let until = Instant::now() + PIN_FIRST;
+        loop {
+            if cancel.is_cancelled() || pin.has_arrived() {
+                return false;
+            }
+            if Instant::now() >= until {
+                return true;
+            }
+            std::thread::sleep(PIN_POLL);
+        }
     }
 }
 
@@ -311,6 +361,10 @@ impl Method for FaceMethod {
     }
 
     fn run(&mut self, cancel: &Cancel) -> MethodEnd {
+        if !self.may_start(cancel) {
+            // Not a miss: the camera never ran, so the prompt is told nothing.
+            return MethodEnd::Cancelled;
+        }
         let line = line_of("check", &self.username, self.infrared);
         match ask(&self.socket, &line, cancel) {
             Some(Some(code)) => {
