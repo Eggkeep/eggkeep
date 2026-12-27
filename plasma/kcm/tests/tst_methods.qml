@@ -102,6 +102,18 @@ TestCase {
         compare(Methods.notInForce([], policy), "");
     }
 
+    function test_the_face_for_sudo_is_explained_only_where_it_is_off_and_there_is_a_face() {
+        var all = ["pin", "fingerprint", "face"];
+        var on = JSON.stringify({ toml: 'context.sudo.methods = ["pin", "face"]\n', managed: ["context.sudo.methods"] });
+        compare(Methods.explainsFaceForSudo(policy, all), true);
+        compare(Methods.explainsFaceForSudo(policy, ["pin", "fingerprint"]), false, "no camera, nothing to explain");
+        compare(Methods.explainsFaceForSudo(on, all), false, "it is allowed already");
+        compare(Methods.explainsFaceForSudo("null", all), false);
+        verify(Methods.faceForSudoText().indexOf("at their own risk") > 0);
+        // The line has to work when it is copied into a terminal.
+        verify(Methods.faceForSudoSteps().indexOf("printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml") > 0);
+    }
+
     function test_a_wrong_or_locked_pin_is_named_as_the_pin() {
         compare(Methods.saveResultText("failure: not-recognised"), "The PIN is not right. Nothing was changed.");
         verify(Methods.saveResultText("locked-out: ").indexOf("locked after too many wrong tries") >= 0);

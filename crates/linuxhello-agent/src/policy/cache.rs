@@ -475,6 +475,28 @@ mod tests {
     }
 
     #[test]
+    fn the_face_for_sudo_needs_the_administrator_and_the_person() {
+        // The two steps the settings page gives (#774): neither is enough alone.
+        const ALL: &str = "[context.sudo]\nmethods = [\"pin\", \"fingerprint\", \"face\"]\n";
+        let face = |store: &UserPolicyStore| {
+            let sudo = store.policy_of(1000).methods_for("sudo");
+            sudo.methods.contains(&"face".to_string())
+        };
+        let (_root, admin, store) = setup("");
+        store.set(1000, ALL).unwrap();
+        assert!(!face(&store), "the person alone");
+        write_admin(&admin, "50-sudo-face.toml", ALL);
+        assert!(face(&store), "both");
+        store
+            .set(
+                1000,
+                "[context.sudo]\nmethods = [\"pin\", \"fingerprint\"]\n",
+            )
+            .unwrap();
+        assert!(!face(&store), "the administrator alone");
+    }
+
+    #[test]
     fn a_user_layer_removed_offline_takes_effect() {
         let (_root, admin, store) = setup("");
         store.set(1000, EIGHT).unwrap();

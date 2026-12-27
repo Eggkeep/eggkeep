@@ -132,3 +132,23 @@ function notInForce(changes, policyJson) {
     });
     return off.length === 0 ? "" : "This stays off: only the administrator of this computer can turn on " + off.map(words).join(", or ") + ".";
 }
+
+// Whether to explain the face for sudo: this computer has the face, and sudo does not take it.
+function explainsFaceForSudo(policyJson, offered) {
+    var row = table(policyJson).filter(function (r) { return r.context === "sudo"; })[0];
+    return !!row && offered.indexOf("face") >= 0 && !row.methods.face;
+}
+
+// Why the face is off for sudo, and that an administrator can allow it (#774).
+function faceForSudoText() {
+    return "sudo does not take your face unless the administrator of this computer allows it, at their own risk: whoever gets a picture of you accepted by the camera could then control the whole computer. An infrared camera should make that harder, but nobody has tested how much, and Linux Hello cannot tell a living person from a picture.";
+}
+
+// How the administrator allows it: step 1 is on the page, because a person's own settings must allow it too.
+function faceForSudoSteps() {
+    return "1. Turn on the face for sudo above and press Apply. It stays off until step 2.\n"
+        + "2. As administrator, run these two lines in a terminal:\n"
+        + "sudo mkdir -p /etc/linuxhello/policy.d\n"
+        + "printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml\n"
+        + "To undo it: sudo rm /etc/linuxhello/policy.d/50-sudo-face.toml";
+}

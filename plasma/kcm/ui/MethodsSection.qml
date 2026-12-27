@@ -129,4 +129,26 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         text: section.notInForce || Methods.saveResultText(section.settings.policyResult)
     }
+    // The face for sudo: possible, at the administrator's own risk, and how (#774).
+    ColumnLayout {
+        id: faceForSudo
+        objectName: "face-for-sudo"
+        property bool open: false
+        Layout.fillWidth: true
+        Layout.topMargin: Kirigami.Units.largeSpacing
+        visible: Methods.explainsFaceForSudo(section.settings.policyJson, section.offered)
+        QQC2.Label { font.bold: true; text: "Your face for sudo" }
+        QQC2.Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: Methods.faceForSudoText() }
+        QQC2.Button { text: faceForSudo.open ? "Hide" : "How to allow it"; onClicked: faceForSudo.open = !faceForSudo.open }
+        // A field that is read only, so that the lines can be copied.
+        QQC2.TextArea {
+            objectName: "face-for-sudo-steps"
+            Layout.fillWidth: true
+            visible: faceForSudo.open
+            readOnly: true
+            wrapMode: Text.WrapAnywhere
+            textFormat: Text.PlainText
+            text: Methods.faceForSudoSteps()
+        }
+    }
 }
