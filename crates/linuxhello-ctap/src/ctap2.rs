@@ -452,7 +452,8 @@ pub fn encode_make_credential(
 
 /// Encodes the answer of `CtapGetAssertion` (CTAP 2.2, section 6.2): `status` alone when it is
 /// not `0x00`. `numberOfCredentials` is never written: the Agent lets the user choose and returns
-/// one assertion (ADR-0020).
+/// one assertion (ADR-0020). `userSelected` is written only when the Agent says that the person
+/// picked the account; Firefox before 153 refuses an answer that has it.
 ///
 /// # Errors
 ///
@@ -486,6 +487,9 @@ pub fn encode_get_assertion(
             user.push(("displayName".to_owned(), Cbor::Text(name)));
         }
         m.push((4, text_keyed(user)));
+    }
+    if field::<bool>(result, "user_selected", "b")? == Some(true) {
+        m.push((6, Cbor::Bool(true)));
     }
     success(&int_keyed(m))
 }
