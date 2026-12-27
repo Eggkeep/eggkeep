@@ -2437,7 +2437,7 @@ mod tests {
             vec![(
                 "pin-locked".to_string(),
                 "warning".to_string(),
-                "Your PIN is locked for 8 more minutes.".to_string()
+                "Your PIN is locked for 8 minutes.".to_string()
             )]
         );
         // Another user sees nothing of it, and no number of seconds or user appears.

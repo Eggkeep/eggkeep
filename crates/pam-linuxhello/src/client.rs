@@ -1004,7 +1004,7 @@ fn outcome(
         ("locked-out", _) => {
             let minutes = seconds.div_ceil(60).max(1);
             conversation.error(&format!(
-                "Too many wrong PINs. The PIN is locked for {minutes} more minute{}. Your account password still works.",
+                "Too many wrong PINs. Your PIN is locked for {minutes} minute{}. Your account password still works.",
                 if minutes == 1 { "" } else { "s" }
             ));
             Code::Denied

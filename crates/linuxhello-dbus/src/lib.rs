@@ -183,9 +183,9 @@ pub mod status {
     pub fn pin_locked_sentence(seconds: u64) -> String {
         let minutes = seconds.div_ceil(60).max(1);
         if minutes == 1 {
-            "Your PIN is locked for 1 more minute.".to_string()
+            "Your PIN is locked for 1 minute.".to_string()
         } else {
-            format!("Your PIN is locked for {minutes} more minutes.")
+            format!("Your PIN is locked for {minutes} minutes.")
         }
     }
 

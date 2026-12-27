@@ -128,7 +128,7 @@ function cards(s) {
         var m = minutes(s.retryAfter);
         out.push({
             severity: "severe",
-            text: "Too many wrong PINs. The PIN is locked for " + m + " more minute" +
+            text: "Too many wrong PINs. Your PIN is locked for " + m + " minute" +
                 (m === 1 ? "" : "s") + ". Your account password still works."
         });
     } else if (s.outcomes && s.outcomes.pin === "wrong-pin") {
