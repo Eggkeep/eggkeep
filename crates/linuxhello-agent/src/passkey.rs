@@ -918,7 +918,8 @@ impl PasskeyBackend {
         }
         waiting();
         // With several passkeys and no allow list the person picks one first, and it alone goes further.
-        let asked = if request.allow_list.is_empty() && ids.len() > 1 {
+        let picks = request.allow_list.is_empty() && ids.len() > 1;
+        let asked = if picks {
             let accounts: Vec<Account> = listed.drain(..).map(account_of).collect();
             self.presence
                 .ask_which(uid, &request.rp_id, &accounts, cancel)
@@ -946,7 +947,7 @@ impl PasskeyBackend {
             flags: FLAG_UP | verified,
             client_data_hash: &request.client_data_hash,
         };
-        let (answer, opened) = match portable.sign(uid, &gesture, &sign_in) {
+        let (mut answer, opened) = match portable.sign(uid, &gesture, &sign_in) {
             Ok(signed) => {
                 let mut fields = Fields::new();
                 fields.insert("credential_id".into(), variant(signed.credential_id));
@@ -967,6 +968,9 @@ impl PasskeyBackend {
                 (status(OPERATION_DENIED), opened.then_some(true))
             }
         };
+        if picks {
+            say_picked(&mut answer);
+        }
         self.settled(uid, gesture, answer, opened)
     }
 
@@ -1014,7 +1018,8 @@ impl PasskeyBackend {
         // 3. One gesture, after the request is announced as waiting. With several passkeys and no
         // allow list the person picks one first, and it alone goes further.
         waiting();
-        let asked = if request.allow_list.is_empty() && candidates.len() > 1 {
+        let picks = request.allow_list.is_empty() && candidates.len() > 1;
+        let asked = if picks {
             let accounts: Vec<Account> = candidates.iter().map(Candidate::account).collect();
             self.presence
                 .ask_which(uid, &request.rp_id, &accounts, cancel)
@@ -1034,11 +1039,14 @@ impl PasskeyBackend {
             Err(NoGesture::Refused) => return self.refuse(uid, command, request),
             Err(NoGesture::Cancelled) => return status(ctap_status::KEEPALIVE_CANCEL),
         };
-        let (answer, opened) = if excluded {
+        let (mut answer, opened) = if excluded {
             (status(CREDENTIAL_EXCLUDED), None)
         } else {
             self.use_key(command, uid, request, rp_hash, &gesture, candidates, cancel)
         };
+        if picks {
+            say_picked(&mut answer);
+        }
         self.settled(uid, gesture, answer, opened)
     }
 
@@ -1207,6 +1215,14 @@ impl Candidate {
             Self::Blob { site_key, key, .. } => (site_key.clone(), key.clone()),
             Self::Resident(record) => (record.site_key.clone(), record.key.clone()),
         }
+    }
+}
+
+/// Says in a sign-in's answer that the person picked the account in our window (`userSelected`,
+/// CTAP 2.2, section 6.2), so that the browser does not ask for it again. A refusal stays as it is.
+fn say_picked((code, fields): &mut Answer) {
+    if *code == ctap_status::OK {
+        fields.insert("user_selected".into(), OwnedVariant::from(true));
     }
 }
 

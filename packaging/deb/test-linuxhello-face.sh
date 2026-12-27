@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Tests of linuxhello-face, the command of the package linuxhello that makes the face ready where Howdy is
-# installed (#773). Runs in a temporary directory as any user: LH_FACE_ROOT and LH_FACE_HELPER point the
-# command there, and stand-ins for systemctl and pam-auth-update come first in PATH. Needs bash and awk.
+# installed (#773), or installs Howdy when asked (#784). Runs in a temporary directory as any user: LH_FACE_ROOT and LH_FACE_HELPER point the
+# command there, and stand-ins for systemctl, pam-auth-update, dpkg and apt come first in PATH. Needs bash and awk.
 #
 #   packaging/deb/test-linuxhello-face.sh
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="$(mktemp -d)"; trap 'rm -rf "$dir"' EXIT
 mkdir "$dir/bin"
-export LH_FACE_ROOT="$dir/root" LH_FACE_HELPER="$dir/bin/helper" PATH="$dir/bin:$PATH"
+export LH_FACE_ROOT="$dir/root" LH_FACE_HELPER="$dir/bin/helper" LH_FACE_APT_HELPER="$dir/bin/apt-helper" PATH="$dir/bin:$PATH"
 cmd="$here/linuxhello-face"
 pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); echo "FAIL $1: $2"; fi; }
@@ -33,6 +33,40 @@ f="$LH_FACE_ROOT/etc/pam.d/common-auth"
 sed -i /pam_howdy/d "$f"
 [ "$1" = --disable ] || sed -i '1i auth [success=2 default=ignore] /lib/security/howdy/pam_howdy.so' "$f"
 SH
+# The state of a package is in the file dpkg/<package>; without one dpkg does not know the package.
+cat > "$dir/bin/dpkg-query" <<'SH'
+#!/bin/sh
+for package; do :; done
+cat "$LH_FACE_ROOT/dpkg/$package" 2>/dev/null
+SH
+cat > "$dir/bin/dpkg" <<'SH'
+#!/bin/sh
+cat "$LH_FACE_ROOT/architecture" 2>/dev/null || echo amd64
+SH
+# download-file <address> <file> <checksum>: "delivers" a good file, or another one while "tampered" exists.
+# It passes the other one on as well, so that the command's own check is what the test sees.
+cat > "$dir/bin/apt-helper" <<'SH'
+#!/bin/sh
+echo "$2 $4" >> "$LH_FACE_ROOT/downloads"
+[ ! -e "$LH_FACE_ROOT/offline" ] || exit 100
+if [ -e "$LH_FACE_ROOT/tampered" ]; then echo tampered > "$3"; else echo good > "$3"; fi
+SH
+# The checksum of the good file is the one the command asks for.
+cat > "$dir/bin/sha256sum" <<'SH'
+#!/bin/sh
+read -r sum file
+[ "$(cat "$file")" = good ] && [ "SHA256:$sum" = "$(sed -n '$s/.* //p' "$LH_FACE_ROOT/downloads")" ]
+SH
+# Installs what the function howdy below made and left in "new", and fails half way while "breaks" exists.
+cat > "$dir/bin/apt-get" <<'SH'
+#!/bin/sh
+for file; do :; done
+echo "$(cat "$file")" >> "$LH_FACE_ROOT/installs"
+echo "warning: a page of compiler output"
+cp -a "$LH_FACE_ROOT/new/." "$LH_FACE_ROOT/"
+if [ -e "$LH_FACE_ROOT/breaks" ]; then echo half-configured > "$LH_FACE_ROOT/dpkg/howdy"; exit 100; fi
+echo installed > "$LH_FACE_ROOT/dpkg/howdy"
+SH
 chmod +x "$dir"/bin/*
 
 config="$LH_FACE_ROOT/etc/howdy/config.ini"
@@ -50,10 +84,18 @@ SH
   sed -i '1i auth [success=2 default=ignore] /lib/security/howdy/pam_howdy.so' "$auth"
 }
 reset() {
-  rm -rf "$LH_FACE_ROOT"; mkdir -p "$LH_FACE_ROOT/etc/pam.d" "$LH_FACE_ROOT/dev/v4l/by-path"
+  rm -rf "$LH_FACE_ROOT"; mkdir -p "$LH_FACE_ROOT/etc/pam.d" "$LH_FACE_ROOT/dev/v4l/by-path" "$LH_FACE_ROOT/dpkg"
   echo 'auth [success=1 default=ignore] pam_unix.so nullok' > "$auth"
   echo YUYV > "$LH_FACE_ROOT/dev/video0"; echo GREY > "$LH_FACE_ROOT/dev/video2"
 }
+# Howdy's files wait in "new", where only the stand-in for apt-get finds them.
+howdy_to_install() {
+  howdy; mkdir -p "$LH_FACE_ROOT/new/lib" "$LH_FACE_ROOT/new/etc" "$LH_FACE_ROOT/var/log"
+  mv "$LH_FACE_ROOT/lib/security" "$LH_FACE_ROOT/new/lib/"; mv "$LH_FACE_ROOT/etc/howdy" "$LH_FACE_ROOT/new/etc/"
+}
+install_howdy() { "$cmd" install > "$dir/out" 2>&1; code=$?; }
+downloaded() { [[ -e $LH_FACE_ROOT/downloads ]]; }
+apt_ran() { [[ -e $LH_FACE_ROOT/installs ]]; }
 camera() { sed -n '/^\[video\]/,$s/^device_path = //p' "$config"; }
 on() { [[ -e $LH_FACE_ROOT/on ]]; }
 
@@ -133,6 +175,38 @@ check "the next enable fetches them" 'grep -q "is ready" "$dir/out"'
 reset; howdy; : > "$LH_FACE_ROOT/edited-by-hand"
 "$cmd" enable > "$dir/out" 2>&1
 check "a sign-in file edited by hand is reported, not changed" 'grep -q pam_howdy "$auth" && grep -q "take the line with pam_howdy out" "$dir/out"'
+
+# linuxhello-face install (#784)
+reset; howdy_to_install; rm "$LH_FACE_ROOT/dev/video2"; install_howdy
+check "install without an infrared camera downloads nothing" '[ $code -ne 0 ] && ! downloaded && ! apt_ran && grep -q "no infrared camera" "$dir/out"'
+
+reset; howdy_to_install; echo installed > "$LH_FACE_ROOT/dpkg/python3-dlib"; install_howdy
+check "install downloads nothing while python3-dlib is there, and names it" '[ $code -ne 0 ] && ! downloaded && grep -q "sudo apt remove python3-dlib" "$dir/out"'
+
+reset; howdy_to_install; echo arm64 > "$LH_FACE_ROOT/architecture"; install_howdy
+check "install on another kind of processor downloads nothing" '[ $code -ne 0 ] && ! downloaded && grep -q arm64 "$dir/out"'
+
+reset; howdy_to_install; : > "$LH_FACE_ROOT/tampered"; install_howdy
+check "a file with another checksum is not installed" '[ $code -ne 0 ] && downloaded && ! apt_ran && ! on && grep -q "not the file" "$dir/out"'
+
+reset; howdy_to_install; : > "$LH_FACE_ROOT/offline"; install_howdy
+check "without a network install says so and installs nothing" '[ $code -ne 0 ] && ! apt_ran && grep -q "could not be downloaded" "$dir/out"'
+check "install says that Howdy is another project's program and downloads more, before it downloads" '[ "$(grep -n "another project" "$dir/out" | cut -d: -f1)" -lt "$(grep -n "could not be downloaded" "$dir/out" | cut -d: -f1)" ] && grep -q "downloads more" "$dir/out"'
+
+reset; howdy_to_install; install_howdy
+check "install makes the face ready" '[ $code -eq 0 ] && on && [ "$(camera)" = "$LH_FACE_ROOT/dev/video2" ] && grep -q "is ready" "$dir/out"'
+check "the output of the build is in the log, not on the screen" '! grep -q compiler "$dir/out" && grep -q compiler "$LH_FACE_ROOT/var/log/linuxhello-howdy-install.log"'
+rm "$LH_FACE_ROOT/downloads"; "$cmd" disable > /dev/null; install_howdy
+check "install with Howdy there downloads nothing" '[ $code -eq 0 ] && ! downloaded && on'
+
+reset; howdy_to_install; : > "$LH_FACE_ROOT/breaks"; install_howdy
+check "an installation of Howdy that failed is not called ready, and the log is named" '[ $code -ne 0 ] && ! on && ! grep -q "is ready" "$dir/out" && grep -q linuxhello-howdy-install.log "$dir/out"'
+"$cmd" auto > "$dir/out" 2>&1
+check "a half-installed Howdy does not count as installed" '! on && [ ! -s "$dir/out" ] && grep -q "Howdy .*not finished" <<<"$("$cmd" status)"'
+"$cmd" enable > "$dir/out" 2>&1; code=$?
+check "enable says how to finish a half-installed Howdy" '[ $code -ne 0 ] && ! on && grep -q "sudo linuxhello-face install" "$dir/out"'
+rm "$LH_FACE_ROOT/breaks"; install_howdy
+check "install finishes a half-installed Howdy" '[ $code -eq 0 ] && on'
 
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]
