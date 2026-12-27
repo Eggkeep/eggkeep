@@ -289,6 +289,37 @@ fn has_says_whether_the_user_has_a_model_file() {
     assert_eq!(has("bob"), [NO_MODEL], "only the named user's file counts");
 }
 
+/// What the helper answers to `has anna` when Howdy's settings are `settings`, with a model or without.
+fn has_with_settings(settings: &str, model: bool) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let (howdy, ran) = howdy_with_camera(dir.path(), unreachable);
+    std::fs::write(dir.path().join("config.ini"), settings).unwrap();
+    std::fs::create_dir(dir.path().join("models")).unwrap();
+    if model {
+        std::fs::write(dir.path().join("models/anna.dat"), b"[1]").unwrap();
+    }
+    let answer = exchange(howdy, b"has anna\n").0;
+    assert!(!ran.exists(), "has ran Howdy");
+    answer
+}
+
+#[test]
+fn without_a_camera_there_is_no_face_to_record() {
+    for missing in ["none", "/nonexistent/video2"] {
+        let settings = format!("[video]\ndevice_path = {missing}\n");
+        assert_eq!(has_with_settings(&settings, false), [NOT_RUN], "{missing}");
+    }
+    // Any file that is there will do: the camera is looked for, not opened or asked.
+    let there = "[video]\ndevice_path = /dev/null\n";
+    assert_eq!(has_with_settings(there, false), [NO_MODEL]);
+}
+
+#[test]
+fn a_recorded_face_is_reported_without_a_camera_too() {
+    let settings = "[video]\ndevice_path = none\n";
+    assert_eq!(has_with_settings(settings, true), [DONE]);
+}
+
 #[test]
 fn clearing_deletes_only_that_users_models() {
     let dir = tempfile::tempdir().unwrap();

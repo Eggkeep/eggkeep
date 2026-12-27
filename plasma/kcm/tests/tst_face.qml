@@ -6,11 +6,17 @@ import "../ui/face.js" as Face
 TestCase {
     name: "Face"
 
-    function test_without_howdy_the_sheet_says_what_is_missing() {
+    function test_where_the_face_cannot_be_used_the_sheet_says_what_is_missing() {
         verify(Face.unavailable("null"));
         verify(!Face.unavailable(""));
         verify(!Face.unavailable('{"has":false}'));
         verify(Face.unavailableText().indexOf("Howdy") > 0);
+    }
+
+    function test_the_text_names_the_camera_and_howdy_and_promises_nothing_for_howdy_alone() {
+        verify(Face.unavailableText().indexOf("infrared camera") > 0);
+        compare(Face.unavailableText().indexOf("Once Howdy is installed"), -1);
+        verify(Face.unavailableText().indexOf("you can record your face here") > 0, "the wizard replaces these words");
     }
 
     function test_the_face_is_unknown_where_howdy_cannot_be_reached() {
