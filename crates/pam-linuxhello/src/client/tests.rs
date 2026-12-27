@@ -1035,8 +1035,22 @@ fn an_empty_answer_asks_again_when_the_sensor_stays_silent() {
         at_the_lock_screen(&["", "2468"], vec![None, result("success", "", 0)]);
     assert_eq!(code, Code::Success);
     assert_eq!(person.asked.len(), 2);
-    assert_eq!(person.asked[0], person.asked[1]);
     assert_eq!(socket.sent, [b"2468".to_vec()]);
+}
+
+#[test]
+fn the_second_question_says_how_to_use_the_password() {
+    let (code, person, _, _) = at_the_lock_screen(&["", ""], vec![None, None]);
+    assert_eq!(code, Code::Unavailable);
+    assert_eq!(
+        person.asked,
+        [
+            "PIN (or touch the fingerprint sensor and press Enter): ",
+            "PIN (or press Enter again to use your password): "
+        ]
+    );
+    let face = ["pin".to_string(), "face".to_string()];
+    assert!(question(&face, true).contains("camera"));
 }
 
 #[test]
@@ -1445,7 +1459,10 @@ fn a_reader_that_goes_away_is_said_once_before_the_pin_question() {
     );
     assert_eq!(code, Code::Success);
     assert_eq!(person.shown, [format!("info: {READER_GONE_LINE}")]);
-    assert_eq!(person.asked.last().map(String::as_str), Some("PIN: "));
+    assert_eq!(
+        person.asked.last().map(String::as_str),
+        Some("PIN (or press Enter again to use your password): ")
+    );
     assert_eq!(socket.sent, [b"2468".to_vec()]);
     // The line is no answer: an empty one still gives the password, and a wrong PIN is still refused.
     let gone = || vec![Some(Signal::ReaderGone), active(&["pin"])];

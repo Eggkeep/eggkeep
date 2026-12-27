@@ -5,6 +5,7 @@ Maintainer: Linux Hello maintainers <https://github.com/LinuxHello/linux-hello/i
 Section: metapackages
 Priority: optional
 Depends: debconf (>= 0.5) | debconf-2.0, linuxhello (= @VERSION@), libpam-linuxhello (= @VERSION@), linuxhello-passkeys (= @VERSION@), linuxhello-setup (= @VERSION@), linuxhello-settings (= @VERSION@)
+Recommends: fprintd
 Suggests: linuxhello-greeter
 Homepage: https://linuxhello.github.io/
 Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (all of it)

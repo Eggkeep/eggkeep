@@ -622,8 +622,14 @@ fn tell(
     }
 }
 
-/// The question for the PIN when `methods` run (ADR-0023, amendment of 2026-11-21, point 3).
-fn question(methods: &[String]) -> &'static str {
+/// The question for the PIN when `methods` run (ADR-0023, amendment of 2026-11-21, point 3). After an
+/// `empty` answer the next empty one leads to the account password, and the question says so: nobody
+/// guesses it (`the_second_question_says_how_to_use_the_password`, #774). Not where the camera runs:
+/// the greeter offers another look only while the question names the camera.
+fn question(methods: &[String], empty: bool) -> &'static str {
+    if empty && !methods.iter().any(|m| m == "face") {
+        return "PIN (or press Enter again to use your password): ";
+    }
     let finger = methods.iter().any(|m| m == "fingerprint");
     let face = methods.iter().any(|m| m == "face");
     match (finger, face) {
@@ -751,7 +757,7 @@ impl Attempt<'_> {
     /// `empty` earlier ones) does not: it means the password (#758; ADR-0023, amendment of 2026-12-26,
     /// second part).
     fn ask(&mut self, methods: &[String], empty: u32) -> Result<Asked, Fault> {
-        let Some(pin) = self.conversation.secret(question(methods)) else {
+        let Some(pin) = self.conversation.secret(question(methods, empty > 0)) else {
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
         };
         let ended = self.catch_up()?;

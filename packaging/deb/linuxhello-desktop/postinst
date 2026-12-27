@@ -26,6 +26,12 @@ next_step() {
       name = $1; if (name == "unlock") name = "the lock screen"; if (name == "sddm") name = "the login screen"
       printf "%s%s", sep, name; sep = ", " }') || on=""
     if [ -n "$on" ]; then printf '\n  Already turned on for: %s.\n' "$on"; fi
+    case "$on" in *sudo*|*"lock screen"*)
+      echo
+      echo '  IMPORTANT, once you have a PIN: sudo and the lock screen then want your PIN,'
+      echo '  NOT your password. To use your password there, press Enter without typing'
+      echo '  anything, until you are asked for the password.' ;;
+    esac
   else
     echo '  Linux Hello is installed, but cannot be used yet.'
     echo

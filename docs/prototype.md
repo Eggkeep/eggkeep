@@ -40,7 +40,7 @@ PIN (or touch the fingerprint sensor and press Enter):
 
 `sudo` puts a label of its own in square brackets in front of a question it does not recognise as a password question, so the line starts with `[sudo: ...]`.
 
-Type your PIN and press Enter, or touch the sensor and then press Enter on an empty line. If you press Enter on an empty line and no sensor or camera is in use, `sudo` asks for your account password as before.
+Type your PIN and press Enter, or touch the sensor and then press Enter on an empty line. **Type the PIN here, not your password:** a password counts as a wrong PIN. For your account password press Enter on an empty line. Where a sensor or a camera is in use, Linux Hello looks at it for three seconds and asks once more; press Enter again, and `sudo` asks for the password.
 
 The account password always stays available: whenever Linux Hello cannot answer (the Agent is stopped, no PIN is set, the TPM is locked), the module says "unavailable" and `sudo` asks for the password. A wrong PIN is different: it counts as a failed attempt and does not fall through to the password, so that guessing the PIN and then the password are not one attempt. `sudo` itself gives you three attempts and then says `sudo: maximum 3 incorrect authentication attempts`. After too many wrong PINs Linux Hello locks for some minutes; your password still works then. `sudo` hides the messages a PAM module shows (its `pam_silent` setting is on by default), so it says only "Authentication failed" after a wrong PIN, and `linuxhello-ctl status` tells you about a lockout.
 

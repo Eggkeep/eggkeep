@@ -374,7 +374,11 @@ Rectangle {
                 }
                 Words { id: summary; objectName: "summary"; visible: false; text: setup.fingers !== null && setup.fingers.length > 0 && setup.face ? "Your PIN, a finger and your face are set up." : setup.fingers !== null && setup.fingers.length > 0 ? "Your PIN and a finger are set up." : setup.face ? "Your PIN and your face are set up." : "Your PIN is set up." }
                 Words { objectName: "no-face"; visible: Face.unavailable(setup.settings.faceJson); text: "Your face: " + Face.unavailableText().replace("you can record your face here", "open this window again to record your face") }
-                Words { text: "Try it now: lock the screen and sign in again." }
+                Note {
+                    objectName: "pin-not-password"
+                    head: "From now on: your PIN, not your password"
+                    words: "The lock screen and sudo now want your PIN or your finger. To use your password there, press Enter without typing anything, until you are asked for the password."
+                }
                 Words { text: "Websites: when one offers you a passkey, choose \"security key\". Linux Hello then asks for your PIN or your finger. Keep a second way to sign in there." }
                 Words { text: "To change something later, open \"Set up Linux Hello\" again from the application menu." }
             }
