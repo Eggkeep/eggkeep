@@ -5,7 +5,7 @@
 .pragma library
 
 // Whether the person has a face model, from faceJson; null when the Agent cannot say (no face
-// helper, or Howdy is not installed); the sheet then says what is missing.
+// helper, Howdy is not installed, or it has no camera); the sheet then says what is missing.
 function hasFace(faceJson) {
     try { var f = JSON.parse(faceJson); return f ? !!f.has : null; } catch (e) { return null; }
 }
@@ -18,7 +18,7 @@ function unavailable(faceJson) {
 
 // Why there is no face to record on this computer, and what to do about it.
 function unavailableText() {
-    return "Linux Hello cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. Once Howdy is installed, you can record your face here.";
+    return "Linux Hello cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. Once both are there, you can record your face here.";
 }
 
 // Whether an action is running, so that no second one starts.

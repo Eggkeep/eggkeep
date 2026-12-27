@@ -77,7 +77,7 @@ pub const NAME_LIMIT: Duration = Duration::from_secs(2);
 pub const CHILD_LIMIT: Duration = Duration::from_secs(60);
 
 /// The answer when Howdy is not installed, could not be run, ran too long or was ended by a signal,
-/// or a model file could not be removed. The Agent reads it, like every answer it does not know, as
+/// when a model file could not be removed, and to `has` when there is neither a model nor a camera. The Agent reads it, like every answer it does not know, as
 /// "the face method is unavailable".
 pub const NOT_RUN: u8 = 255;
 
@@ -313,14 +313,27 @@ impl Howdy {
         self
     }
 
+    /// Howdy's settings: the first of its settings files that can be read.
+    fn settings(&self) -> Option<String> {
+        self.configs
+            .iter()
+            .find_map(|path| std::fs::read_to_string(path).ok())
+    }
+
+    /// Whether Howdy is known to have no camera: its settings name none, or one that is not there.
+    /// The camera is only looked for, not opened. Without a settings file, or when the camera cannot
+    /// be looked for, nothing is known and the answer is `false`
+    /// (`without_a_camera_there_is_no_face_to_record`).
+    fn has_no_camera(&self) -> bool {
+        self.settings().is_some_and(|settings| {
+            device_path(&settings).is_none_or(|device| matches!(device.try_exists(), Ok(false)))
+        })
+    }
+
     /// Whether Howdy's camera is an infrared one: `None` when that cannot be told, because no
     /// settings file names a camera or the camera cannot be asked.
     fn camera_is_infrared(&self) -> Option<bool> {
-        let settings = self
-            .configs
-            .iter()
-            .find_map(|path| std::fs::read_to_string(path).ok())?;
-        let device = device_path(&settings)?;
+        let device = device_path(&self.settings()?)?;
         (self.formats_of)(&device).ok().map(|f| is_infrared(&f))
     }
 
@@ -534,10 +547,13 @@ pub fn serve(stream: &mut UnixStream, howdy: &Howdy, role: Role) -> Outcome {
 }
 
 /// Whether `name` has a face model: a model file that is not empty. Howdy deletes the file when the
-/// last model is removed.
+/// last model is removed. Without a model and without a camera to record one with, the face cannot be
+/// used at all, so the answer is [`NOT_RUN`]; a model that is there is reported without a camera too,
+/// so that it can still be deleted (`a_recorded_face_is_reported_without_a_camera_too`).
 fn has(howdy: &Howdy, name: &str) -> u8 {
     match std::fs::metadata(howdy.model_of(name)) {
         Ok(meta) if meta.is_file() && meta.len() > 0 => DONE,
+        _ if howdy.has_no_camera() => NOT_RUN,
         _ => NO_MODEL,
     }
 }
