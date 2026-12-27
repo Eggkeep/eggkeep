@@ -144,7 +144,7 @@ show_status() {
     case $state in
       0) echo "camera         $camera, infrared" ;;
       1) echo "camera         $camera, not infrared: Linux Hello does not use it unless the policy allows it" ;;
-      *) echo "camera         $camera, cannot be read" ;;
+      *) echo "camera         $camera, cannot be read$([[ $EUID -eq 0 ]] || echo " by you: try sudo linuxhello-face status")" ;;
     esac
   fi
   if howdy_signs_in_itself; then echo "sign-in files  Howdy also signs people in by itself"; else echo "sign-in files  only Linux Hello asks for the face"; fi
