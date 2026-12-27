@@ -452,6 +452,29 @@ mod tests {
     }
 
     #[test]
+    fn a_method_the_person_turned_off_for_sudo_is_off_at_once_and_only_there() {
+        // The text the settings page writes for "Turn off the fingerprint for sudo" (#774, case 2.7).
+        let (_root, _admin, store) = setup("");
+        let methods = |context: &str| store.policy_of(1000).methods_for(context).methods;
+        let finger = "fingerprint".to_string();
+        assert!(methods("sudo").contains(&finger));
+        let unlock = methods("unlock");
+        assert!(unlock.contains(&finger));
+        store
+            .set(1000, "[context.sudo]\nmethods = [\"pin\"]\n")
+            .unwrap();
+        assert_eq!(methods("sudo"), ["pin"]);
+        assert_eq!(methods("unlock"), unlock);
+        store
+            .set(
+                1000,
+                "[context.sudo]\nmethods = [\"pin\", \"fingerprint\"]\n",
+            )
+            .unwrap();
+        assert!(methods("sudo").contains(&finger));
+    }
+
+    #[test]
     fn a_user_layer_removed_offline_takes_effect() {
         let (_root, admin, store) = setup("");
         store.set(1000, EIGHT).unwrap();
