@@ -13,7 +13,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use linuxhello_dbus::{AuthMethod, PromptId, PromptReason, PromptResult, PromptState, SIGNALS};
+use linuxhello_dbus::{
+    AuthMethod, PromptId, PromptReason, PromptResult, PromptState, SignIn, SignInPart, SIGNALS,
+};
 use linuxhello_tpm_provider::wire::TpmLimits;
 
 use crate::audit::{Action, Audit, Event};
@@ -198,6 +200,10 @@ pub struct AuthStart {
     pub prompt: PromptId,
     /// The user being authenticated.
     pub subject: u32,
+    /// The policy context, without the part that may stand behind it in the argument.
+    pub context: String,
+    /// Which part of the sign-in was asked for.
+    pub part: SignInPart,
     /// The methods the context allows for the subject, and how many must succeed.
     pub rule: MethodRule,
     /// Set when the prompt closes; the orchestrator stops at once.
@@ -915,7 +921,7 @@ impl Api {
 
     /// Starts the authentication of a prompt (`Authenticate`, ADR-0023 amendment 2026-11-19):
     /// checks that the caller opened the prompt, which user it is for and what the policy of that
-    /// user allows in `context`, and records that one authentication is running. The caller then
+    /// user allows in `context` (which may name a part of the lock screen's sign-in, [`SignIn`]), and records that one authentication is running. The caller then
     /// runs the orchestrator with what this returns and reports through
     /// [`Api::agent_report`]. Only the connection that opened the prompt may ask.
     ///
@@ -945,9 +951,7 @@ impl Api {
     ) -> Result<AuthStart, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
-        if !linuxhello_dbus::status::CONTEXTS.contains(&context) {
-            return Err(ApiError::InvalidArgument);
-        }
+        let SignIn { context, part } = SignIn::parse(context).ok_or(ApiError::InvalidArgument)?;
         let peer = Peer(caller.peer.ok_or(ApiError::Denied)?.as_str().to_string());
         let subject = self
             .store
@@ -964,6 +968,8 @@ impl Api {
             opener_uid: uid,
             prompt,
             subject,
+            context: context.to_string(),
+            part,
             rule,
             stop,
             generation,
@@ -3959,6 +3965,30 @@ mod tests {
             let (mut api, _recorder, _tmp, id) = authentication_setup();
             let start = api.begin_authentication(opener, &id, context).unwrap();
             assert_eq!(start.subject, 1000);
+        }
+    }
+
+    #[test]
+    fn a_part_uses_the_policy_of_its_context() {
+        let opener = on_peer(1000, ":1.1");
+        let start = |argument| {
+            let (mut api, _recorder, _tmp, id) = authentication_setup();
+            api.begin_authentication(opener, &id, argument)
+        };
+        let whole = start("unlock").unwrap();
+        for (argument, part) in [
+            ("unlock:pin", SignInPart::Pin),
+            ("unlock:sensors", SignInPart::Sensors),
+        ] {
+            let start = start(argument).unwrap();
+            assert_eq!((start.context.as_str(), start.part), ("unlock", part));
+            assert_eq!(start.rule, whole.rule);
+        }
+        for refused in ["sudo:pin", "login:sensors", "unlock:face", "unlock:"] {
+            assert!(
+                matches!(start(refused), Err(ApiError::InvalidArgument)),
+                "{refused}"
+            );
         }
     }
 
