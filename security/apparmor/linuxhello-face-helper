@@ -53,6 +53,11 @@ profile linuxhello-face-helper /usr/libexec/linuxhello/linuxhello-face-helper fl
   deny /run/dbus/** rwklx,
   deny dbus,
 
+  # Ending Howdy when the Agent leaves, so that the camera goes dark at once (#806). Where the kernel
+  # stacks this profile onto the service (Ubuntu 26.04), Howdy's label is the profile's name followed
+  # by "//&unconfined", which the rule for a program's own label in abstractions/base does not match.
+  signal (send) set=(kill) peer=@{profile_name}{,//&unconfined},
+
   # No tracing of or by the helper, and no reading of other processes' memory.
   deny ptrace,
   deny @{PROC}/*/mem rw,
