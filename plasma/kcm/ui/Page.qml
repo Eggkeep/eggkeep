@@ -23,6 +23,7 @@ KCM.SimpleKCM {
     // What the pages say it with; the sections read the same.
     readonly property var facts: ({
         hasPin: Pin.isSet(agentSettings.pinJson), locked: Pin.lockedSentence(agentSettings.statusJson), codes: Status.codes(agentSettings.statusJson),
+        paused: Status.pausedMinutes(agentSettings.statusJson),
         fingers: Fingers.enrolled(agentSettings.fingersJson), noReader: Fingers.unavailable(agentSettings.fingersJson),
         hasFace: Face.hasFace(agentSettings.faceJson), noCamera: Face.unavailable(agentSettings.faceJson),
         websites: Passkeys.websites(agentSettings.websitesJson)

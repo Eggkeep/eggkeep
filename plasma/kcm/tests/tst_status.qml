@@ -8,7 +8,7 @@ TestCase {
 
     function test_each_known_code_has_words_of_its_own() {
         var codes = ["tpm-cleared", "policy-pin-only", "context-unsatisfiable:login", "pin-lock-damaged",
-                     "pin-locked:600", "tpm-dictionary-limit-low", "pin-expires-soon:5", "pin-expired"];
+                     "pin-locked:600", "tpm-dictionary-limit-low", "pin-expires-soon:5", "pin-expired", "pin-paused: 120", "pin-pause-near: 3"];
         codes.forEach(function (code) {
             var rows = Status.rows(JSON.stringify([[code, "warning", "Run linuxhello-ctl doctor."]]));
             compare(rows.length, 1, code);
@@ -17,6 +17,28 @@ TestCase {
         });
         compare(Status.rows('[["pin-expires-soon:5","warning",""]]')[0].text, "Your PIN expires in 5 days. Change it on the page PIN.");
         compare(Status.rows('[["context-unsatisfiable:sudo","severe",""]]')[0].text.indexOf("sudo") > 0, true);
+    }
+
+    // On the bus a space follows the colon (ADR-0024).
+    function test_the_number_of_a_code_is_read_as_the_bus_writes_it() {
+        compare(Status.rows('[["pin-expires-soon: 1","warning",""]]')[0].text, "Your PIN expires tomorrow. Change it on the page PIN.");
+        compare(Status.rows('[["pin-expires-soon: 5","warning",""]]')[0].text, "Your PIN expires in 5 days. Change it on the page PIN.");
+        verify(Status.rows('[["pin-paused: 120","warning",""]]')[0].text.indexOf("in at most 120 minutes") > 0);
+        verify(Status.rows('[["pin-paused: 1","warning",""]]')[0].text.indexOf("in at most 1 minute.") > 0);
+        verify(Status.rows('[["pin-pause-near: 3","warning",""]]')[0].text.indexOf("After 3 more") > 0);
+    }
+
+    function test_a_paused_pin_is_red_and_one_that_is_near_it_still_works() {
+        var paused = Status.pinState(facts({ codes: ["pin-paused"], paused: 120 }));
+        compare(paused.mood, "bad");
+        verify(paused.headline.indexOf("paused") > 0);
+        verify(paused.detail.indexOf("in at most 120 minutes") > 0);
+        compare(Status.pausedMinutes('[["pin-expired","warning",""],["pin-paused: 120","warning",""]]'), 120);
+        for (var none of ["[]", "null", "not json", '[["pin-pause-near: 3","warning",""]]']) compare(Status.pausedMinutes(none), 0);
+        verify(!/finger|face/.test(paused.detail), "after a restart neither is a way in");
+        compare(Status.pinState(facts({ codes: ["pin-pause-near"] })).mood, "good");
+        // The person's own lock says more: how long, and that the account password ends it.
+        verify(Status.pinState(facts({ locked: "Your PIN is locked for 3 minutes.", codes: ["pin-locked", "pin-paused"] })).headline.indexOf("3 minutes") > 0);
     }
 
     function test_an_unknown_code_is_shown_as_a_generic_warning() {
