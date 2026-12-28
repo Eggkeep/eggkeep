@@ -10,7 +10,7 @@
 // is recorded, a step is refused, the window closes, or five minutes are over. The Agent still checks it.
 //
 // The side shows the penguin and all steps, so that the person sees where they are and can go back to any
-// step, also to the welcome (#774). Colours are those of the brand guide (linux-hello-branding, colour.md).
+// step, also to the welcome (#774). Colours are those of the person's desktop (Colours.qml).
 import QtQuick
 import QtQuick.Controls.Basic
 import "pin.js" as Pin
@@ -24,6 +24,7 @@ Rectangle {
     required property bool reachable
     signal finished()
 
+    property Colours colours: Colours { }
     property string step: "welcome"
     readonly property var hasPin: Pin.isSet(settings.pinJson)
     readonly property var fingers: Fingers.enrolled(settings.fingersJson)
@@ -35,7 +36,7 @@ Rectangle {
         welcome: "Hello!", pin: "Choose your PIN", finger: "Add your fingerprint", face: "Add your face", done: "You are all set"
     })[step]
 
-    color: "#1f2e45"
+    color: colours.window
     readonly property var list: Steps.steps(fingers, face)
 
     function goOn() {
@@ -116,7 +117,7 @@ Rectangle {
     component Words: Text {
         width: parent ? parent.width : 0
         visible: text !== ""
-        color: "#ffffff"
+        color: setup.colours.text
         font.pixelSize: 15
         lineHeight: 1.25
         wrapMode: Text.WordWrap
@@ -126,10 +127,12 @@ Rectangle {
         width: 280
         echoMode: TextInput.Password
         inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-        placeholderTextColor: "#e5e9ed"
-        color: "#ffffff"
+        placeholderTextColor: setup.colours.quiet
+        color: setup.colours.fieldText
+        selectionColor: setup.colours.accent
+        selectedTextColor: setup.colours.accentText
         Accessible.name: placeholderText
-        background: Rectangle { color: "#263a53"; border { color: parent.activeFocus ? "#f8982a" : "#85c0ee"; width: parent.activeFocus ? 2 : 1 } radius: 6 }
+        background: Rectangle { color: setup.colours.field; border { color: parent.activeFocus ? setup.colours.accent : setup.colours.line; width: parent.activeFocus ? 2 : 1 } radius: 6 }
     }
     component Push: Button {
         id: push
@@ -137,11 +140,11 @@ Rectangle {
         opacity: enabled ? 1 : 0.5
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
-        contentItem: Text { text: push.text; color: "#ffffff"; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        contentItem: Text { text: push.text; color: push.main ? setup.colours.accentText : setup.colours.buttonText; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle {
             implicitWidth: 104; implicitHeight: 36; radius: 18
-            color: push.main ? "#1c7ac5" : "#263a53"
-            border { color: push.activeFocus ? "#f8982a" : push.main ? "#1c7ac5" : "#85c0ee"; width: push.activeFocus ? 2 : 1 }
+            color: push.main ? setup.colours.accent : setup.colours.button
+            border { color: push.activeFocus ? (push.main ? setup.colours.text : setup.colours.accent) : push.main ? setup.colours.accent : setup.colours.line; width: push.activeFocus ? 2 : 1 }
         }
     }
 
@@ -153,8 +156,8 @@ Rectangle {
         width: parent ? parent.width : 0
         spacing: 12
         Rectangle {
-            width: 26; height: 26; radius: 13; color: "#f8982a"
-            Text { anchors.centerIn: parent; text: todo.number; color: "#1f2e45"; font { pixelSize: 14; bold: true } }
+            width: 26; height: 26; radius: 13; color: setup.colours.accent
+            Text { anchors.centerIn: parent; text: todo.number; color: setup.colours.accentText; font { pixelSize: 14; bold: true } }
         }
         Words { width: todo.width - 38; topPadding: 3; text: todo.words }
     }
@@ -168,16 +171,16 @@ Rectangle {
         width: parent ? parent.width : 0
         height: inside.implicitHeight + 28
         radius: 10
-        color: good ? "#1d5a43" : "#263a53"
-        border { width: 1; color: good ? "#7fdcae" : "#85c0ee" }
+        color: good ? setup.colours.goodField : setup.colours.raised
+        border { width: 1; color: good ? setup.colours.good : setup.colours.line }
         Row {
             id: inside
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
             spacing: 12
             Rectangle {
                 width: 30; height: 30; radius: 15
-                color: note.good ? "#7fdcae" : "#85c0ee"
-                Text { anchors.centerIn: parent; text: note.good ? "✓" : "i"; color: "#1f2e45"; font { pixelSize: 18; bold: true } }
+                color: note.good ? setup.colours.good : setup.colours.accent
+                Text { anchors.centerIn: parent; text: note.good ? "✓" : "i"; color: note.good ? setup.colours.goodText : setup.colours.accentText; font { pixelSize: 18; bold: true } }
             }
             Column {
                 width: inside.width - 42
@@ -193,12 +196,12 @@ Rectangle {
         id: side
         anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
         width: 224
-        color: "#263a53"
+        color: setup.colours.raised
 
         Rectangle {
             id: field
             width: parent.width; height: 176
-            color: "#248de0"
+            color: "#248de0" // the brand's blue, which the brand guide allows here
             Image {
                 objectName: "penguin"
                 anchors.centerIn: parent
@@ -230,27 +233,27 @@ Rectangle {
                     HoverHandler { cursorShape: entry.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     background: Rectangle {
                         radius: 8
-                        color: entry.current ? "#1f2e45" : entry.hovered && entry.enabled ? "#155c95" : "transparent"
-                        border { width: entry.activeFocus ? 2 : 0; color: "#f8982a" }
+                        color: entry.current ? setup.colours.window : entry.hovered && entry.enabled ? setup.colours.hover : "transparent"
+                        border { width: entry.activeFocus ? 2 : 0; color: setup.colours.accent }
                     }
                     contentItem: Row {
                         leftPadding: 8; spacing: 12
                         Rectangle {
                             width: 26; height: 26; radius: 13
                             anchors.verticalCenter: parent.verticalCenter
-                            color: entry.current ? "#f8982a" : entry.complete ? "#85c0ee" : "transparent"
-                            border { width: entry.current || entry.complete ? 0 : 1; color: "#85c0ee" }
+                            color: entry.current ? setup.colours.accent : entry.complete ? setup.colours.good : "transparent"
+                            border { width: entry.current || entry.complete ? 0 : 1; color: setup.colours.line }
                             Text {
                                 anchors.centerIn: parent
                                 text: entry.complete && !entry.current ? "✓" : entry.index + 1
-                                color: entry.current || entry.complete ? "#1f2e45" : "#ffffff"
+                                color: entry.current ? setup.colours.accentText : entry.complete ? setup.colours.goodText : setup.colours.text
                                 font { pixelSize: 14; bold: true }
                             }
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: entry.text
-                            color: "#ffffff"
+                            color: setup.colours.text
                             font { pixelSize: 14; bold: entry.current }
                         }
                     }
@@ -264,7 +267,7 @@ Rectangle {
         objectName: "heading"
         anchors { top: parent.top; left: side.right; right: parent.right; margins: 28 }
         text: setup.heading
-        color: "#ffffff"
+        color: setup.colours.text
         font { pixelSize: 28; bold: true }
     }
 
@@ -283,7 +286,7 @@ Rectangle {
             Words {
                 objectName: "not-running"
                 visible: !setup.reachable
-                color: "#ffb86c"
+                color: setup.colours.warning
                 text: "Linux Hello is not running, so nothing can be set up now. Your account password works as always."
             }
 
@@ -330,7 +333,7 @@ Rectangle {
                 Words {
                     objectName: "pin-said"
                     font.bold: true
-                    color: setup.pinProblem === "" && Pin.waiting(setup.settings.pinResult) ? "#ff8f8f" : "#ffffff"
+                    color: setup.pinProblem === "" && Pin.waiting(setup.settings.pinResult) ? setup.colours.wait : setup.colours.text
                     text: setup.pinProblem !== "" ? setup.pinProblem : setup.hasPin === true && (setup.pinTested || ["success", "testing", "right"].indexOf(setup.settings.pinResult) >= 0) ? "" : Pin.resultText(setup.settings.pinResult)
                 }
             }
@@ -355,7 +358,7 @@ Rectangle {
                         // The right index finger, which most people use, or else the first that is left.
                         onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
                     }
-                    Words { objectName: "finger-name"; text: Fingers.fingerWords(hands.chosen); font.bold: true; color: "#f8982a"; width: hands.width; horizontalAlignment: Text.AlignHCenter }
+                    Words { objectName: "finger-name"; text: Fingers.fingerWords(hands.chosen); font.bold: true; width: hands.width; horizontalAlignment: Text.AlignHCenter }
                     Todo { number: parent.first + 2; words: "Press Record, then touch the sensor again and again, until it says that it is done." }
                     Push { id: fingerButton; objectName: "record-finger"; text: "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || fingerPin.text !== "") && hands.chosen !== ""; onClicked: setup.recordFinger() }
                 }
@@ -364,6 +367,8 @@ Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 180; height: 204
                     visible: setup.showsPrint
+                    faint: setup.colours.line
+                    bright: setup.colours.accent
                     share: Fingers.share(setup.settings.fingerProgress)
                     missed: setup.fingerResult === "recording" && Fingers.missed(setup.settings.fingerProgress)
                     complete: setup.fingerResult === "recorded"
@@ -401,7 +406,7 @@ Rectangle {
                 Note {
                     objectName: "pin-not-password"
                     head: "From now on: your PIN, not your password"
-                    words: "The lock screen and sudo now want your PIN or your finger. To use your password there, press Enter without typing anything, until you are asked for the password."
+                    words: "The lock screen and sudo now want your PIN or your finger. To use your password there, type the word \"password\" and press Enter. Then type your password."
                 }
                 Note {
                     objectName: "login-order"

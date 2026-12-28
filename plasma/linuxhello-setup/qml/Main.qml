@@ -23,7 +23,7 @@ Window {
     height: 640
     minimumWidth: 660
     minimumHeight: 480
-    color: "#1f2e45"
+    color: setup.colours.window
 
     // The tests put their own functions here. 3: nothing was shown (NOT_SHOWN in main.rs).
     property var quit: function () { Qt.quit(); }
@@ -49,6 +49,7 @@ Window {
     Timer { interval: window.patience; running: !window.opened; onTriggered: window.leave() }
 
     Setup {
+        id: setup
         anchors.fill: parent
         focus: true
         settings: agentSettings

@@ -46,6 +46,32 @@ TestCase {
     function part(setup, name) { var found = findChild(setup, name); verify(found, name); return found; }
     function type(text) { for (var c of text) keyClick(c); }
 
+    // Plasma's Breeze, light and dark, and a high-contrast scheme.
+    readonly property var schemes: [
+        { window: "#eff0f1", windowText: "#232629", base: "#ffffff", text: "#232629", button: "#fcfcfc", buttonText: "#232629", highlight: "#3daee9", highlightedText: "#ffffff" },
+        { window: "#202326", windowText: "#fcfcfc", base: "#141618", text: "#fcfcfc", button: "#292c30", buttonText: "#fcfcfc", highlight: "#3daee9", highlightedText: "#fcfcfc" },
+        { window: "#000000", windowText: "#ffffff", base: "#000000", text: "#ffffff", button: "#000000", buttonText: "#ffffff", highlight: "#ffff00", highlightedText: "#000000" }
+    ]
+    function colour(text) { return Qt.color(text); }
+
+    function test_the_window_takes_the_colours_of_the_desktop() {
+        var setup = show({}, "pin");
+        for (var scheme of schemes) {
+            var system = {};
+            for (var name in scheme) system[name] = colour(scheme[name]);
+            setup.colours.system = system;
+            compare(setup.color, system.window);
+            compare(part(setup, "heading").color, system.windowText);
+            compare(part(setup, "new-pin").color, system.text);
+            compare(part(setup, "set-pin").background.color, system.highlight);
+            // Everything can be read in all of them.
+            var c = setup.colours;
+            for (var pair of [[c.text, c.window], [c.text, c.raised], [c.text, c.hover], [c.fieldText, c.field], [c.quiet, c.field], [c.buttonText, c.button],
+                              [c.accentText, c.accent], [c.text, c.goodField], [c.goodText, c.good], [c.wait, c.window], [c.warning, c.window]])
+                verify(c.contrast(pair[0], pair[1]) >= 4.5, schemes.indexOf(scheme) + ": " + pair[0] + " on " + pair[1]);
+        }
+    }
+
     function test_the_pin_comes_first_and_only_what_works_here_is_offered() {
         compare(Steps.steps(null, null), ["welcome", "pin", "done"]);
         compare(Steps.steps([], null), ["welcome", "pin", "finger", "done"]);
@@ -101,7 +127,7 @@ TestCase {
     function test_setting_the_pin_says_to_wait_in_red_and_then_that_it_worked() {
         var setup = show({ pinResult: "running" }, "pin");
         compare(part(setup, "pin-said").text, "Please wait: this can take up to 40 seconds.");
-        compare(part(setup, "pin-said").color, "#ff8f8f");
+        compare(part(setup, "pin-said").color, setup.colours.wait);
         verify(!part(setup, "pin-set").visible);
         setup.settings.pinResult = "success"; setup.settings.pinJson = '{"set":true}';
         verify(part(setup, "pin-set").visible);

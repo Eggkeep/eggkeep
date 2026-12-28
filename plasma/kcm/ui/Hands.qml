@@ -58,6 +58,8 @@ Item {
             Rectangle { // the palm
                 x: hand.across(52, 103); y: 84; width: 103; height: 66; radius: 24
                 color: "#e5e9ed"
+                border { width: 2; color: "#1f2e45" } // else it is lost on a light window
+                border { width: 2; color: "#1f2e45" } // else it is lost on a light window
             }
             Repeater {
                 model: hands.shapes
