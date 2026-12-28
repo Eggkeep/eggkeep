@@ -7,6 +7,10 @@ import "../ui/reset.js" as Reset
 TestCase {
     name: "Fingers"
 
+    function test_the_page_says_that_the_pin_comes_first_after_a_start() {
+        verify(Fingers.pinFirstText().indexOf("After each start of the computer, type your PIN once.") === 0);
+    }
+
     function test_without_a_reader_the_section_says_what_is_missing() {
         verify(Fingers.unavailable("null"));
         verify(!Fingers.unavailable(""), "nothing is said before the first answer");

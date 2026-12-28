@@ -440,8 +440,9 @@ impl Tpm {
     ///
     /// `Ok(false)` when U has not been written since the last reboot: the window is closed already,
     /// and the TPM would refuse the lock branch there (`PolicyNvWritten`), so nothing is sent
-    /// (`closing_an_unwritten_window_writes_nothing`). `Ok(true)` once 0 is written. The PIN opens
-    /// the window again afterwards, and nothing else does (`the_pin_opens_the_window_again_after_it_was_closed`).
+    /// (`closing_an_unwritten_window_writes_nothing`). `Ok(true)` once 0 is written. Afterwards
+    /// the PIN opens the window again (`the_pin_opens_the_window_again_after_it_was_closed`), or a match
+    /// with [`Tpm::open_window_by_match`].
     ///
     /// # Errors
     ///
@@ -455,13 +456,49 @@ impl Tpm {
         agent: &Blobs,
         agent_auth: &[u8; AUTH_BYTES],
     ) -> Result<bool, TpmError> {
+        self.write_window(root, unlock, agent, agent_auth, 0)
+    }
+
+    /// Opens the unlock window after a fingerprint or face match at the login or lock screen (ADR-0029,
+    /// amendment of 2026-12-28): writes 1 to U through the same branch of its policy as
+    /// [`Tpm::close_window`]. The TPM allows that only while U has been written since the last start,
+    /// and only the PIN can write it first, so after a start no match opens the window
+    /// (`a_match_opens_no_window_before_the_pin`).
+    ///
+    /// `Ok(true)` once 1 is written; `Ok(false)` when the PIN was not typed since the last start, and
+    /// nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tpm::close_window`]. The window is then as it was.
+    pub fn open_window_by_match(
+        &mut self,
+        root: &Blobs,
+        unlock: &Unlock,
+        agent: &Blobs,
+        agent_auth: &[u8; AUTH_BYTES],
+    ) -> Result<bool, TpmError> {
+        self.write_window(root, unlock, agent, agent_auth, 1)
+    }
+
+    /// The work of [`Tpm::close_window`] and [`Tpm::open_window_by_match`]: writes `value` to U with
+    /// A's signature, or nothing when U was not written since the last start (`Ok(false)`).
+    fn write_window(
+        &mut self,
+        root: &Blobs,
+        unlock: &Unlock,
+        agent: &Blobs,
+        agent_auth: &[u8; AUTH_BYTES],
+        value: u8,
+    ) -> Result<bool, TpmError> {
         let agent_public = Public::unmarshall(&agent.public).map_err(failed)?;
         check_agent_key_template(&agent_public)?;
         let agent_private = Private::try_from(agent.private.clone()).map_err(failed)?;
         let index = self.open_index(unlock.index)?;
         let outcome = self.check_index(index, unlock).and_then(|written| {
             if written {
-                self.write_with_agent(index, root, unlock, agent_public, agent_private, agent_auth)
+                let agent = (agent_public, agent_private);
+                self.write_with_agent(index, root, unlock, agent, agent_auth, value)
                     .map(|()| true)
             } else {
                 Ok(false)
@@ -471,16 +508,16 @@ impl Tpm {
         outcome
     }
 
-    /// [`Tpm::close_window`] once U is open at `index`, checked and written: loads R and A, and
-    /// writes 0 through the lock branch.
+    /// [`Tpm::write_window`] once U is open at `index`, checked and written: loads R and A, and
+    /// writes `value` through the lock branch.
     fn write_with_agent(
         &mut self,
         index: NvIndexHandle,
         root: &Blobs,
         unlock: &Unlock,
-        agent_public: Public,
-        agent_private: Private,
+        (agent_public, agent_private): (Public, Private),
         agent_auth: &[u8; AUTH_BYTES],
+        value: u8,
     ) -> Result<(), TpmError> {
         let r = self.load_root(root, Some(unlock))?;
         let a = match self.load_under_primary(agent_public, agent_private) {
@@ -490,21 +527,21 @@ impl Tpm {
                 return Err(error);
             }
         };
-        let outcome = self.write_zero(index, r, a, unlock, agent_auth);
+        let outcome = self.write_value(index, (r, a), unlock, agent_auth, value);
         let _ = self.context.flush_context(a.into());
         let _ = self.context.flush_context(r.into());
         outcome
     }
 
     /// The policy session and the write of [`Tpm::write_with_agent`]: the lock branch with A's
-    /// signature over this session's TPM nonce, `PolicyOR` of both branches, and `NV_Write` of 0.
-    fn write_zero(
+    /// signature over this session's TPM nonce, `PolicyOR` of both branches, and `NV_Write` of `value`.
+    fn write_value(
         &mut self,
         index: NvIndexHandle,
-        r: KeyHandle,
-        a: KeyHandle,
+        (r, a): (KeyHandle, KeyHandle),
         unlock: &Unlock,
         agent_auth: &[u8; AUTH_BYTES],
+        value: u8,
     ) -> Result<(), TpmError> {
         // One salted session for both commands that need one: each more costs a hardware TPM about a
         // second, and a suspend waits only a few (`closing_the_window_opens_one_salted_session`).
@@ -527,10 +564,10 @@ impl Tpm {
             })
             .and_then(|()| self.either_branch(policy, unlock))
             .and_then(|()| {
-                let zero = MaxNvBuffer::try_from(vec![0_u8]).map_err(failed)?;
+                let value = MaxNvBuffer::try_from(vec![value]).map_err(failed)?;
                 self.context
                     .execute_with_session(Some(policy.into()), |c| {
-                        c.nv_write(NvAuth::NvIndex(index), index, zero, 0)
+                        c.nv_write(NvAuth::NvIndex(index), index, value, 0)
                     })
                     .map_err(classify)
             });

@@ -6,6 +6,10 @@ import "../ui/face.js" as Face
 TestCase {
     name: "Face"
 
+    function test_the_page_says_that_the_pin_comes_first_after_a_start() {
+        verify(Face.pinFirstText().indexOf("After each start of the computer, type your PIN once.") === 0);
+    }
+
     function test_where_the_face_cannot_be_used_the_sheet_says_what_is_missing() {
         verify(Face.unavailable("null"));
         verify(!Face.unavailable(""));

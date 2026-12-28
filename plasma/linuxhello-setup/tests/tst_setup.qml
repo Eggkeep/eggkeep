@@ -373,6 +373,7 @@ TestCase {
     function test_the_end_says_what_is_set_up() {
         var both = show({ pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}' }, "done");
         compare(part(both, "summary").text, "Your PIN, a finger and your face are set up.");
+        verify(part(both, "login-order").words.indexOf("Type your PIN once. After that, until the next start, your finger and your face are enough.") === 0);
         verify(part(both, "login-order").words.indexOf("press Enter in the empty field first, then touch the sensor or look at the camera") > 0);
         verify(!part(show({ pinJson: '{"set":true}' }, "done"), "login-order").visible, "nothing to say with a PIN alone");
         var spy = createTemporaryObject(finishedSpy, test, { target: both });

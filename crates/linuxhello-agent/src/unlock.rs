@@ -8,7 +8,7 @@
 //! the machine. A reboot empties the index by itself, but a suspend does not, so the Agent writes 0
 //! before the machine sleeps.
 //!
-//! It never opens a window and keeps no record of whether one is open: whether a window is open is
+//! What opens a window after a finger, the face or a passkey's PIN is [`open`]. The Agent keeps no record of whether one is open: whether a window is open is
 //! only what the TPM says (`unlock_needs_the_pin_again_after_every_boot`, P-07). When in doubt it
 //! closes, because closing too often costs a PIN and not closing leaves a window open. A close that
 //! fails or takes too long is audited as not closed and never reported as closed
@@ -22,6 +22,8 @@
 //! suspend (`a_stuck_provider_does_not_hold_up_suspend`).
 //!
 //! C4 component: `unlockState` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
+
+pub mod open;
 
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -175,6 +177,19 @@ impl UnlockState {
             }
         }
         closed
+    }
+
+    /// Handles `event`, and waits for it only where something waits for the Agent, as a suspend does. A lock
+    /// is handled on a thread of its own: a desktop may say it twice, and the second must reach the
+    /// provider, which works its requests off in turn, before the person opens the screen again. Otherwise
+    /// it would close the window that this opened (`a_close_that_ends_late_does_not_undo_a_later_unlock`).
+    pub fn hear(self: &Arc<Self>, event: UnlockEvent) {
+        if matches!(event, UnlockEvent::Locked { .. }) {
+            let state = Arc::clone(self);
+            std::thread::spawn(move || state.handle(event));
+        } else {
+            self.handle(event);
+        }
     }
 
     /// Closes the windows of `users` one after another on a thread of its own, and waits for them at

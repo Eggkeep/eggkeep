@@ -171,6 +171,7 @@ pub mod status {
         CONTEXT_UNSATISFIABLE,
         PIN_LOCKED,
         PIN_LOCK_DAMAGED,
+        PIN_FIRST,
         TPM_LIMIT_LOW,
         TPM_CLEARED,
         PIN_EXPIRES_SOON,
@@ -197,6 +198,13 @@ pub mod status {
     /// The sentence of [`PIN_LOCK_DAMAGED`].
     pub const PIN_LOCK_DAMAGED_SENTENCE: &str =
         "The record of failed PIN attempts cannot be trusted, so PIN sign-in is refused.";
+
+    /// The code of a computer that was started again: no finger and no face counts until the PIN was
+    /// typed once (ADR-0029, amendment of 2026-12-28). Said only before a sign-in.
+    pub const PIN_FIRST: &str = "pin-first";
+    /// The sentence of [`PIN_FIRST`].
+    pub const PIN_FIRST_SENTENCE: &str =
+        "This computer was started again. Type your PIN once. After that, your finger and your face work again.";
 
     /// The code of a TPM that locks after fewer wrong tries than the Agent's own limit needs: the
     /// Agent lowered its limit so that its own lockout comes first (ADR-0021).

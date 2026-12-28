@@ -33,6 +33,11 @@ function unavailableText() {
     return "Linux Hello cannot use your fingers on this computer. It needs a fingerprint reader and fprintd, the service that reads it. If this computer has a reader, check that fprintd is installed and supports the reader; then open this page again.";
 }
 
+// What a person with a recorded finger must know before it is refused after a start (ADR-0029).
+function pinFirstText() {
+    return "After each start of the computer, type your PIN once. After that your finger is enough.";
+}
+
 // The fingers that can still be added, in fprintd's order.
 function addable(fingersJson) {
     var done = enrolled(fingersJson) || [];

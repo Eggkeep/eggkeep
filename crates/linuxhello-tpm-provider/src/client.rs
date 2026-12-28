@@ -315,6 +315,38 @@ impl TpmClient {
         }
     }
 
+    /// Opens the unlock window with the Agent's key, after a fingerprint or face match at the login or
+    /// lock screen (ADR-0029, amendment of 2026-12-28). `Ok(false)` when the PIN was not typed since the
+    /// last start: the TPM then lets nothing but the PIN open it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`] when the window could not be opened; it is then as it was.
+    pub fn open_window_by_match(
+        &self,
+        root: Blobs,
+        unlock: Unlock,
+        agent: Blobs,
+        agent_auth: Auth,
+    ) -> Result<bool, ClientError> {
+        self.yes_or_no(&Request::OpenWindowByMatch {
+            root,
+            unlock,
+            agent,
+            agent_auth,
+        })
+    }
+
+    /// Whether the PIN of the user of `unlock` was typed since the last start of the machine. Only the
+    /// TPM knows it: it marks the index as unwritten at every start.
+    ///
+    /// # Errors
+    ///
+    /// As [`TpmClient::window_is_open`]. The caller must then take it as not typed.
+    pub fn pin_typed_since_start(&self, unlock: Unlock) -> Result<bool, ClientError> {
+        self.yes_or_no(&Request::PinTypedSinceStart { unlock })
+    }
+
     /// Whether the unlock window of `unlock` is open now, so that a fingerprint or face match would
     /// open the root key. It opens no key.
     ///

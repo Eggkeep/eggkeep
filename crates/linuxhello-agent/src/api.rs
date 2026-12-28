@@ -1542,8 +1542,53 @@ impl Api {
         context: &str,
         key: KeyAnswer,
     ) -> Result<Vec<(String, String, String)>, ApiError> {
-        let result = self.prompt_status_unaudited(&caller, prompt_id, context, key);
+        self.get_prompt_status_after_start(caller, prompt_id, context, key, None)
+    }
+
+    /// [`Api::get_prompt_status_with`] with what the TPM said to whether the PIN of the prompt's user was
+    /// typed since the machine started; `None` when it did not say. Before the sign-in a no is told as
+    /// `pin-first` (ADR-0024, second amendment of 2026-12-28).
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::get_prompt_status`].
+    pub fn get_prompt_status_after_start(
+        &self,
+        caller: Caller,
+        prompt_id: &str,
+        context: &str,
+        key: KeyAnswer,
+        pin_typed: Option<bool>,
+    ) -> Result<Vec<(String, String, String)>, ApiError> {
+        let result = self.prompt_status_unaudited(&caller, prompt_id, context, key, pin_typed);
         self.audited(&caller, result)
+    }
+
+    /// Whether a finger or the face would count for `uid` in `context` by the policy, and a PIN is set
+    /// that `items` do not say is out of use: only then the person is told to type the PIN first
+    /// (`pin_first_is_said_only_where_a_finger_or_a_face_would_count`,
+    /// `pin_first_is_not_said_for_a_locked_pin`).
+    fn pin_first_helps(&self, uid: u32, context: &str, items: &[StatusItem]) -> bool {
+        use linuxhello_dbus::status::{PIN_LOCKED, PIN_LOCK_DAMAGED, TPM_CLEARED};
+        let sensors = [
+            AuthMethod::Fingerprint.as_wire(),
+            AuthMethod::Face.as_wire(),
+        ];
+        let has_pin = self
+            .key_probe
+            .as_ref()
+            .is_some_and(|probe| probe.pin_changed_at(uid).is_some());
+        has_pin
+            && !items
+                .iter()
+                .any(|item| [PIN_LOCKED, PIN_LOCK_DAMAGED, TPM_CLEARED].contains(&&*item.code))
+            && self.policy_of(uid).is_ok_and(|policy| {
+                policy
+                    .methods_for(context)
+                    .methods
+                    .iter()
+                    .any(|method| sensors.contains(&&**method))
+            })
     }
 
     /// The user of prompt `prompt_id`, when `caller` may ask for its status: the user whose key a
@@ -1567,10 +1612,12 @@ impl Api {
         prompt_id: &str,
         context: &str,
         key: KeyAnswer,
+        pin_typed: Option<bool>,
     ) -> Result<Vec<(String, String, String)>, ApiError> {
         use linuxhello_dbus::status::{
-            context_unsatisfiable_on_the_bus, split_code, PIN_EXPIRED, PIN_EXPIRES_SOON,
-            PIN_LOCKED, PIN_LOCK_DAMAGED, POLICY_PIN_ONLY, TPM_CLEARED,
+            context_unsatisfiable_on_the_bus, split_code, Severity, PIN_EXPIRED, PIN_EXPIRES_SOON,
+            PIN_FIRST, PIN_FIRST_SENTENCE, PIN_LOCKED, PIN_LOCK_DAMAGED, POLICY_PIN_ONLY,
+            TPM_CLEARED,
         };
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
@@ -1587,12 +1634,28 @@ impl Api {
         });
         let this_context = context_unsatisfiable_on_the_bus(context).0;
         let shown = |code: &str| {
-            [POLICY_PIN_ONLY, PIN_LOCKED, PIN_LOCK_DAMAGED, TPM_CLEARED].contains(&code)
+            [
+                POLICY_PIN_ONLY,
+                PIN_LOCKED,
+                PIN_LOCK_DAMAGED,
+                PIN_FIRST,
+                TPM_CLEARED,
+            ]
+            .contains(&code)
                 || code == this_context
                 || (signed_in && [PIN_EXPIRES_SOON, PIN_EXPIRED].contains(&split_code(code).0))
         };
-        Ok(self
-            .status_items(subject, key)?
+        let mut items = self.status_items(subject, key)?;
+        if pin_typed == Some(false) && !signed_in && self.pin_first_helps(subject, context, &items)
+        {
+            items.push(StatusItem {
+                code: PIN_FIRST.to_string(),
+                severity: Severity::Info,
+                sentence: PIN_FIRST_SENTENCE.to_string(),
+                detail: None,
+            });
+        }
+        Ok(items
             .into_iter()
             .filter(|item| shown(&item.code))
             .map(|c| (c.code, c.severity.as_wire().to_string(), c.sentence))
@@ -2438,6 +2501,29 @@ mod tests {
     }
 
     #[test]
+    fn pin_first_is_not_said_for_a_locked_pin() {
+        let item = |code: &str| StatusItem {
+            code: code.to_string(),
+            severity: linuxhello_dbus::status::Severity::Warning,
+            sentence: String::new(),
+            detail: None,
+        };
+        let probe = Probe {
+            loads: Some(true),
+            at: SET,
+        };
+        let (api, _tmp) = prompt_api("", probe);
+        assert!(api.pin_first_helps(1000, "unlock", &[]));
+        for code in ["pin-locked", "pin-lock-damaged", "tpm-cleared"] {
+            assert!(
+                !api.pin_first_helps(1000, "unlock", &[item(code)]),
+                "{code}"
+            );
+        }
+        assert!(api.pin_first_helps(1000, "unlock", &[item("pin-expired")]));
+    }
+
+    #[test]
     fn status_tells_a_locked_user_the_minutes_left() {
         use crate::pinlock::service::{Limits, PinLockService};
         use crate::pinlock::store::PinLockFile;
@@ -2787,6 +2873,56 @@ mod tests {
             prompt_codes(&api, on_peer(0, ":1.1"), &id, "login"),
             vec!["tpm-cleared"]
         );
+    }
+
+    /// The codes that user 1000 is told in `context` when the TPM says `typed` to whether the PIN was
+    /// typed since the start, with the policy `admin` and a PIN set at `at`.
+    fn codes_after_start(
+        admin: &str,
+        context: &str,
+        typed: Option<bool>,
+        at: Option<u64>,
+        loads: bool,
+    ) -> Vec<String> {
+        let loads = Some(loads);
+        let (mut api, _tmp) = prompt_api(admin, Probe { loads, at });
+        let (id, caller) = (prompt("p1"), on_peer(0, ":1.1"));
+        api.open_prompt_from(caller, ":1.1", &id, Some(1000))
+            .unwrap();
+        api.get_prompt_status_after_start(on_peer(0, ":1.1"), &id, context, KeyAnswer::Ask, typed)
+            .unwrap()
+            .into_iter()
+            .map(|(code, _, _)| code)
+            .collect()
+    }
+
+    /// A moment at which the PIN of the tests was set, so that it has not expired.
+    const SET: Option<u64> = Some(100 * 86_400);
+
+    #[test]
+    fn after_a_start_the_prompt_says_that_the_pin_comes_first() {
+        for context in ["login", "unlock", "sudo"] {
+            let codes = |typed| codes_after_start("", context, typed, SET, true);
+            assert_eq!(codes(Some(false)), ["pin-first"], "{context}");
+            assert!(codes(Some(true)).is_empty(), "the PIN was typed");
+            assert!(codes(None).is_empty(), "the TPM did not say");
+        }
+    }
+
+    #[test]
+    fn pin_first_is_said_only_where_a_finger_or_a_face_would_count() {
+        let pin_only = "[context.sudo]\nmethods = [\"pin\"]\n";
+        let codes = |context| codes_after_start(pin_only, context, Some(false), SET, true);
+        assert!(codes("sudo").is_empty());
+        assert_eq!(codes("unlock"), ["pin-first"]);
+        // A person without a PIN has none to type.
+        assert!(codes_after_start("", "unlock", Some(false), None, true).is_empty());
+    }
+
+    #[test]
+    fn pin_first_is_not_said_for_a_pin_that_the_tpm_lost() {
+        let codes = codes_after_start("", "unlock", Some(false), SET, false);
+        assert_eq!(codes, ["tpm-cleared"]);
     }
 
     #[test]
