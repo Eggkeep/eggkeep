@@ -1,5 +1,6 @@
 // The finger section (#323, ADR-0027 point 2): the recorded fingers, each with Delete; recording
-// another after the PIN, with each touch shown as it happens. Where the Agent cannot reach a
+// another after the PIN, with each touch shown as it happens, and one more touch that shows whether it works. One PIN is enough
+// for a round of changes (#827). Where the Agent cannot reach a
 // fingerprint sensor it says what is missing instead (#776). The PIN goes to the Agent only through AgentSettings, which sends it over
 // the PIN socket (ADR-0021); the page starts no program.
 import QtQuick
@@ -45,7 +46,7 @@ ColumnLayout {
                 text: "Delete"
                 objectName: "delete-" + modelData
                 enabled: !section.busy && section.asked === ""
-                onClicked: { section.toDelete = true; section.asked = modelData; }
+                onClicked: section.ask(modelData, true)
             }
         }
     }
@@ -54,24 +55,46 @@ ColumnLayout {
     property bool toDelete: false
     property string last: "" // the finger of the last action
     property bool deleting: false // the last action was a deletion, for the words after a wrong PIN
+    // Whether the last change came too late for its round, so that the PIN is asked for again.
+    property bool late: false
+    // A deletion is always asked about; a recording only needs the PIN, and in an open round nothing.
+    function ask(finger, deletes) {
+        toDelete = deletes;
+        late = false;
+        if (settings.roundOpen && !deletes) change(finger, ""); else asked = finger;
+    }
+    function change(finger, pin) {
+        last = finger;
+        asked = "";
+        deleting = toDelete;
+        another = false;
+        testing = false;
+        fresh = !toDelete;
+        if (toDelete) settings.deleteFinger(finger, pin); else settings.enrolFinger(finger, pin);
+    }
+    // One touch that shows whether a finger works: by itself after each recording, or when the person asks for it.
+    property bool testing: false
+    property bool fresh: false // it is about the finger that was recorded just now
+    function test() { testing = true; settings.testFinger(); }
+    readonly property string result: settings.fingerResult
+    onResultChanged: {
+        if (result === "recorded" && !testing) Qt.callLater(test);
+        else if (result === "round-closed") { late = true; asked = last; }
+    }
+    RoundBar { objectName: "round"; Layout.fillWidth: true; settings: section.settings; busy: section.busy }
     AskPin {
         objectName: "ask-pin"
+        needsPin: !section.settings.roundOpen
+        hint: section.late ? Fingers.roundClosedText() : ""
         question: section.asked === "" ? "" : (section.toDelete ? "Delete your " : "Record your ") + Fingers.fingerWords(section.asked).toLowerCase() + "?"
         action: section.toDelete ? "Delete" : "Record"
-        onConfirmed: pin => {
-            var finger = section.asked;
-            section.last = finger;
-            section.asked = "";
-            section.deleting = section.toDelete;
-            section.another = false;
-            if (section.toDelete) section.settings.deleteFinger(finger, pin); else section.settings.enrolFinger(finger, pin);
-        }
+        onConfirmed: pin => section.change(section.asked, pin)
         onCancelled: section.asked = ""
     }
     // While a finger is recorded, and until the person goes on, the print takes the place of the form.
     property bool another: false
     readonly property bool recording: settings.fingerResult === "recording"
-    readonly property bool showsPrint: recording || (settings.fingerResult === "recorded" && !another)
+    readonly property bool showsPrint: recording || ((result === "recorded" || testing) && !another)
     // No touch has got through for a while: some fingers a sensor cannot read, and then it says nothing at all.
     property bool quiet: false
     readonly property string progress: settings.fingerProgress
@@ -92,11 +115,20 @@ ColumnLayout {
             onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
         }
         QQC2.Label { text: Fingers.fingerWords(hands.chosen); font.bold: true; Layout.preferredWidth: hands.width; horizontalAlignment: Text.AlignHCenter }
-        QQC2.Button {
-            objectName: "record"
-            text: "Record"
-            enabled: hands.chosen !== "" && !section.busy
-            onClicked: { section.toDelete = false; section.asked = hands.chosen; }
+        RowLayout {
+            QQC2.Button {
+                objectName: "record"
+                text: "Record"
+                enabled: hands.chosen !== "" && !section.busy
+                onClicked: section.ask(hands.chosen, false)
+            }
+            QQC2.Button {
+                objectName: "test"
+                text: "Test a finger"
+                visible: section.enrolled !== null && section.enrolled.length > 0
+                enabled: !section.busy
+                onClicked: { section.fresh = false; section.another = false; section.test(); }
+            }
         }
     }
     RowLayout {
@@ -106,7 +138,7 @@ ColumnLayout {
         FingerPrint {
             share: Fingers.share(section.settings.fingerProgress)
             missed: section.recording && Fingers.missed(section.settings.fingerProgress)
-            complete: section.settings.fingerResult === "recorded"
+            complete: !section.recording && section.result !== "failure: not-recognised"
             faint: Kirigami.Theme.disabledTextColor
         }
         ColumnLayout {
@@ -115,7 +147,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.bold: true
-                text: (section.recording && Fingers.stepText(section.settings.fingerProgress)) || Fingers.resultText(section.settings.fingerResult)
+                text: section.testing ? Fingers.testText(section.result, section.fresh) : (section.recording && Fingers.stepText(section.settings.fingerProgress)) || Fingers.resultText(section.result)
             }
             QQC2.Label {
                 objectName: "quiet"
@@ -124,13 +156,14 @@ ColumnLayout {
                 visible: section.recording && section.quiet
                 text: Fingers.quietText()
             }
-            QQC2.Button { objectName: "cancel"; text: "Cancel"; visible: section.recording; onClicked: section.settings.cancel() }
-            QQC2.Button { text: "Add another finger"; visible: !section.recording && hands.addable.length > 0; onClicked: section.another = true }
+            QQC2.Button { objectName: "cancel"; text: section.result === "testing" ? "Skip the test" : "Cancel"; visible: section.recording || section.result === "testing"; onClicked: section.settings.cancel() }
+            QQC2.Button { objectName: "test-again"; text: "Test again"; visible: section.testing && !section.busy && section.result !== "recognised"; onClicked: section.test() }
+            QQC2.Button { text: "Add another finger"; objectName: "another"; visible: !section.busy && hands.addable.length > 0; onClicked: section.another = true }
         }
     }
     Feedback {
         objectName: "finger-feedback"
-        result: section.showsPrint || section.settings.fingerResult === "recorded" ? "" : section.settings.fingerResult
+        result: section.showsPrint || section.testing || section.result === "recorded" || section.result === "round-closed" ? "" : section.result
         text: section.deleting ? Fingers.deletingText(section.settings.fingerResult) : Fingers.resultText(section.settings.fingerResult)
         // After a wrong PIN the person can type it again at once.
         onAcknowledged: if (section.settings.fingerResult === "failure: not-recognised") section.asked = section.last

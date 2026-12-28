@@ -46,7 +46,7 @@ function addable(fingersJson) {
 
 // Whether an action is running, so that no second one starts.
 function busy(fingerResult) {
-    return fingerResult === "recording" || fingerResult === "deleting";
+    return fingerResult === "recording" || fingerResult === "deleting" || fingerResult === "testing";
 }
 
 // How much of a recording is done, 0 to 1, from fingerProgress. Some sensors do not say how many touches they need:
@@ -99,6 +99,23 @@ function resultText(fingerResult) {
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
     default: return "That did not work (" + fingerResult + ").";
     }
+}
+
+// The words for the touch that shows whether a finger works, from fingerResult; `fresh` right after it was recorded.
+// The sensor says only that one of the person's fingers matched, not which one.
+function testText(fingerResult, fresh) {
+    switch (fingerResult) {
+    case "testing": return fresh ? "Now try it out: touch the sensor once more with this finger." : "Touch the sensor with the finger you want to test.";
+    case "recognised": return "It works. Linux Hello recognised your finger.";
+    case "failure: not-recognised": return "Linux Hello did not recognise that touch. Test it again. If it stays so, delete the finger and record it once more.";
+    case "failure: timeout": case "cancelled: ": return fresh ? "The finger is recorded, but not tested." : "Stopped. Nothing was changed.";
+    default: return "The fingerprint sensor could not test your finger now. It is still recorded.";
+    }
+}
+
+// Said above the PIN field when a change came too late for its round.
+function roundClosedText() {
+    return "The time for changes without your PIN is over, or the screen was locked.";
 }
 
 // The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).

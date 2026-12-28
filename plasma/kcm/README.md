@@ -8,7 +8,7 @@ System Settings shows one entry, *Linux Hello*, in its *System* group. It opens 
 | :-- | :-- |
 | Overview | Whether Linux Hello runs, what needs attention, such as a TPM that no longer holds the PIN's key or a locked PIN with the minutes left, what is set up, and where each method may be used |
 | PIN | The rules and a first PIN, or a change; *Unlock the PIN now* while it is locked after too many wrong tries; and *I forgot my PIN* |
-| Fingerprint | The recorded fingers; add one, or delete one after the PIN |
+| Fingerprint | The recorded fingers; add, delete and test them, with one PIN for a round of changes |
 | Face | Record, test and delete the face |
 | Passkeys | The passkeys that stay in this computer, and the ones a person can copy to another |
 | Where Each Method Works | A switch for the PIN, the fingerprint and the face in each place (logging in, unlocking, `sudo`, passkeys in apps), with a padlock where the administrator decides. Changes wait until **Apply**, which asks for one PIN for all of them. A method this computer does not have has no switch, and the policy keeps what it says about it |
@@ -27,7 +27,8 @@ On a computer where the Agent cannot reach Howdy, the page says what is missing.
 
 Two more parts are built and tested in the same way (#323):
 
-- **Fingerprint.** It lists the fingers the person recorded, each with Delete, and records another after the PIN. fprintd, the Linux service that reads fingerprint sensors, asks for several touches; the page shows each one as it happens ("Lift your finger and touch again"). Where the Agent cannot reach a fingerprint sensor, the page says what is missing: a reader, or fprintd.
+- **One PIN for a round.** On the pages Fingerprint and Face the first change asks for the PIN. After that the next ones need none, and a line on the page says so, until the person presses **Done**, a minute passes without a change, five minutes have passed since the PIN, or the screen locks. The Agent, Linux Hello's system service, decides it, and no page keeps the PIN.
+- **Fingerprint.** It lists the fingers the person recorded, each with Delete, and records another. After each recording it asks for one more touch, which shows whether Linux Hello recognises the finger; **Test a finger** does the same at any time. fprintd, the Linux service that reads fingerprint sensors, asks for several touches; the page shows each one as it happens ("Lift your finger and touch again"). Where the Agent cannot reach a fingerprint sensor, the page says what is missing: a reader, or fprintd.
 - **I forgot my PIN.** Starting over deletes the PIN and every passkey kept in this computer's TPM, the chip that keeps the keys so that no program can copy them. Websites that use those passkeys will no longer recognise the computer. The fingers, the face and the settings stay, and work again once a new PIN is set. The page says this before it starts and asks the person to confirm. polkit, the Linux service that decides who may do a privileged action, then asks for the account password in its own window, so the page never sees the password. Afterwards the same page offers a new PIN.
 
 One more part, **Passkeys you can copy**, sets up the file that holds the passkeys a person can take to another computer ([#704](https://github.com/LinuxHello/linux-hello/issues/704)). The file belongs to KeePassXC, a password manager, and has a password of its own. The part asks for the PIN and that password, for a new file twice, and the TPM then keeps the password. It shows only when a PIN is set. It is tested against a stand-in for the Agent, not yet in the test VM. Linux Hello uses the file for the websites that the person's policy sends to KeePassXC; [Your passkey file](../../docs/passkey-file.md) explains the file.

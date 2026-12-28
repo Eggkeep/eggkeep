@@ -169,11 +169,28 @@ impl FakeAgent {
             .unwrap()
             .push(format!("EnrolFingerprint {id} {finger}"));
     }
-    async fn delete_fingerprint(&self, id: &str, finger: &str) {
+    /// Refuses the finger "left-thumb", as the Agent does when the round has closed.
+    async fn delete_fingerprint(&self, id: &str, finger: &str) -> Result<(), FakeError> {
         self.calls
             .lock()
             .unwrap()
             .push(format!("DeleteFingerprint {id} {finger}"));
+        if finger == "left-thumb" {
+            return Err(FakeError::Denied("the round is closed".into()));
+        }
+        Ok(())
+    }
+    async fn open_enrolment(&self, id: &str) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("OpenEnrolment {id}"));
+    }
+    async fn test_fingerprint(&self, id: &str) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("TestFingerprint {id}"));
     }
     async fn end_pin_lock(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("EndPinLock {id}"));
@@ -613,58 +630,6 @@ fn steps_then_answer(
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn recording_a_face_sends_the_pin_only_over_the_pin_socket() {
-    let daemon = Daemon::start();
-    let dir = std::env::temp_dir().join(format!("lh-settings-face-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let socket = dir.join("pin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let received: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
-    let got = Arc::clone(&received);
-    let pins = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut frame = Vec::new();
-        stream.read_to_end(&mut frame).unwrap();
-        got.lock().unwrap().push(frame[2..].to_vec());
-        stream.write_all(&[0]).unwrap();
-    });
-    futures_lite::future::block_on(async {
-        let (agent, calls, client) = setup(&daemon, false).await;
-        let answer = answer_when_called(
-            agent,
-            Arc::clone(&calls),
-            "ExpectPin",
-            ("failure", "no-face"),
-        );
-        let outcome =
-            enrol_face_flow(&client, &socket, 1000, Zeroizing::new(b"246810".to_vec())).await;
-        let _agent = answer.join().unwrap();
-        pins.join().unwrap();
-        assert_eq!(outcome, Err("failure: no-face".to_string()));
-        assert_eq!(*received.lock().unwrap(), [b"246810".to_vec()]);
-        let calls = calls.lock().unwrap();
-        assert!(
-            calls.iter().all(|c| !c.contains("246810")),
-            "the PIN was on the bus: {calls:?}"
-        );
-        let members: Vec<&str> = calls.iter().map(|c| c.split(' ').next().unwrap()).collect();
-        assert_eq!(
-            members,
-            [
-                "OpenPrompt",
-                "Subscribe",
-                "EnrolFace",
-                "ExpectPin",
-                "ClosePrompt"
-            ]
-        );
-    });
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn testing_the_pin_is_a_sign_in_at_the_lock_screen_with_the_pin_only_on_the_socket() {
     let daemon = Daemon::start();
     let dir = std::env::temp_dir().join(format!("lh-test-pin-{}", std::process::id()));
@@ -727,59 +692,6 @@ fn testing_the_face_asks_for_no_pin() {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn each_touch_of_a_finger_recording_reaches_the_page() {
-    let daemon = Daemon::start();
-    let dir = std::env::temp_dir().join(format!("lh-settings-finger-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let socket = dir.join("pin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let received: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
-    let got = Arc::clone(&received);
-    let pins = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut frame = Vec::new();
-        stream.read_to_end(&mut frame).unwrap();
-        got.lock().unwrap().push(frame[2..].to_vec());
-        stream.write_all(&[0]).unwrap();
-    });
-    futures_lite::future::block_on(async {
-        let (agent, calls, client) = setup(&daemon, false).await;
-        let answer = steps_then_answer(
-            agent,
-            Arc::clone(&calls),
-            "ExpectPin",
-            vec![("waiting", 0), ("passed", 1), ("lift", 1)],
-            ("success", ""),
-        );
-        let mut steps = Vec::new();
-        let outcome = enrol_finger_flow(
-            &client,
-            &socket,
-            1000,
-            "left-thumb",
-            Zeroizing::new(b"246810".to_vec()),
-            &mut |step, done, needed| steps.push(format!("{step} {done} {needed}")),
-        )
-        .await;
-        let _agent = answer.join().unwrap();
-        pins.join().unwrap();
-        assert_eq!(outcome, Ok(()));
-        assert_eq!(steps, ["waiting 0 0", "passed 1 0", "lift 1 0"]);
-        assert_eq!(*received.lock().unwrap(), [b"246810".to_vec()]);
-        let calls = calls.lock().unwrap();
-        assert!(calls.iter().all(|c| !c.contains("246810")), "{calls:?}");
-        let finger = calls
-            .iter()
-            .find(|c| c.starts_with("EnrolFingerprint "))
-            .unwrap();
-        assert!(finger.ends_with(" left-thumb"), "{finger}");
-    });
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn a_reset_and_the_end_of_a_pin_lock_send_no_pin() {
     let daemon = Daemon::start();
     for member in ["Reset", "EndPinLock"] {
@@ -801,66 +713,6 @@ fn a_reset_and_the_end_of_a_pin_lock_send_no_pin() {
                 .collect();
             assert_eq!(members, ["OpenPrompt", "Subscribe", member, "ClosePrompt"]);
         });
-    }
-}
-
-#[test]
-#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn a_deletion_sends_the_pin_only_over_the_pin_socket_and_says_how_it_ended() {
-    for (n, (finger, result, outcome)) in [
-        (Some("right-thumb"), ("success", ""), Ok(())),
-        (None, ("success", ""), Ok(())),
-        (
-            Some("right-thumb"),
-            ("failure", "not-recognised"),
-            Err("failure: not-recognised".to_string()),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let daemon = Daemon::start();
-        let dir = std::env::temp_dir().join(format!("lh-delete-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("pin.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        let socket = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut frame = Vec::new();
-            stream.read_to_end(&mut frame).unwrap();
-            stream.write_all(&[REPLY_ACCEPTED]).unwrap();
-            frame
-        });
-        futures_lite::future::block_on(async {
-            let (agent, calls, client) = setup(&daemon, false).await;
-            let answer = answer_when_called(agent, Arc::clone(&calls), "ExpectPin", result);
-            let pin = Zeroizing::new(b"246810".to_vec());
-            let ended = match finger {
-                Some(finger) => delete_finger_flow(&client, &path, 1000, finger, pin).await,
-                None => delete_face_flow(&client, &path, 1000, pin).await,
-            };
-            let _agent = answer.join().unwrap();
-            assert_eq!(ended, outcome);
-            let calls = calls.lock().unwrap().clone();
-            assert!(calls.iter().all(|c| !c.contains("246810")), "{calls:?}");
-            let members: Vec<&str> = calls.iter().map(|c| c.split(' ').next().unwrap()).collect();
-            let member = finger.map_or("DeleteFace", |_| "DeleteFingerprint");
-            let expected = [
-                "OpenPrompt",
-                "Subscribe",
-                member,
-                "ExpectPin",
-                "ClosePrompt",
-            ];
-            // One PIN for one deletion.
-            assert_eq!(members, expected);
-            if let Some(finger) = finger {
-                assert!(calls[2].ends_with(finger), "{calls:?}");
-            }
-        });
-        assert_eq!(&socket.join().unwrap()[2..], b"246810");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -995,6 +847,266 @@ fn the_names_leave_the_page_when_the_agent_closes_the_list() {
         assert_eq!(
             shown,
             expected.map(|(empty, word)| (empty, word.to_string()))
+        );
+    });
+}
+
+/// What the fake Agent does when `member` is called: these steps, then this result.
+type Answer = (
+    &'static str,
+    Vec<(&'static str, u32)>,
+    (&'static str, &'static str),
+);
+
+/// Plays the Agent for one round: answers each call of `script` in turn. The PIN socket takes one PIN.
+/// Returns what the page was told, the calls, and the PINs that came over the socket.
+fn round(
+    name: &str,
+    script: Vec<Answer>,
+    first: Change,
+    then: Vec<Change>,
+    quiet: Duration,
+) -> (Vec<Told>, Vec<String>, Vec<Vec<u8>>) {
+    let daemon = Daemon::start();
+    let dir = std::env::temp_dir().join(format!("lh-round-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("pin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let received: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let got = Arc::clone(&received);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut frame = Vec::new();
+            stream.read_to_end(&mut frame).unwrap();
+            got.lock().unwrap().push(frame[2..].to_vec());
+            stream.write_all(&[REPLY_ACCEPTED]).unwrap();
+        }
+    });
+    let mut told = Vec::new();
+    let calls = futures_lite::future::block_on(async {
+        let (agent, calls, client) = setup(&daemon, false).await;
+        let seen = Arc::clone(&calls);
+        let playing = std::thread::spawn(move || {
+            let mut from = 0;
+            for (member, steps, result) in script {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let id = loop {
+                    let found = {
+                        let calls = seen.lock().unwrap();
+                        let at = calls[from..].iter().position(|c| c.starts_with(member));
+                        at.map(|at| (from + at + 1, calls[from + at].clone()))
+                    };
+                    if let Some((next, call)) = found {
+                        from = next;
+                        break call.split(' ').nth(1).unwrap().to_string();
+                    }
+                    assert!(std::time::Instant::now() < deadline, "no {member}");
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                let emit = |signal: &str, body: &dyn Fn() -> zbus::Result<()>| {
+                    body().unwrap_or_else(|e| panic!("{signal}: {e}"));
+                };
+                for (step, done) in steps {
+                    emit("EnrolProgress", &|| {
+                        futures_lite::future::block_on(agent.emit_signal(
+                            None::<&str>,
+                            AGENT_OBJECT_PATH,
+                            AGENT_INTERFACE,
+                            "EnrolProgress",
+                            &(id.as_str(), step, done, 0_u32),
+                        ))
+                    });
+                }
+                emit("Result", &|| {
+                    futures_lite::future::block_on(agent.emit_signal(
+                        None::<&str>,
+                        AGENT_OBJECT_PATH,
+                        AGENT_INTERFACE,
+                        "Result",
+                        &(id.as_str(), result.0, result.1, 0_u32),
+                    ))
+                });
+            }
+            agent
+        });
+        let (orders, taken) = mpsc::channel();
+        for change in then {
+            orders.send(change).unwrap();
+        }
+        let pin = Zeroizing::new(b"246810".to_vec());
+        let stop = AtomicBool::new(false);
+        round::hold(
+            &client,
+            &socket,
+            1000,
+            pin,
+            Some(first),
+            &taken,
+            &stop,
+            quiet,
+            &mut |what| told.push(what),
+        )
+        .await;
+        drop(orders);
+        let _agent = playing.join().unwrap();
+        let calls = calls.lock().unwrap().clone();
+        calls
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let received = received.lock().unwrap().clone();
+    (told, calls, received)
+}
+
+/// A short wait for the next change.
+const SHORT: Duration = Duration::from_millis(200);
+
+/// The names of the members that were called.
+fn names(calls: &[String]) -> Vec<&str> {
+    calls.iter().map(|c| c.split(' ').next().unwrap()).collect()
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn a_round_sends_one_pin_for_several_changes_and_only_over_the_pin_socket() {
+    let done = ("success", "");
+    let thumb = || Change::RecordFinger("right-thumb".into());
+    let index = || Change::DeleteFinger("right-index-finger".into());
+    let (told, calls, pins) = round(
+        "several",
+        vec![
+            ("ExpectPin", vec![], done),
+            ("EnrolFingerprint", vec![], done),
+            ("DeleteFingerprint", vec![], done),
+            ("EnrolFace", vec![], ("failure", "no-face")),
+            ("DeleteFace", vec![], done),
+        ],
+        thumb(),
+        vec![index(), Change::RecordFace, Change::DeleteFace],
+        SHORT,
+    );
+    assert_eq!(
+        told,
+        [
+            Told::Open,
+            Told::Ended(thumb(), Ok(())),
+            Told::Ended(index(), Ok(())),
+            Told::Ended(Change::RecordFace, Err("failure: no-face".into())),
+            Told::Ended(Change::DeleteFace, Ok(())),
+            Told::Closed,
+        ]
+    );
+    assert_eq!(pins, [b"246810".to_vec()], "one PIN for all of them");
+    assert!(calls.iter().all(|c| !c.contains("246810")), "{calls:?}");
+    assert_eq!(
+        names(&calls),
+        [
+            "OpenPrompt",
+            "Subscribe",
+            "OpenEnrolment",
+            "ExpectPin",
+            "EnrolFingerprint",
+            "DeleteFingerprint",
+            "EnrolFace",
+            "DeleteFace",
+            "ClosePrompt"
+        ]
+    );
+    assert!(calls[4].ends_with(" right-thumb"), "{calls:?}");
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn a_wrong_pin_opens_no_round_and_changes_nothing() {
+    let (told, calls, _) = round(
+        "wrong",
+        vec![("ExpectPin", vec![], ("failure", "not-recognised"))],
+        Change::DeleteFace,
+        vec![Change::DeleteFace],
+        SHORT,
+    );
+    let why = Err("failure: not-recognised".to_string());
+    assert_eq!(told, [Told::Ended(Change::DeleteFace, why)]);
+    assert_eq!(
+        names(&calls),
+        [
+            "OpenPrompt",
+            "Subscribe",
+            "OpenEnrolment",
+            "ExpectPin",
+            "ClosePrompt"
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn a_round_that_the_agent_closed_asks_for_the_pin_again() {
+    let done = ("success", "");
+    let late = || Change::DeleteFinger("left-thumb".into());
+    let (told, calls, _) = round(
+        "late",
+        vec![("ExpectPin", vec![], done), ("DeleteFace", vec![], done)],
+        Change::DeleteFace,
+        vec![late(), Change::RecordFace],
+        SHORT,
+    );
+    assert_eq!(
+        told,
+        [
+            Told::Open,
+            Told::Ended(Change::DeleteFace, Ok(())),
+            Told::Closed,
+            Told::Ended(late(), Err("round-closed".into())),
+        ]
+    );
+    // Nothing more was tried, and the prompt is closed.
+    assert_eq!(names(&calls).last(), Some(&"ClosePrompt"));
+    assert!(!names(&calls).contains(&"EnrolFace"));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn each_touch_of_a_finger_recording_reaches_the_page() {
+    let done = ("success", "");
+    let thumb = || Change::RecordFinger("right-thumb".into());
+    let steps = vec![("waiting", 0), ("passed", 1), ("lift", 1)];
+    let (told, _, _) = round(
+        "steps",
+        vec![
+            ("ExpectPin", vec![], done),
+            ("EnrolFingerprint", steps, done),
+        ],
+        thumb(),
+        vec![],
+        SHORT,
+    );
+    assert_eq!(
+        told,
+        [
+            Told::Open,
+            Told::Step("waiting".into(), 0, 0),
+            Told::Step("passed".into(), 1, 0),
+            Told::Step("lift".into(), 1, 0),
+            Told::Ended(thumb(), Ok(())),
+            Told::Closed,
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn testing_a_finger_asks_for_no_pin() {
+    let daemon = Daemon::start();
+    futures_lite::future::block_on(async {
+        let (agent, calls, client) = setup(&daemon, false).await;
+        let answer = answer_when_called(agent, Arc::clone(&calls), "TestFinger", ("success", ""));
+        let socket = Path::new("/nonexistent/pin.sock");
+        assert_eq!(test_finger_flow(&client, socket, 1000).await, Ok(()));
+        let _agent = answer.join().unwrap();
+        assert_eq!(
+            names(&calls.lock().unwrap()),
+            ["OpenPrompt", "Subscribe", "TestFingerprint", "ClosePrompt"]
         );
     });
 }

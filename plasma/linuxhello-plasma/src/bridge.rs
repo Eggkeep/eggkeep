@@ -57,6 +57,7 @@ pub mod qobject {
         #[qproperty(QString, websites_json)]
         #[qproperty(QString, finger_result)]
         #[qproperty(QString, finger_progress)]
+        #[qproperty(bool, round_open)]
         #[qproperty(QString, reset_result)]
         #[qproperty(QString, lock_result)]
         #[qproperty(QString, policy_result)]
@@ -99,6 +100,15 @@ pub mod qobject {
 
         #[qinvokable]
         fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
+
+        #[qinvokable]
+        fn test_finger(self: Pin<&mut AgentSettings>);
+
+        #[qinvokable]
+        fn open_round(self: Pin<&mut AgentSettings>, pin: &QString);
+
+        #[qinvokable]
+        fn finish_round(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
         fn show_passkeys(self: Pin<&mut AgentSettings>, pin: &QString);
