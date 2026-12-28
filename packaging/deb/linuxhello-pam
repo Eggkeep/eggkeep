@@ -69,9 +69,20 @@ has_line() { [[ -f $1 ]] && grep -qF "$MARK" "$1"; }
 # the second file.
 sudo_is_half_on() { [[ -f $PAMDIR/sudo-i ]] && has_line "$PAMDIR/sudo" && ! has_line "$PAMDIR/sudo-i"; }
 
+# What context $1 is called for a person.
+name_of() {
+  case "$1" in
+    sudo) echo "sudo" ;;
+    unlock) echo "the lock screen" ;;
+    login) echo "the text console" ;;
+    sddm) echo "the login screen" ;;
+  esac
+}
+
 enable_context() {
   local file
   for file in "$(file_of "$1")" $(more_files "$1"); do enable_file "$1" "$file"; done
+  echo "Linux Hello is on for $(name_of "$1")."
 }
 
 # Adds the line of context $1 to its file $2.
@@ -91,7 +102,6 @@ enable_file() {
   fi
   [[ -f $file.linuxhello-orig ]] || cp -p "$file" "$file.linuxhello-orig"
   replace "$file" "$tmp"
-  echo "$file: $(grep -F "$MARK" "$file")"
   if [[ $1 == unlock ]]; then
     lock_screen_block_kde_services "$SHARE/kde-unavailable"
     lock_screen_show_prompt
@@ -104,7 +114,6 @@ disable_file() {
     tmp=$(mktemp "$file.XXXXXX")
     grep -vF "$MARK" "$file" > "$tmp" || true
     replace "$file" "$tmp"
-    echo "$file: Linux Hello removed"
   fi
   if [[ -f $file.linuxhello-orig ]] && cmp -s "$file" "$file.linuxhello-orig"; then rm -f "$file.linuxhello-orig"; fi
   if [[ $file == "$PAMDIR/kde" ]]; then lock_screen_uninstall; fi
@@ -126,9 +135,11 @@ case "$command" in
   disable)
     if [[ $1 == --all ]]; then
       for file in sudo sudo-i kde login greetd sddm; do disable_file "$PAMDIR/$file"; done
+      echo "Linux Hello is off everywhere. Your account password works as before."
     else
       for context in "$@"; do
         for file in "$(file_of "$context")" $(more_files "$context"); do disable_file "$file"; done
+        echo "Linux Hello is off for $(name_of "$context"). Your account password works as before."
       done
     fi
     ;;

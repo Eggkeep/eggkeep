@@ -21,6 +21,11 @@ function unavailableText() {
     return "Linux Hello cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. Once both are there, you can record your face here.";
 }
 
+// What a person with a recorded face must know before it is refused after a start (ADR-0029).
+function pinFirstText() {
+    return "After each start of the computer, type your PIN once. After that your face is enough.";
+}
+
 // Whether an action is running, so that no second one starts.
 function busy(faceResult) {
     return faceResult === "recording" || faceResult === "testing" || faceResult === "deleting";

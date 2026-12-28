@@ -116,6 +116,7 @@ use crate::pinlock::service::{Attempt, PinLockService};
 use crate::pinrecord::{now_unix, PinRecord, PinRecordStore};
 use crate::policy::schema::RpProvider;
 use crate::policy::Policy;
+use crate::unlock::open::Openings;
 use crate::webauthn::{
     assertion_auth_data, creation_auth_data, der_signature, encode_credential_id,
     own_credential_id, rp_id_hash, signed_digest, FLAG_BE, FLAG_BS, FLAG_UP, FLAG_UV,
@@ -560,6 +561,8 @@ pub struct PasskeyBackend {
     index: Option<Arc<CredentialIndex>>,
     /// The portable passkeys; without them a website routed to KeePassXC finds none.
     portable: Option<Arc<dyn PortableKeys>>,
+    /// Opens the unlock window after a right PIN; without it a passkey's PIN opens nothing.
+    openings: Option<Openings>,
     /// What each user refused just now.
     refusals: Refusals,
 }
@@ -671,6 +674,7 @@ impl PasskeyBackend {
             audit,
             index: None,
             portable: None,
+            openings: None,
             refusals: Refusals::default(),
         }
     }
@@ -695,6 +699,14 @@ impl PasskeyBackend {
     #[must_use]
     pub fn with_portable(mut self, portable: Arc<dyn PortableKeys>) -> Self {
         self.portable = Some(portable);
+        self
+    }
+
+    /// The same back end, opening the unlock window after a right PIN, so that a finger is enough for the next
+    /// passkey (ADR-0029, amendment of 2026-12-28).
+    #[must_use]
+    pub fn with_openings(mut self, openings: Openings) -> Self {
+        self.openings = Some(openings);
         self
     }
 
@@ -797,7 +809,11 @@ impl PasskeyBackend {
             Gesture::Match => answer,
             Gesture::Pin(pin) => {
                 let right = opened.or_else(|| self.keys.pin_opens(uid, &pin).ok());
+                let auth = pin.auth.clone();
                 if pin.settle(right) {
+                    if let Some(openings) = &self.openings {
+                        openings.after_passkey_pin(uid, auth);
+                    }
                     answer
                 } else {
                     status(OPERATION_DENIED)
