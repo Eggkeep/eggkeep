@@ -261,6 +261,23 @@ TestCase {
         compare(prompt.request.calls, ["refuse"]);
     }
 
+    function test_the_window_names_the_page_of_answers_as_plain_text() {
+        var page = "More information: linuxhello.github.io/questions.html";
+        for (var paused of [false, true]) {
+            var prompt = show({ website: "asks.example", pin: !paused, pinPaused: paused });
+            wait(50);
+            var line = findChild(prompt, "answers");
+            compare(line.text, paused ? page + "#pin-paused" : page);
+            compare(line.textFormat, Text.PlainText);
+            compare(line.lineCount, 1);
+            verify(line.contentWidth <= line.width, line.contentWidth);
+            // It must not pass for the website that asks.
+            verify(line.font.pixelSize < findChild(prompt, "website").font.pixelSize);
+            var refuse = findChild(prompt, "refuse");
+            verify(line.mapToItem(prompt, 0, 0).y >= refuse.mapToItem(prompt, 0, refuse.height).y);
+        }
+    }
+
     function test_an_empty_pin_is_not_sent() {
         var prompt = show({ pin: true });
         verify(!findChild(prompt, "send").enabled);
