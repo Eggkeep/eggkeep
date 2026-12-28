@@ -49,6 +49,11 @@ struct FileRecord {
     lockouts: u32,
     /// The time, in seconds since the Unix epoch, before which the uid is refused.
     locked_until: u64,
+    /// Whether the account password ended a lockout early since the last correct PIN. Left out while it did not, so
+    /// that a file from before this field is read (`a_lockout_file_from_before_the_early_end_is_trusted`), and an
+    /// older Agent reads the file of people who never used it.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    ended_early: bool,
 }
 
 /// The lockout file of the Agent.
@@ -109,6 +114,7 @@ impl PinLockFile {
                 failures: r.failures,
                 lockouts: r.lockouts,
                 locked_until: r.locked_until,
+                ended_early: r.ended_early,
             })
             .collect())
     }
@@ -129,6 +135,7 @@ impl PinLockFile {
                     failures: r.failures,
                     lockouts: r.lockouts,
                     locked_until: r.locked_until,
+                    ended_early: r.ended_early,
                 })
                 .collect(),
         };

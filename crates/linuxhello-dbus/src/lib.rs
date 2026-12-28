@@ -67,6 +67,7 @@ pub const CAPABILITIES: &[&str] = &[
     "DeleteFace",
     "DeleteFingerprint",
     "DeletePasskey",
+    "EndPinLock",
     "EnrolFace",
     "EnrolFingerprint",
     "EnrolProgress",

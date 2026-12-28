@@ -295,7 +295,7 @@ fn a_stale_prompt_closed_by_any_state_changing_call_is_announced_at_once() {
     // Every call that closes stale prompts sends their `Closed` at once, not only when some later
     // call happens to flush (R-20, #362). `Authenticate`, `SetPin`, `ChangePin` and `Reset` used to
     // close the prompt and keep quiet; the subscriber waited for the next unrelated call.
-    for member in ["Authenticate", "SetPin", "ChangePin", "Reset"] {
+    for member in ["Authenticate", "SetPin", "ChangePin", "Reset", "EndPinLock"] {
         let daemon = Daemon::start();
         run(async {
             let config = Config {
@@ -438,7 +438,9 @@ fn pin_is_never_a_dbus_message_body() {
         // same for the passkey request a window shows and carries its number alone; `SetPin` and `ChangePin`
         // start setting and changing the caller's PIN and carry a prompt id alone: the PINs go on
         // the socket (ADR-0021, amendment 2026-11-20); `GetPinState` says whether the caller has a
-        // PIN and when it was set, never the PIN (ADR-0027, point 1). `CtapMakeCredential` is the
+        // PIN and when it was set, never the PIN (ADR-0027, point 1); `EndPinLock` ends a lock early and
+        // carries a prompt id alone: polkit asks for the account password in a dialog of its own (ADR-0027,
+        // amendment of 2026-12-27, second part). `CtapMakeCredential` is the
         // name ADR-0033 fixes for a browser's `authenticatorMakeCredential`: a WebAuthn credential
         // is a passkey, whose private key never leaves the provider; the call carries a hash, ids
         // and names, and returns the public credential id and an attestation, nothing secret.
@@ -457,6 +459,7 @@ fn pin_is_never_a_dbus_message_body() {
                 "ExpectPin",
                 "SetPin",
                 "ChangePin",
+                "EndPinLock",
                 "CtapMakeCredential",
             ]
             .contains(&name)

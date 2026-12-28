@@ -44,6 +44,20 @@ pub struct Record {
     pub lockouts: u32,
     /// The time, in seconds, before which the uid is refused.
     pub locked_until: u64,
+    /// Whether the account password has ended a lockout early since the last correct PIN: it does so once
+    /// (ADR-0027, amendment of 2026-12-27, second part).
+    pub ended_early: bool,
+}
+
+/// What can be done about the lockout of a uid before its time ([`PinLock::early_end`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EarlyEnd {
+    /// It can be ended.
+    Possible,
+    /// The uid is not locked.
+    NotLocked,
+    /// It was ended early once already, and no correct PIN came since.
+    UsedUp,
 }
 
 /// Why the counter refused a request.
@@ -194,6 +208,7 @@ impl PinLock {
             failures: 0,
             lockouts: 0,
             locked_until: 0,
+            ended_early: false,
         });
         if record.failures >= self.limit_of(&record) {
             return Err(PinLockError::Busy);
@@ -255,6 +270,7 @@ impl PinLock {
             failures: 0,
             lockouts: 0,
             locked_until: 0,
+            ended_early: false,
         });
         if now < record.locked_until {
             return 0;
@@ -267,6 +283,34 @@ impl PinLock {
         };
         self.records.insert(uid, record);
         length
+    }
+
+    /// Whether the lockout of `uid` can be ended at time `now` before its time. With `limited` once until the next
+    /// correct PIN, because the account password does not open the keys: without the limit, whoever knows it could try
+    /// PINs without end. Root is not limited: it can change the file anyway.
+    pub fn early_end(&self, uid: u32, now: u64, limited: bool) -> EarlyEnd {
+        match self.records.get(&uid) {
+            Some(record) if now < record.locked_until => {
+                if limited && record.ended_early {
+                    EarlyEnd::UsedUp
+                } else {
+                    EarlyEnd::Possible
+                }
+            }
+            _ => EarlyEnd::NotLocked,
+        }
+    }
+
+    /// Ends the lockout of `uid` at `now` when [`Self::early_end`] says that it can be, as if its time had run out:
+    /// the count of lockouts stays, so the next one is as long as it would have been
+    /// (`ending_a_lock_keeps_the_length_of_the_next_one`). Returns what it found; only a `limited` end is used up.
+    pub fn end_early(&mut self, uid: u32, now: u64, limited: bool) -> EarlyEnd {
+        let found = self.early_end(uid, now, limited);
+        if let (EarlyEnd::Possible, Some(record)) = (found, self.records.get_mut(&uid)) {
+            record.locked_until = now;
+            record.ended_early |= limited;
+        }
+        found
     }
 
     /// A correct PIN: forgets this uid's record. No other call resets anything.
@@ -283,6 +327,55 @@ impl PinLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Counts wrong PINs of uid 1000 at `now` until a lockout starts; returns its length.
+    fn until_locked(lock: &mut PinLock, now: u64) -> u64 {
+        loop {
+            let length = lock.record_failure(1000, now);
+            if length > 0 {
+                return length;
+            }
+        }
+    }
+
+    #[test]
+    fn a_pin_lock_is_ended_early_only_once_until_the_right_pin() {
+        let mut lock = PinLock::new(5, 180, 24 * 3600);
+        assert_eq!(lock.end_early(1000, 0, true), EarlyEnd::NotLocked);
+        until_locked(&mut lock, 0);
+        assert_eq!(lock.end_early(1000, 10, true), EarlyEnd::Possible);
+        assert_eq!(lock.check(1000, 10), Ok(()));
+        until_locked(&mut lock, 20);
+        assert_eq!(lock.end_early(1000, 30, true), EarlyEnd::UsedUp);
+        assert!(lock.check(1000, 30).is_err());
+        // Root is not limited, and does not use up the person's one time.
+        assert_eq!(lock.end_early(1000, 30, false), EarlyEnd::Possible);
+        lock.record_pin_success(1000);
+        until_locked(&mut lock, 40);
+        assert_eq!(lock.end_early(1000, 50, false), EarlyEnd::Possible);
+        until_locked(&mut lock, 60);
+        assert_eq!(lock.end_early(1000, 70, true), EarlyEnd::Possible);
+    }
+
+    #[test]
+    fn ending_a_lock_keeps_the_length_of_the_next_one() {
+        let mut lock = PinLock::new(5, 180, 24 * 3600);
+        assert_eq!(until_locked(&mut lock, 0), 180);
+        lock.end_early(1000, 10, true);
+        // The tries that follow a lock, not the five of a start.
+        assert_eq!(lock.record_failure(1000, 11), 0);
+        assert_eq!(lock.record_failure(1000, 12), 0);
+        assert_eq!(lock.record_failure(1000, 13), 300);
+    }
+
+    #[test]
+    fn a_lock_that_ran_out_meanwhile_does_not_use_up_the_early_end() {
+        let mut lock = PinLock::new(5, 180, 24 * 3600);
+        until_locked(&mut lock, 0);
+        assert_eq!(lock.end_early(1000, 180, true), EarlyEnd::NotLocked);
+        until_locked(&mut lock, 200);
+        assert_eq!(lock.end_early(1000, 210, true), EarlyEnd::Possible);
+    }
 
     #[test]
     fn the_default_lockouts_are_3_5_10_and_15_minutes_and_then_double() {
@@ -399,7 +492,8 @@ mod tests {
                 uid: 2000,
                 failures: 1,
                 lockouts: 0,
-                locked_until: 0
+                locked_until: 0,
+                ended_early: false,
             }]
         );
     }
@@ -427,6 +521,7 @@ mod tests {
             failures: 1,
             lockouts: 0,
             locked_until: 0,
+            ended_early: false,
         };
         assert_eq!(
             PinLock::restore(3, 60, 3600, 0, vec![twice.clone(), twice]).unwrap_err(),
@@ -443,12 +538,14 @@ mod tests {
                 failures: 4,
                 lockouts: 0,
                 locked_until: 0,
+                ended_early: false,
             },
             Record {
                 uid: 1001,
                 failures: 2,
                 lockouts: 0,
                 locked_until: 0,
+                ended_early: false,
             },
         ];
         let lock = PinLock::restore(3, 60, 3600, 500, records).unwrap();
