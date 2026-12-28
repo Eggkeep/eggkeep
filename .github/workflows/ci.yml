@@ -134,7 +134,7 @@ jobs:
             ca-certificates cargo rustc rustfmt rust-clippy g++ pkg-config dbus-daemon \
             qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools \
             qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-controls \
-            qml6-module-qtquick-templates qml6-module-qtquick-window \
+            qml6-module-qtquick-templates qml6-module-qtquick-window qt6-svg-plugins \
             libkf6kcmutils-dev libkf6coreaddons-dev libkf6kcmutils-bin binutils \
             qml6-module-org-kde-kcmutils qml6-module-org-kde-kirigami
       - name: fmt, clippy and the tests of the Agent Link and the greeter
