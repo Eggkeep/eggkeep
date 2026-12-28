@@ -14,6 +14,7 @@
 //! C4 container: `plasma` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 #![deny(unsafe_code)]
 
+mod answers;
 mod bridge;
 mod fold;
 mod greetd;
