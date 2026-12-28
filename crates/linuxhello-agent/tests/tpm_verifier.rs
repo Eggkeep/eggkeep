@@ -1531,3 +1531,23 @@ fn the_largest_list_of_the_bridge_fits() {
         assert_eq!(list.load(1000).unwrap().len(), most.len());
     }
 }
+
+#[test]
+fn near_the_tpms_limit_the_right_pin_is_told_how_long_it_waits() {
+    // P-36, #835: wrong PINs use up the TPM's tries but one. The provider then checks no PIN, also
+    // not the right one, and the Agent says for how long at most.
+    let Some(s) = stack() else { return };
+    s.verifier.enrol(1000, b"1234").unwrap();
+    assert_eq!(s.verifier.held_back_for(), None);
+    let client = TpmClient::new(&s.socket);
+    let limits = client.limits().unwrap();
+    for _ in 1..limits.max_tries {
+        assert_eq!(s.verifier.verify(1000, b"wrong"), Ok(false));
+    }
+    assert_eq!(s.verifier.verify(1000, b"1234"), Err(VerifyError));
+    assert_eq!(client.limits().unwrap().counted, limits.max_tries - 1);
+    assert_eq!(
+        s.verifier.held_back_for(),
+        Some(limits.interval_secs.max(1))
+    );
+}

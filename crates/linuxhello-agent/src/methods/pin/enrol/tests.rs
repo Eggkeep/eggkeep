@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use linuxhello_tpm_provider::client::ClientError;
 use tempfile::TempDir;
 
 use super::*;
@@ -479,4 +480,60 @@ fn the_word_that_switches_to_the_password_cannot_be_a_pin() {
     assert!(!rules_ok(b"password", &rules));
     assert!(!rules_ok(b"PassWord", &rules));
     assert!(rules_ok(b"password1", &rules));
+}
+
+/// A TPM that holds every PIN back for two hours, or that does not answer at all.
+struct NoAnswer(Option<u32>);
+
+impl PinVerifier for NoAnswer {
+    fn available(&self, _uid: u32) -> bool {
+        true
+    }
+    fn verify(&self, _uid: u32, _pin: &[u8]) -> Result<bool, crate::methods::pin::VerifyError> {
+        Err(crate::methods::pin::VerifyError)
+    }
+    fn held_back_for(&self) -> Option<u32> {
+        self.0
+    }
+}
+
+impl PinEnrolment for NoAnswer {
+    fn has_pin(&self, _uid: u32) -> bool {
+        true
+    }
+    fn set(&self, _uid: u32, _pin: &[u8]) -> Result<(), EnrolError> {
+        Err(EnrolError::AlreadyEnrolled)
+    }
+    fn change(&self, _: u32, _: &[u8], _: &[u8], _: u32) -> Result<(), EnrolError> {
+        Err(EnrolError::Tpm(ClientError::Failed))
+    }
+    fn held_back_until_retry(&self) -> Option<u32> {
+        self.0
+    }
+}
+
+#[test]
+fn a_held_back_change_says_how_long_it_waits() {
+    // P-36, #835: near the TPM's limit no PIN is checked. A change of the PIN and a check of it
+    // before another change say so, and count nothing.
+    for (held_back, result, seconds) in [
+        (Some(7200), PromptResult::LockedOut, 7200),
+        (None, PromptResult::Failure, 0),
+    ] {
+        let s = setup();
+        let tpm = NoAnswer(held_back);
+        s.send(b"2468");
+        s.send(b"8642");
+        let job = Job {
+            enrolment: &tpm,
+            ..s.job()
+        };
+        let changed = run_change(&job, &s.wait, &Cancel::default());
+        assert_eq!((changed.result, changed.retry_after), (result, seconds));
+        assert_eq!(changed.reason, PromptReason::None);
+        s.send(b"2468");
+        let checked = s.check(&tpm).unwrap_err();
+        assert_eq!((checked.result, checked.retry_after), (result, seconds));
+        assert_eq!(s.lock.check(1000, 1_000), Ok(()));
+    }
 }
