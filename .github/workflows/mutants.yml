@@ -33,8 +33,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-      - name: The private bus the Agent's integration tests start
-        run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends dbus-daemon libpam0g-dev
+      # tss-esapi (the TPM provider, which the Agent's tests use) builds against the system's TSS2
+      # libraries; the same packages as in the `test` job of ci.yml.
+      - name: The private bus the Agent's integration tests start, and the TSS2 development libraries
+        run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends dbus-daemon libtss2-dev libpam0g-dev clang libclang-dev pkg-config
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cargo-mutants
         with:
