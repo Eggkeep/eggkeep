@@ -56,6 +56,10 @@ check "the line lets the password work when Linux Hello fails or is missing" 'gr
 check "enable twice leaves one line" '[ "$(count "$dir/login")" = 1 ]'
 
 reset
+check "enable says in plain words what is on" '[ "$("$cmd" enable sddm 2>&1)" = "Linux Hello is on for the login screen." ]'
+check "disable says in plain words what is off" '[ "$("$cmd" disable sddm 2>&1)" = "Linux Hello is off for the login screen. Your account password works as before." ]'
+
+reset
 sed -i '4i auth [success=done authinfo_unavail=ignore module_unknown=ignore default=die] pam_linuxhello.so context=login # linux-hello prototype' "$dir/login"
 "$cmd" enable login >/dev/null
 check "enable replaces the line of the prototype installer" '[ "$(count "$dir/login")" = 1 ] && ! grep -q prototype "$dir/login"'
