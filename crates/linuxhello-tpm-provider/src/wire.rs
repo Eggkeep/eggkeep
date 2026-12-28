@@ -98,8 +98,8 @@ impl Password {
 }
 
 /// How many wrong tries before its limit the TPM is left alone: the provider never spends the last
-/// one, so that no PIN, and no loop of wrong and right PINs, can drive the TPM into a lockout that
-/// only an administrator ends (#345, review finding R-02).
+/// one, so that no PIN, and no loop of wrong and right PINs, can drive the TPM into a lockout, in which
+/// it refuses everybody until it has forgotten a try (#345, review finding R-02).
 pub const RESERVED_TRIES: u32 = 1;
 
 /// Whether a check of a PIN may be made when the TPM has counted `counter` wrong tries of `limit`:
@@ -120,7 +120,9 @@ pub struct TpmLimits {
     pub max_tries: u32,
     /// Seconds after which one wrong authorisation stops counting (`TPM2_PT_LOCKOUT_INTERVAL`).
     pub interval_secs: u32,
-    /// Seconds a lockout lasts (`TPM2_PT_LOCKOUT_RECOVERY`).
+    /// Seconds for which the TPM refuses its own administration password (`lockoutAuth`) after a wrong one
+    /// (`TPM2_PT_LOCKOUT_RECOVERY`). It is not how long a lockout lasts: the TPM leaves that as soon as it has
+    /// forgotten one try (`a_locked_tpm_checks_again_once_it_has_forgotten_a_try`).
     pub recovery_secs: u32,
 }
 
@@ -134,17 +136,13 @@ impl TpmLimits {
         if has_room(self.counted, self.max_tries) {
             return None;
         }
-        let wait = if self.counted >= self.max_tries {
-            self.recovery_secs
-        } else {
-            // The tries to forget until one more wrong one is again short of the limit.
-            let above = self
-                .counted
-                .saturating_add(RESERVED_TRIES + 1)
-                .saturating_sub(self.max_tries);
-            above.saturating_mul(self.interval_secs)
-        };
-        Some(wait.max(1))
+        // The tries to forget until one more wrong one is again short of the limit. A TPM that has locked
+        // itself forgets them at the same pace.
+        let above = self
+            .counted
+            .saturating_add(RESERVED_TRIES + 1)
+            .saturating_sub(self.max_tries);
+        Some(above.saturating_mul(self.interval_secs).max(1))
     }
 
     /// The count at which the Agent pauses every PIN: half of the tries the TPM allows, rounded up
@@ -159,7 +157,8 @@ impl TpmLimits {
     /// (`the_pin_is_paused_at_half_of_the_tpms_tries_rounded_up`).
     #[must_use]
     pub fn paused_secs(&self) -> Option<u32> {
-        if self.counted < self.max_tries && self.counted >= self.pause_at() {
+        // Also when the TPM has locked itself: it goes on forgetting at the same pace.
+        if self.max_tries > 0 && self.counted >= self.pause_at() {
             let above = self.counted - self.pause_at() + 1;
             return Some(above.saturating_mul(self.interval_secs).max(1));
         }

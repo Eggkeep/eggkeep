@@ -193,6 +193,30 @@ fn lock_after_three(soft: &SoftTpm) -> Option<()> {
     status.success().then_some(())
 }
 
+/// What the reserve is worth, and what the message about a paused PIN may say: a lockout ends as soon as the
+/// TPM has forgotten one try, and not after its recovery time, which is about its administration password.
+#[test]
+fn a_locked_tpm_checks_again_once_it_has_forgotten_a_try() {
+    let Some(soft) = SoftTpm::start() else { return };
+    if set_limits(&soft, 3, 3, 3600).is_none() {
+        assert!(
+            std::env::var("LH_REQUIRE_SWTPM").is_err(),
+            "tpm2-tools are required here"
+        );
+        eprintln!("SKIPPED: tpm2_dictionarylockout is not installed or refused");
+        return;
+    }
+    let mut tpm = soft.open();
+    let blobs = tpm.enrol(&auth(1)).unwrap();
+    for _ in 0..3 {
+        assert_eq!(tpm.verify(&blobs, &auth(9)), Ok(false));
+    }
+    assert_eq!(tpm.verify(&blobs, &auth(1)), Err(TpmError::Locked));
+    assert_eq!(tpm.limits().map(|limits| limits.recovery_secs), Ok(3600));
+    std::thread::sleep(std::time::Duration::from_millis(4500));
+    assert_eq!(tpm.verify(&blobs, &auth(1)), Ok(true));
+}
+
 #[test]
 fn the_tpms_lockout_is_told_apart_from_a_wrong_pin() {
     let Some(soft) = SoftTpm::start() else { return };
