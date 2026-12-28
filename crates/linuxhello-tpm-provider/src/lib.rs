@@ -18,6 +18,8 @@ pub mod client;
 pub mod wire;
 
 #[cfg(feature = "tpm")]
+pub mod forget;
+#[cfg(feature = "tpm")]
 pub mod keys;
 #[cfg(feature = "tpm")]
 pub mod server;
