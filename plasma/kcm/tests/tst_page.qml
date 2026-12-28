@@ -202,4 +202,37 @@ TestCase {
         compare(page.settings.calls, [], "no picture was taken");
         verify(findChild(page, "record-face").visible);
     }
+
+    readonly property var everything: ({ pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","The PIN is locked for 3 minutes."]]', faceJson: '{"has":true}', fingersJson: '["left-thumb"]', websitesJson: "[]",
+        policyJson: JSON.stringify({ toml: 'context.sudo.methods = ["pin"]\ncontext.session.methods = ["pin", "face"]', managed: [] }) })
+
+    function test_a_link_names_its_answer_and_no_address() {
+        for (var way of [["kcm_linuxhello_pin", "pin-locked"], ["kcm_linuxhello_passkeys", "other-computers"], ["kcm_linuxhello_passkeys", "chrome-two-windows"],
+                         ["kcm_linuxhello_methods", "sudo-face"], ["kcm_linuxhello_methods", "no-face"], ["kcm_linuxhello_pin", "forgot-pin"]]) {
+            var page = open(way[0], everything);
+            var link = findChild(page, "answer-" + way[1]);
+            verify(link, way[1]);
+            // Shown only once "I forgot my PIN" is pressed.
+            if (way[1] === "forgot-pin") verify(!link.visible); else verify(link.visible, way[1]);
+            link.clicked(null);
+            compare(page.settings.calls, ["openAnswer " + way[1]]);
+        }
+    }
+
+    function test_the_address_is_shown_only_when_the_browser_did_not_open() {
+        var page = open("kcm_linuxhello_passkeys", everything);
+        var address = findChild(page, "address-other-computers");
+        verify(!address.visible);
+        findChild(page, "answer-other-computers").clicked(null);
+        verify(!address.visible, "nothing is known yet");
+        page.settings.answerAddress = "https://linuxhello.github.io/questions.html#other-computers";
+        verify(address.visible && address.text.indexOf(page.settings.answerAddress) > 0);
+        verify(!findChild(page, "address-chrome-two-windows").visible, "it stands below its own link");
+    }
+
+    function test_the_link_about_a_locked_pin_goes_away_with_the_lock() {
+        var page = open("kcm_linuxhello_pin", everything);
+        page.settings.statusJson = "[]";
+        verify(!findChild(page, "answer-pin-locked").visible);
+    }
 }

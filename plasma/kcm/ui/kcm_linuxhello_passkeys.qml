@@ -17,6 +17,8 @@ Page {
         wrapMode: Text.WordWrap
         text: "A passkey signs you in to a website without a password. Linux Hello has two kinds: the ones that stay in this computer, and the ones you can copy to another."
     }
+    MoreInformation { settings: page.settings; answer: "other-computers"; text: "I have a new computer. Where are my passkeys?" }
+    MoreInformation { settings: page.settings; answer: "chrome-two-windows"; text: "Why do I get two windows in Chrome?" }
     // Without a PIN there is no passkey, and nothing that could open the list or take the file's password. The box at the
     // top says so.
     Kirigami.Heading { text: "Passkeys on this computer"; level: 3; visible: page.hasPin === true }

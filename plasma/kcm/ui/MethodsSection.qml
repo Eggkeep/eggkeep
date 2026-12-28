@@ -77,12 +77,14 @@ ColumnLayout {
         }
     }
     QQC2.Label {
+        id: note
         objectName: "passkey-note"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         text: Methods.passkeyNote(section.settings.policyJson, section.offered)
         visible: text !== ""
     }
+    MoreInformation { settings: section.settings; answer: "no-face"; about: "your face and passkeys"; visible: note.visible }
     QQC2.Label {
         objectName: "waiting"
         Layout.fillWidth: true
@@ -141,6 +143,7 @@ ColumnLayout {
         visible: Methods.explainsFaceForSudo(section.settings.policyJson, section.offered)
         QQC2.Label { font.bold: true; text: "Your face for sudo" }
         QQC2.Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: Methods.faceForSudoText() }
+        MoreInformation { settings: section.settings; answer: "sudo-face"; about: "your face for sudo" }
         QQC2.Button { text: faceForSudo.open ? "Hide" : "How to allow it"; onClicked: faceForSudo.open = !faceForSudo.open }
         // A field that is read only, so that the lines can be copied.
         QQC2.TextArea {
