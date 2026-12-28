@@ -112,3 +112,21 @@ fn both_windows_have_the_same_colours() {
         read("../linuxhello-setup/qml/Colours.qml")
     );
 }
+
+/// The window cannot open the page of questions and answers, so it names it. The address is the one the links
+/// of the other windows open, which `scripts/check-website-answers.sh` compares with the published page.
+#[test]
+fn the_window_names_the_same_page_as_the_links() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let links = std::fs::read_to_string(here.join("../linuxhello-plasma/src/answers.rs")).unwrap();
+    let page = links
+        .lines()
+        .find_map(|line| line.strip_prefix("const PAGE: &str = \"https://"))
+        .and_then(|rest| rest.strip_suffix("\";"))
+        .expect("the page's address in answers.rs");
+    assert!(links.contains("\n    \"pin-paused\",\n"));
+    let window = std::fs::read_to_string(here.join("qml/Prompt.qml")).unwrap();
+    let named = format!("\"More information: {page}\"");
+    assert_eq!(window.matches(&named).count(), 1, "{named}");
+    assert_eq!(window.matches("\"#pin-paused\"").count(), 1);
+}
