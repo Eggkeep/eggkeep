@@ -75,6 +75,12 @@ pub trait PinEnrolment: Send + Sync {
     ) -> Result<(), EnrolError> {
         Err(EnrolError::Record)
     }
+
+    /// As [`PinVerifier::held_back_for`]: for how many seconds at most no PIN is checked, so that a
+    /// change that was not made says why (`a_held_back_change_says_how_long_it_waits`).
+    fn held_back_until_retry(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// The registration that makes the PIN socket hand `uid`'s PINs to a job. Made before the call
@@ -130,6 +136,18 @@ pub struct Job<'a> {
     pub enrolment: &'a dyn PinEnrolment,
     /// The time in seconds since the Unix epoch.
     pub clock: fn() -> u64,
+}
+
+/// The outcome when the TPM gave no answer about a PIN: how long it is left alone, when that is the
+/// reason (P-36, #835), and otherwise a failure whose reason nobody knows.
+fn no_answer(held_back: Option<u32>) -> Outcome {
+    held_back.map_or_else(
+        || failure(PromptReason::None),
+        |retry_after| Outcome {
+            retry_after,
+            ..Outcome::new(PromptResult::LockedOut)
+        },
+    )
 }
 
 /// A failure with a reason the client can show.
@@ -238,6 +256,7 @@ pub fn run_change(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
             },
             Err(_) => failure(PromptReason::None),
         },
+        Err(EnrolError::Tpm(_)) => no_answer(job.enrolment.held_back_until_retry()),
         Err(_) => failure(PromptReason::None),
     }
 }
@@ -323,7 +342,7 @@ fn checked_pin(
             },
             Err(_) => failure(PromptReason::None),
         }),
-        Err(_) => Err(failure(PromptReason::None)),
+        Err(_) => Err(no_answer(job.verifier.held_back_for())),
     }
 }
 
