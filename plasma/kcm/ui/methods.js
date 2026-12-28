@@ -151,3 +151,14 @@ function faceForSudoSteps() {
         + "printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml\n"
         + "To undo it: sudo rm /etc/linuxhello/policy.d/50-sudo-face.toml";
 }
+
+// Where `method` may be used, for the overview: "Allowed for: logging in, unlocking the screen, sudo." from policyJson; empty
+// when the policy is not known. A passkey never accepts the face, whatever the policy says (ADR-0020).
+function worksFor(policyJson, method) {
+    var names = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" };
+    var rows = table(policyJson);
+    if (rows.length === 0) return "";
+    var places = rows.filter(function (row) { return row.methods[method] && !(method === "face" && row.context === "session"); })
+                     .map(function (row) { return names[row.context]; });
+    return places.length ? "Allowed for: " + places.join(", ") + "." : "Not allowed anywhere.";
+}

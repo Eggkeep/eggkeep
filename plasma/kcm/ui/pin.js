@@ -82,6 +82,12 @@ function lockedSentence(statusJson) {
     } catch (e) { return ""; }
 }
 
+// How many minutes the PIN stays locked, from that sentence; 0 when it is not locked or the sentence names none.
+function lockedMinutes(statusJson) {
+    var number = /(\d+) minute/.exec(lockedSentence(statusJson));
+    return number ? Number(number[1]) : 0;
+}
+
 // The words for lockResult: how ending the lock with the account password is going, or ended (#792).
 function lockText(lockResult) {
     if (lockResult === "") return "";

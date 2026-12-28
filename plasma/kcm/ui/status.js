@@ -19,12 +19,12 @@ function words(code, detail) {
 }
 
 // The rows to show for a statusJson text: [{severity, text}], the severe ones first. `null`, an
-// empty list or text that is not JSON shows nothing.
-function rows(statusJson) {
+// empty list or text that is not JSON shows nothing. `without` is a code that the page shows in another way.
+function rows(statusJson, without) {
     var list;
     try { list = JSON.parse(statusJson); } catch (e) { return []; }
     if (!Array.isArray(list)) return [];
-    var out = list.map(function (item) {
+    var out = list.filter(function (item) { return item[0] !== without; }).map(function (item) {
         var code = String(item[0]);
         var at = code.indexOf(":");
         return {

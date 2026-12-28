@@ -10,6 +10,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 import io.github.LinuxHello.AgentLink
+import "pin.js" as Pin
 
 KCM.SimpleKCM {
     id: page
@@ -26,6 +27,16 @@ KCM.SimpleKCM {
     }
     AgentSettings { id: agentSettings }
     WhenBack { onBack: if (agentLink.reachable) agentSettings.refresh() }
+
+    // The Agent does not announce that time passes: while the PIN is locked the page asks again, so that what it says
+    // counts down (the maintainer's wish, #792).
+    Timer {
+        objectName: "lock-clock"
+        interval: 10000
+        repeat: true
+        running: agentLink.reachable && page.visible && Pin.lockedSentence(agentSettings.statusJson) !== ""
+        onTriggered: agentSettings.refresh()
+    }
 
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing

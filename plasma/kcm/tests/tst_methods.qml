@@ -118,4 +118,11 @@ TestCase {
         compare(Methods.saveResultText("failure: not-recognised"), "The PIN is not right. Nothing was changed.");
         verify(Methods.saveResultText("locked-out: ").indexOf("locked after too many wrong tries") >= 0);
     }
+
+    function test_the_overview_never_says_that_a_passkey_takes_the_face() {
+        var all = JSON.stringify({ toml: "context.session.methods = [\"pin\", \"face\"]\ncontext.sudo.methods = [\"pin\"]", managed: [] });
+        compare(Methods.worksFor(all, "face"), "Not allowed anywhere.");
+        compare(Methods.worksFor(all, "pin"), "Allowed for: sudo, passkeys in apps.");
+        compare(Methods.worksFor("null", "pin"), "");
+    }
 }

@@ -95,4 +95,26 @@ TestCase {
         verify(findChild(page, "lock-feedback").visible);
         compare(findChild(page, "lock-feedback").kind, "good");
     }
+
+    function test_the_overview_says_large_that_the_pin_is_locked_and_counts_down() {
+        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."],["pin-expired","warning",""]]' });
+        verify(findChild(page, "banner").visible);
+        compare(findChild(page, "minutes").text, "3");
+        var clock = findChild(page, "lock-clock");
+        verify(clock.running);
+        var before = page.settings.refreshed;
+        clock.triggered();
+        compare(page.settings.refreshed, before + 1);
+        page.settings.statusJson = '[["pin-locked","warning","Your PIN is locked for 1 minute."]]';
+        compare(findChild(page, "minutes").text, "1");
+        page.settings.statusJson = "[]";
+        verify(!findChild(page, "banner").visible);
+        verify(!clock.running, "nothing is asked for ever");
+    }
+
+    function test_the_overview_says_where_each_method_may_be_used() {
+        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', policyJson: policy });
+        compare(findChild(page, "where-pin").text, "Allowed for: logging in, unlocking the screen, sudo, passkeys in apps.");
+        verify(findChild(page, "where-fingerprint").visible);
+    }
 }
