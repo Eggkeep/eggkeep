@@ -10,6 +10,7 @@ use std::sync::Arc;
 use linuxhello_tpm_provider::wire::Auth;
 
 use crate::passkeylist::Locks;
+use crate::unlock::loginline::LoginLine;
 use crate::unlock::Closer;
 
 /// What opens the windows and knows whether the PIN was typed: the TPM provider, through the users' PIN
@@ -32,12 +33,34 @@ pub struct Openings {
     opener: Arc<dyn Opener>,
     /// Counts the locks that the Agent heard of.
     locks: Arc<Locks>,
+    /// The login screen's line, which the first right PIN removes; `None` when there is none.
+    line: Option<Arc<LoginLine>>,
 }
 
 impl Openings {
     /// Opens through `opener`; `locks` counts the locks.
     pub fn new(opener: Arc<dyn Opener>, locks: Arc<Locks>) -> Self {
-        Self { opener, locks }
+        Self {
+            opener,
+            locks,
+            line: None,
+        }
+    }
+
+    /// The same, taking the login screen's `line` away at the first right PIN.
+    #[must_use]
+    pub fn with_login_line(self, line: Arc<LoginLine>) -> Self {
+        Self {
+            line: Some(line),
+            ..self
+        }
+    }
+
+    /// The PIN was right at the login or the lock screen, which opens the window by itself.
+    pub fn pin_typed(&self) {
+        if let Some(line) = &self.line {
+            line.pin_typed();
+        }
     }
 
     /// Whether the PIN of `uid` was typed since the machine started.
@@ -52,6 +75,7 @@ impl Openings {
 
     /// Opens the window of `uid` on a thread of its own, after the right PIN `pin` in the passkey window.
     pub fn after_passkey_pin(&self, uid: u32, pin: Auth) {
+        self.pin_typed();
         self.start(uid, move |opener| opener.open_with_pin(uid, pin));
     }
 
@@ -82,6 +106,7 @@ impl Openings {
 mod tests {
     use super::*;
     use crate::unlock::CloseFault;
+    use linuxhello_tpm_provider::wire::AUTH_BYTES;
     use std::sync::Mutex;
 
     /// Records what is asked of the TPM, and locks the screen while it opens when told to.
@@ -127,6 +152,25 @@ mod tests {
         let openings = Openings::new(tpm.clone(), Arc::clone(&locks));
         openings.open(1000, locks.count(), |tpm| tpm.open_after_match(1000));
         assert_eq!(*tpm.did.lock().unwrap(), ["open", "close"]);
+    }
+
+    #[test]
+    fn a_right_pin_takes_the_login_line_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("login.conf");
+        for passkey in [false, true] {
+            let line = Arc::new(LoginLine::new(&path));
+            line.settle(true);
+            assert!(path.exists());
+            let openings = Openings::new(Arc::new(Tpm::default()), Arc::new(Locks::default()))
+                .with_login_line(line);
+            if passkey {
+                openings.after_passkey_pin(1000, Auth::new([0; AUTH_BYTES]));
+            } else {
+                openings.pin_typed();
+            }
+            assert!(!path.exists(), "passkey {passkey}");
+        }
     }
 
     #[test]
