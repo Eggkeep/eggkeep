@@ -109,8 +109,8 @@ impl FakeAgent {
     async fn test_face(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("TestFace {id}"));
     }
-    async fn delete_face(&self) {
-        self.calls.lock().unwrap().push("DeleteFace".into());
+    async fn delete_face(&self, id: &str) {
+        self.calls.lock().unwrap().push(format!("DeleteFace {id}"));
     }
     async fn list_fingerprints(&self) -> Vec<String> {
         self.calls.lock().unwrap().push("ListFingerprints".into());
@@ -169,11 +169,11 @@ impl FakeAgent {
             .unwrap()
             .push(format!("EnrolFingerprint {id} {finger}"));
     }
-    async fn delete_fingerprint(&self, finger: &str) {
+    async fn delete_fingerprint(&self, id: &str, finger: &str) {
         self.calls
             .lock()
             .unwrap()
-            .push(format!("DeleteFingerprint {finger}"));
+            .push(format!("DeleteFingerprint {id} {finger}"));
     }
     async fn reset(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("Reset {id}"));
@@ -724,17 +724,6 @@ fn testing_the_face_asks_for_no_pin() {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn deleting_the_face_calls_delete_face_for_the_caller_only() {
-    let daemon = Daemon::start();
-    futures_lite::future::block_on(async {
-        let (_agent, calls, client) = setup(&daemon, false).await;
-        assert_eq!(delete_face(&client).await, Ok(()));
-        assert_eq!(*calls.lock().unwrap(), ["DeleteFace"]);
-    });
-}
-
-#[test]
-#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn each_touch_of_a_finger_recording_reaches_the_page() {
     let daemon = Daemon::start();
     let dir = std::env::temp_dir().join(format!("lh-settings-finger-{}", std::process::id()));
@@ -808,25 +797,21 @@ fn a_reset_sends_no_pin() {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn deleting_a_finger_names_only_the_finger() {
-    let daemon = Daemon::start();
-    futures_lite::future::block_on(async {
-        let (_agent, calls, client) = setup(&daemon, false).await;
-        assert_eq!(delete_finger(&client, "right-thumb").await, Ok(()));
-        assert_eq!(*calls.lock().unwrap(), ["DeleteFingerprint right-thumb"]);
-    });
-}
-
-#[test]
-#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn nothing_is_deleted_before_the_pin_was_right() {
-    for (result, deleted) in [
-        (("success", ""), true),
-        (("failure", "not-recognised"), false),
-        (("locked-out", ""), false),
-    ] {
+fn a_deletion_sends_the_pin_only_over_the_pin_socket_and_says_how_it_ended() {
+    for (n, (finger, result, outcome)) in [
+        (Some("right-thumb"), ("success", ""), Ok(())),
+        (None, ("success", ""), Ok(())),
+        (
+            Some("right-thumb"),
+            ("failure", "not-recognised"),
+            Err("failure: not-recognised".to_string()),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let daemon = Daemon::start();
-        let dir = std::env::temp_dir().join(format!("lh-delete-{}-{deleted}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lh-delete-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pin.sock");
@@ -836,20 +821,36 @@ fn nothing_is_deleted_before_the_pin_was_right() {
             let mut frame = Vec::new();
             stream.read_to_end(&mut frame).unwrap();
             stream.write_all(&[REPLY_ACCEPTED]).unwrap();
+            frame
         });
         futures_lite::future::block_on(async {
             let (agent, calls, client) = setup(&daemon, false).await;
             let answer = answer_when_called(agent, Arc::clone(&calls), "ExpectPin", result);
             let pin = Zeroizing::new(b"246810".to_vec());
-            let deletion = delete_finger(&client, "right-thumb");
-            let outcome = after_pin(&client, &path, 1000, pin, deletion).await;
+            let ended = match finger {
+                Some(finger) => delete_finger_flow(&client, &path, 1000, finger, pin).await,
+                None => delete_face_flow(&client, &path, 1000, pin).await,
+            };
             let _agent = answer.join().unwrap();
-            assert_eq!(outcome.is_ok(), deleted, "{result:?}: {outcome:?}");
+            assert_eq!(ended, outcome);
             let calls = calls.lock().unwrap().clone();
-            let asked = calls.iter().any(|c| c.starts_with("DeleteFingerprint"));
-            assert_eq!(asked, deleted, "{calls:?}");
+            assert!(calls.iter().all(|c| !c.contains("246810")), "{calls:?}");
+            let members: Vec<&str> = calls.iter().map(|c| c.split(' ').next().unwrap()).collect();
+            let member = finger.map_or("DeleteFace", |_| "DeleteFingerprint");
+            let expected = [
+                "OpenPrompt",
+                "Subscribe",
+                member,
+                "ExpectPin",
+                "ClosePrompt",
+            ];
+            // One PIN for one deletion.
+            assert_eq!(members, expected);
+            if let Some(finger) = finger {
+                assert!(calls[2].ends_with(finger), "{calls:?}");
+            }
         });
-        socket.join().unwrap();
+        assert_eq!(&socket.join().unwrap()[2..], b"246810");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

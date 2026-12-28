@@ -73,7 +73,7 @@ impl PinEnrolment for Records {
     }
 }
 
-/// A verifier that says whether the PIN is `1234`.
+/// A verifier that says whether the PIN is `1234`, or `slow1234`, for which it takes a moment.
 struct Right1234;
 
 impl PinVerifier for Right1234 {
@@ -81,6 +81,10 @@ impl PinVerifier for Right1234 {
         true
     }
     fn verify(&self, _uid: u32, pin: &[u8]) -> Result<bool, VerifyError> {
+        if pin == b"slow1234" {
+            std::thread::sleep(Duration::from_millis(400));
+            return Ok(true);
+        }
         Ok(pin == b"1234")
     }
 }
@@ -155,6 +159,7 @@ async fn world(with_helper: bool) -> World {
                 inbox,
                 enrolment: records as Arc<dyn PinEnrolment>,
             }),
+            pin_verifier: Some(Arc::new(Right1234)),
             faces: Some(Faces {
                 helper: FaceHelper::with_sockets(check, enrol),
                 username_of: Arc::new(|uid| Some(name_of(uid))),
@@ -271,17 +276,16 @@ fn a_caller_deletes_only_its_own_face() {
     run(async {
         let world = world(true).await;
         let client = connect(&world.daemon).await;
-        call(&client, "DeleteFace", &()).await.expect("deleted");
+        let (outcome, _) = on_prompt(&world, &client, "DeleteFace", Some(b"1234")).await;
+        assert_eq!(outcome, ("success".to_string(), String::new()));
         assert_eq!(
             *world.heard.lock().unwrap(),
             [format!("clear {}", name_of(my_uid()))]
         );
+        // A deletion that failed after the right PIN is never called a success.
         world.answers.lock().unwrap().insert("clear", 255);
-        let result = call(&client, "DeleteFace", &()).await;
-        assert!(
-            is_error(&result, "io.github.LinuxHello.Error.Unavailable"),
-            "{result:?}"
-        );
+        let (outcome, _) = on_prompt(&world, &client, "DeleteFace", Some(b"1234")).await;
+        assert_eq!(outcome, ("failure".to_string(), String::new()));
     });
 }
 
@@ -290,13 +294,17 @@ fn the_face_calls_without_the_helper_are_unavailable() {
     run(async {
         let world = world(false).await;
         let client = connect(&world.daemon).await;
-        for member in ["HasFace", "DeleteFace"] {
-            let result = call(&client, member, &()).await;
-            assert!(
-                is_error(&result, "io.github.LinuxHello.Error.Unavailable"),
-                "{member}: {result:?}"
-            );
-        }
+        let result = call(&client, "HasFace", &()).await;
+        assert!(
+            is_error(&result, "io.github.LinuxHello.Error.Unavailable"),
+            "{result:?}"
+        );
+        assert_eq!(
+            on_prompt(&world, &client, "DeleteFace", Some(b"1234"))
+                .await
+                .0,
+            ("failure".to_string(), String::new())
+        );
         assert_eq!(
             on_prompt(&world, &client, "TestFace", None).await.0,
             ("failure".to_string(), String::new())
@@ -385,6 +393,78 @@ fn a_wrong_pin_records_no_face() {
             "the helper was asked: {:?}",
             world.heard.lock().unwrap()
         );
+    });
+}
+
+#[test]
+fn deleting_the_face_asks_for_the_pin_first() {
+    run(async {
+        let world = world(true).await;
+        let client = connect(&world.daemon).await;
+        let id = prompt(&client, "delete").await;
+        let mut results = signals(&client, "Result").await;
+        call(&client, "DeleteFace", &(id.as_str(),))
+            .await
+            .expect("the call starts");
+        assert!(next_within(&mut results, 300).await.is_none(), "it waits");
+        assert!(world.heard.lock().unwrap().is_empty(), "nothing is deleted");
+        // The form of an older settings page, without a prompt, deletes nothing.
+        assert!(call(&client, "DeleteFace", &()).await.is_err());
+        assert!(world.heard.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_wrong_pin_deletes_nothing_and_counts() {
+    run(async {
+        let world = world(true).await;
+        let client = connect(&world.daemon).await;
+        // Three wrong PINs lock the PIN here, and then the right one deletes nothing either.
+        for (pin, result) in [
+            (b"0000", "failure"),
+            (b"0000", "failure"),
+            (b"0000", "locked-out"),
+            (b"1234", "locked-out"),
+        ] {
+            let (outcome, _) = on_prompt(&world, &client, "DeleteFace", Some(pin)).await;
+            assert_eq!(outcome.0, result);
+        }
+        assert!(world.heard.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_deletion_that_is_cancelled_after_the_pin_deletes_nothing() {
+    run(async {
+        let world = world(true).await;
+        let client = connect(&world.daemon).await;
+        let id = prompt(&client, "delete").await;
+        call(&client, "DeleteFace", &(id.as_str(),))
+            .await
+            .expect("the call starts");
+        call(&client, "ExpectPin", &(id.as_str(),))
+            .await
+            .expect("expect a PIN");
+        // Right1234 takes a moment for this PIN, and the page is closed meanwhile.
+        send_pin(&world.pin_socket, b"slow1234");
+        async_io::Timer::after(Duration::from_millis(100)).await;
+        call(&client, "ClosePrompt", &(id.as_str(),))
+            .await
+            .expect("closed");
+        async_io::Timer::after(Duration::from_millis(800)).await;
+        assert!(world.heard.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_deletion_on_a_prompt_that_is_not_the_callers_is_refused() {
+    run(async {
+        let world = world(true).await;
+        let (owner, other) = (connect(&world.daemon).await, connect(&world.daemon).await);
+        let id = prompt(&owner, "delete").await;
+        let result = call(&other, "DeleteFace", &(id.as_str(),)).await;
+        assert!(result.is_err(), "{result:?}");
+        assert!(world.heard.lock().unwrap().is_empty());
     });
 }
 

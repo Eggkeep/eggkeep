@@ -1756,24 +1756,31 @@ impl AgentService {
         Ok(())
     }
 
-    /// Deletes one of the caller's fingers; a finger that is not enrolled changes nothing. No PIN
-    /// is needed: removing a way in lets nobody in (ADR-0027, point 2).
+    /// Starts deleting one of the caller's fingers on a prompt the caller opened for itself: the Agent first
+    /// waits for the caller's PIN on the PIN socket and checks it, counted like any other, so that nobody at an
+    /// unlocked computer removes the owner's fingers through the Agent (ADR-0027, amendment of 2026-12-27; #787,
+    /// `deleting_a_finger_asks_for_the_pin_first`). A finger that is not enrolled changes nothing. Returns at once;
+    /// the end is `Result`. Without a PIN set it is `InvalidArgument`.
     async fn delete_fingerprint(
         &self,
+        prompt_id: &str,
         finger: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(), AgentError> {
-        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        self.tick(connection).await;
         if !FINGERS.contains(&finger) {
             return Err(to_bus(ApiError::InvalidArgument));
         }
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (fingerprints, username) = self.fingerprints_of(&caller)?;
-        fingerprints
-            .fprintd
-            .delete(&username, finger)
-            .await
-            .map_err(|_| to_bus(ApiError::Unavailable))
+        let finger = finger.to_string();
+        self.start_after_pin(caller, prompt_id, Action::FingerDeletion, move |start| {
+            // Who closed the page after typing the PIN has changed their mind.
+            !start.stop.is_cancelled()
+                && futures_lite::future::block_on(fingerprints.fprintd.delete(&username, &finger))
+                    .is_ok()
+        })
     }
 
     /// Returns whether the caller has at least one face model; only ever the caller's own
@@ -1792,21 +1799,23 @@ impl AgentService {
             .map_err(|_| to_bus(ApiError::Unavailable))
     }
 
-    /// Deletes every face model of the caller; a caller without one changes nothing. No PIN is
-    /// needed: removing a way in lets nobody in (ADR-0027, point 3,
-    /// `a_caller_deletes_only_its_own_face`).
+    /// Starts deleting every face model of the caller on a prompt the caller opened for itself, after the caller's
+    /// PIN as for [`Self::delete_fingerprint`] (`deleting_the_face_asks_for_the_pin_first`,
+    /// `a_caller_deletes_only_its_own_face`). A caller without a model changes nothing. Returns at once; the end is
+    /// `Result`.
     async fn delete_face(
         &self,
+        prompt_id: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(), AgentError> {
+        self.tick(connection).await;
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (faces, username) = self.faces_of(&caller)?;
-        faces
-            .helper
-            .clear(&username)
-            .await
-            .map_err(|_| to_bus(ApiError::Unavailable))
+        self.start_after_pin(caller, prompt_id, Action::FaceDeletion, move |start| {
+            !start.stop.is_cancelled()
+                && futures_lite::future::block_on(faces.helper.clear(&username)).is_ok()
+        })
     }
 
     /// Starts one recognition attempt for the caller's own face on a prompt the caller opened for

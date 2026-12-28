@@ -16,12 +16,12 @@
 //! The face sheet (#323, ADR-0027 point 3) works the same way: `refresh()` also asks `HasFace`;
 //! `enrolFace(pin)` runs `EnrolFace` on a prompt with the PIN on the PIN socket
 //! (`recording_a_face_sends_the_pin_only_over_the_pin_socket`), `testFace()` runs `TestFace` on a
-//! prompt with no PIN, and `deleteFace(pin)` calls `DeleteFace` after the PIN. How each ended is `faceResult`.
+//! prompt with no PIN, and `deleteFace(pin)` calls `DeleteFace` with it. How each ended is `faceResult`.
 //!
 //! The fingers (#323): `refresh()` also asks `ListFingerprints`; `enrolFinger(finger, pin)` runs
 //! `EnrolFingerprint` on a prompt with the PIN on the PIN socket and shows each `EnrolProgress` step
 //! in `fingerProgress` (`each_touch_of_a_finger_recording_reaches_the_page`);
-//! `deleteFinger(finger, pin)` calls `DeleteFingerprint` after the PIN. "I forgot my PIN" is `reset()`: `Reset` on a
+//! `deleteFinger(finger, pin)` calls `DeleteFingerprint` with it. "I forgot my PIN" is `reset()`: `Reset` on a
 //! prompt, which makes polkit ask the person for the account password (ADR-0003, ADR-0027 point 5);
 //! no PIN is sent (`a_reset_sends_no_pin`). So that the page can name what a reset takes away,
 //! `refresh()` also asks `ListPasskeyWebsites` (ADR-0027, amendment of 2026-12-22); a list that
@@ -466,34 +466,31 @@ pub(crate) async fn test_face_flow(
     .await
 }
 
-/// Runs `deletion` only after the caller's PIN was right ([`test_pin_flow`]). The Agent's own calls for deleting ask
-/// for no PIN, because removing a way in lets nobody in (ADR-0027, point 2); this keeps a stranger at an unlocked
-/// computer from removing it on the page.
+/// Deletes every face model of the caller: `DeleteFace` on a prompt, after the caller's PIN on the PIN socket, which
+/// the Agent checks (ADR-0027, amendment of 2026-12-27). `Ok(())` for `success`; otherwise as for [`pin_flow`]
+/// (`failure: not-recognised` for a wrong PIN; nothing is deleted then).
 ///
 /// # Errors
 ///
-/// As for [`pin_flow`] (`failure: not-recognised` for a wrong PIN; nothing is deleted then), or the error of `deletion`.
-pub(crate) async fn after_pin(
+/// As described; never the PIN.
+pub(crate) async fn delete_face_flow(
     connection: &Connection,
     socket: &Path,
     uid: u32,
     pin: Zeroizing<Vec<u8>>,
-    deletion: impl core::future::Future<Output = Result<(), String>>,
 ) -> Result<(), String> {
-    test_pin_flow(connection, socket, uid, pin).await?;
-    deletion.await
-}
-
-/// Deletes every face model of the caller.
-///
-/// # Errors
-///
-/// The Agent's error name, such as `Unavailable`.
-pub(crate) async fn delete_face(connection: &Connection) -> Result<(), String> {
-    call(connection, "DeleteFace", &())
-        .await
-        .map(|_| ())
-        .map_err(|e| error_name(&e))
+    let member = ("DeleteFace", None);
+    let pins = [pin];
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "face",
+        member,
+        &pins,
+        &mut |_, _, _| {},
+    )
+    .await
 }
 
 /// Records one of the caller's fingers: `EnrolFingerprint` on a prompt, with the caller's PIN on
@@ -524,16 +521,30 @@ pub(crate) async fn enrol_finger_flow(
     .await
 }
 
-/// Deletes one of the caller's fingers.
+/// Deletes one of the caller's fingers: `DeleteFingerprint` on a prompt, as [`delete_face_flow`].
 ///
 /// # Errors
 ///
-/// The Agent's error name, such as `InvalidArgument` or `Unavailable`.
-pub(crate) async fn delete_finger(connection: &Connection, finger: &str) -> Result<(), String> {
-    call(connection, "DeleteFingerprint", &(finger,))
-        .await
-        .map(|_| ())
-        .map_err(|e| error_name(&e))
+/// As described there, or `InvalidArgument` for a finger the Agent does not know.
+pub(crate) async fn delete_finger_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    finger: &str,
+    pin: Zeroizing<Vec<u8>>,
+) -> Result<(), String> {
+    let member = ("DeleteFingerprint", Some(finger));
+    let pins = [pin];
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "finger",
+        member,
+        &pins,
+        &mut |_, _, _| {},
+    )
+    .await
 }
 
 /// The reset after a forgotten PIN (ADR-0003, ADR-0027 point 5): `Reset` on a prompt; polkit asks
@@ -987,9 +998,7 @@ impl AgentSettings {
             "deleting",
             "deleted",
             move |connection, socket| {
-                Box::pin(async move {
-                    after_pin(connection, socket, my_uid(), pin, delete_face(connection)).await
-                })
+                Box::pin(async move { delete_face_flow(connection, socket, my_uid(), pin).await })
             },
         );
     }
@@ -1033,8 +1042,7 @@ impl AgentSettings {
             "deleted",
             move |connection, socket| {
                 Box::pin(async move {
-                    let deletion = delete_finger(connection, &finger);
-                    after_pin(connection, socket, my_uid(), pin, deletion).await
+                    delete_finger_flow(connection, socket, my_uid(), &finger, pin).await
                 })
             },
         );
