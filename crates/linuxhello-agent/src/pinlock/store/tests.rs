@@ -1,7 +1,7 @@
 //! Tests of the lockout file on temporary directories.
 
 use super::*;
-use crate::pinlock::EarlyEnd;
+use crate::pinlock::{EarlyEnd, Pause};
 use tempfile::TempDir;
 
 /// A directory with a file name in it and the uid that owns the directory.
@@ -186,4 +186,29 @@ fn a_failed_save_leaves_the_old_file_unchanged() {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     assert!(saved.is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn a_restart_does_not_give_the_early_end_of_a_pause_back() {
+    let dir = crate::private_tempdir();
+    let file = PinLockFile::new(
+        dir.path().join("lock.toml"),
+        rustix::process::getuid().as_raw(),
+    );
+    let mut lock = file.load(5, 60, 3600, 0).unwrap();
+    // Whoever never ended a pause has no word about it in the file, which an older Agent then still reads.
+    lock.record_failure(1001, 0);
+    file.save(&lock).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("lock.toml")).unwrap();
+    assert!(!text.contains("pause"), "{text}");
+    assert_eq!(lock.end_pause(1000, Pause::On, true), EarlyEnd::Possible);
+    assert!(lock.reserve_pause_try(1000));
+    file.save(&lock).unwrap();
+    let mut restarted = file.load(5, 60, 3600, 0).unwrap();
+    assert!(restarted.reserve_pause_try(1000));
+    assert!(restarted.reserve_pause_try(1000));
+    assert!(!restarted.reserve_pause_try(1000), "three in all");
+    file.save(&restarted).unwrap();
+    let mut restarted = file.load(5, 60, 3600, 0).unwrap();
+    assert_eq!(restarted.end_pause(1000, Pause::On, true), EarlyEnd::UsedUp);
 }

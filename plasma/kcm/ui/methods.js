@@ -78,7 +78,7 @@ function saveResultText(policyResult) {
     if (policyResult === "Unavailable" || policyResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
     if (policyResult === "InvalidPolicy") return "That change is not allowed by the policy; nothing was saved.";
     if (policyResult === "InvalidArgument") return "Set a PIN first: changing where each method works needs your PIN.";
-    if (policyResult.indexOf("failure") === 0) return "Linux Hello did not save that change: it would leave a way of signing in with no method, or your administrator does not allow it.";
+    if (policyResult.indexOf("failure") === 0) return "Linux Hello did not save that change, and does not know why. Nothing was changed.";
     return "The change was not saved (" + policyResult + ").";
 }
 

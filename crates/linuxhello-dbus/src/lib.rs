@@ -116,6 +116,9 @@ pub mod passkey_notice {
     pub const SECOND_PASSKEY: &str = "second-passkey";
     /// The website wants to make a new passkey, and does not ask for one the person has.
     pub const NEW_PASSKEY: &str = "new-passkey";
+    /// The request takes no PIN, because every PIN on this computer is paused for this person (P-36,
+    /// ADR-0024, amendment of 2026-12-28).
+    pub const PIN_PAUSED: &str = "pin-paused";
 }
 
 /// What `GetStatus` reports (ADR-0024): conditions with a code from a closed set, a severity and
@@ -172,6 +175,8 @@ pub mod status {
         PIN_LOCKED,
         PIN_LOCK_DAMAGED,
         PIN_FIRST,
+        PIN_PAUSED,
+        PIN_PAUSE_NEAR,
         TPM_LIMIT_LOW,
         TPM_CLEARED,
         PIN_EXPIRES_SOON,
@@ -205,6 +210,70 @@ pub mod status {
     /// The sentence of [`PIN_FIRST`].
     pub const PIN_FIRST_SENTENCE: &str =
         "This computer was started again. Type your PIN once. After that, your finger and your face work again.";
+
+    /// The code of a PIN that is paused for everybody on the computer, because the TPM has counted half
+    /// of the wrong tries it allows (ADR-0024, amendment of 2026-12-28).
+    pub const PIN_PAUSED: &str = "pin-paused";
+
+    /// The whole minutes of a pause of `seconds`, rounded up, at least 1.
+    fn pause_minutes(seconds: u64) -> u64 {
+        seconds.div_ceil(60).max(1)
+    }
+
+    /// The code of [`PIN_PAUSED`] on the bus: the base code, `: ` and the longest time until the pause
+    /// ends, in whole minutes, rounded up, at least 1.
+    #[must_use]
+    pub fn pin_paused_code(seconds: u64) -> String {
+        format!("{PIN_PAUSED}: {}", pause_minutes(seconds))
+    }
+
+    /// The minutes of a `pin-paused` code; `None` for any other code or parameter.
+    #[must_use]
+    pub fn minutes_of_pin_paused(code: &str) -> Option<u64> {
+        number_of(code, PIN_PAUSED)
+    }
+
+    /// The sentence of [`PIN_PAUSED`]. It names no user, and no finger and no face: right after a start
+    /// neither is a way in. That the account password ends the pause is added only for a person who may still
+    /// end it, which `password_ends_it` says (ADR-0027, amendment of 2026-12-28, second part).
+    #[must_use]
+    pub fn pin_paused_sentence(seconds: u64, password_ends_it: bool) -> String {
+        let minutes = pause_minutes(seconds);
+        let unit = if minutes == 1 { "minute" } else { "minutes" };
+        let way_out = if password_ends_it {
+            " To unlock it now, use your account password."
+        } else {
+            ""
+        };
+        format!(
+            "Your PIN is locked for your protection. Too many wrong PINs were typed on this computer. A few more could lock its security chip for a long time. You can use your PIN again in at most {minutes} {unit}.{way_out}"
+        )
+    }
+
+    /// The code of a computer on which every PIN will soon be paused: fewer wrong tries are left than one
+    /// person is allowed before their own lock (ADR-0024, amendment of 2026-12-28).
+    pub const PIN_PAUSE_NEAR: &str = "pin-pause-near";
+
+    /// The code of [`PIN_PAUSE_NEAR`] on the bus: the base code, `: ` and the wrong tries left, at least 1.
+    #[must_use]
+    pub fn pin_pause_near_code(tries: u32) -> String {
+        format!("{PIN_PAUSE_NEAR}: {}", tries.max(1))
+    }
+
+    /// The tries of a `pin-pause-near` code; `None` for any other code or parameter.
+    #[must_use]
+    pub fn tries_of_pin_pause_near(code: &str) -> Option<u64> {
+        number_of(code, PIN_PAUSE_NEAR)
+    }
+
+    /// The sentence of [`PIN_PAUSE_NEAR`].
+    #[must_use]
+    pub fn pin_pause_near_sentence(tries: u32) -> String {
+        format!(
+            "Many wrong PINs were typed on this computer. After {} more, every PIN on it is paused for a while.",
+            tries.max(1)
+        )
+    }
 
     /// The code of a TPM that locks after fewer wrong tries than the Agent's own limit needs: the
     /// Agent lowered its limit so that its own lockout comes first (ADR-0021).
@@ -250,16 +319,17 @@ pub mod status {
     /// is not a whole number of at least 1 written in decimal digits.
     #[must_use]
     pub fn days_of_pin_expires_soon(code: &str) -> Option<u64> {
-        match split_code(code) {
-            (PIN_EXPIRES_SOON, Some(days))
-                if !days.is_empty()
-                    && !days.starts_with('0')
-                    && days.bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                days.parse().ok()
-            }
-            _ => None,
-        }
+        number_of(code, PIN_EXPIRES_SOON)
+    }
+
+    /// The parameter of `code` when its base code is `base` and the parameter is a whole number of at
+    /// least 1 written in decimal digits.
+    fn number_of(code: &str, base: &str) -> Option<u64> {
+        let (found, number) = split_code(code);
+        let number = number.filter(|n| {
+            !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
+        })?;
+        (found == base).then(|| number.parse().ok()).flatten()
     }
 
     /// The sentence of [`PIN_EXPIRES_SOON`]: the whole days left, rounded up, at least 1.
@@ -978,6 +1048,53 @@ mod tests {
             assert_eq!(days_of_pin_expires_soon(odd), None, "{odd}");
         }
         assert_eq!(split_code("tpm-cleared"), ("tpm-cleared", None));
+    }
+
+    #[test]
+    fn pin_paused_carries_the_minutes_as_its_parameter() {
+        use super::status::{
+            minutes_of_pin_paused, pin_pause_near_code, pin_pause_near_sentence, pin_paused_code,
+            pin_paused_sentence, split_code, tries_of_pin_pause_near, CODES,
+        };
+        for (seconds, minutes) in [(0, 1), (60, 1), (61, 2), (7200, 120)] {
+            let code = pin_paused_code(seconds);
+            assert_eq!(code, format!("pin-paused: {minutes}"));
+            assert_eq!(minutes_of_pin_paused(&code), Some(minutes));
+            assert!(CODES.contains(&split_code(&code).0));
+            let unit = if minutes == 1 { "minute" } else { "minutes" };
+            assert!(pin_paused_sentence(seconds, false)
+                .ends_with(&format!("in at most {minutes} {unit}.")));
+        }
+        assert_eq!(pin_pause_near_code(3), "pin-pause-near: 3");
+        assert_eq!(tries_of_pin_pause_near(&pin_pause_near_code(0)), Some(1));
+        assert!(CODES.contains(&split_code(&pin_pause_near_code(3)).0));
+        assert!(pin_pause_near_sentence(3).contains("After 3 more"));
+        for odd in [
+            "pin-paused",
+            "pin-paused: 0",
+            "pin-paused: x",
+            "pin-pause-near: 3",
+        ] {
+            assert_eq!(minutes_of_pin_paused(odd), None, "{odd}");
+        }
+        assert_eq!(tries_of_pin_pause_near("pin-paused: 3"), None);
+    }
+
+    #[test]
+    fn a_paused_pin_names_no_other_way_in_and_nobody() {
+        // Right after a start only the account password is left (ADR-0029, amendment of 2026-12-28).
+        use super::status::{pin_pause_near_sentence, pin_paused_sentence};
+        for sentence in [pin_paused_sentence(7200, false), pin_pause_near_sentence(3)] {
+            for word in ["finger", "face", "user", "account"] {
+                assert!(!sentence.contains(word), "{sentence}");
+            }
+            assert!(sentence.contains("this computer"), "{sentence}");
+        }
+        // Whoever may still end the pause hears how, and nothing else changes.
+        assert_eq!(
+            pin_paused_sentence(7200, true),
+            pin_paused_sentence(7200, false) + " To unlock it now, use your account password."
+        );
     }
 
     #[test]

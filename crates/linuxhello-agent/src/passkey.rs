@@ -112,7 +112,7 @@ use crate::api::ApiError;
 use crate::audit::{Audit, Event};
 use crate::bus::ctap::{Answer, Cancel, Command, CtapBackend, Fields};
 use crate::credindex::{self, CredentialIndex, IndexError, Record};
-use crate::pinlock::service::{Attempt, PinLockService};
+use crate::pinlock::service::{Attempt, PauseTry, PinLockService};
 use crate::pinrecord::{now_unix, PinRecord, PinRecordStore};
 use crate::policy::schema::RpProvider;
 use crate::policy::Policy;
@@ -182,13 +182,26 @@ pub struct TypedPin {
     attempt: Attempt<Arc<PinLockService>>,
     /// When the PIN came, in seconds since the Unix epoch.
     at: u64,
+    /// The try it takes of a pause that the person ended with the account password (P-36), if there is a pause.
+    pause_try: Option<PauseTry>,
 }
 
 impl TypedPin {
     /// The stretched PIN `auth`, which came at time `at` and is counted in `attempt`.
     #[must_use]
     pub fn new(auth: Auth, attempt: Attempt<Arc<PinLockService>>, at: u64) -> Self {
-        Self { auth, attempt, at }
+        Self {
+            auth,
+            attempt,
+            at,
+            pause_try: None,
+        }
+    }
+
+    /// The same PIN, which also takes `pause_try` of an ended pause (#846).
+    #[must_use]
+    pub fn with_pause_try(self, pause_try: Option<PauseTry>) -> Self {
+        Self { pause_try, ..self }
     }
 
     /// Settles the try with what the TPM said: `Some(true)` for a right PIN, `Some(false)` for a
@@ -199,6 +212,10 @@ impl TypedPin {
             Some(true) => self.attempt.succeeded().is_ok(),
             Some(false) => {
                 let _ = self.attempt.failed(self.at);
+                // A right PIN, or none that was checked, gives this try back when it is dropped.
+                if let Some(pause_try) = self.pause_try {
+                    pause_try.failed();
+                }
                 false
             }
             None => false,

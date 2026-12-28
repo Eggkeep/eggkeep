@@ -146,6 +146,34 @@ impl TpmLimits {
         };
         Some(wait.max(1))
     }
+
+    /// The count at which the Agent pauses every PIN: half of the tries the TPM allows, rounded up
+    /// (ADR-0024, amendment of 2026-12-28).
+    fn pause_at(&self) -> u32 {
+        self.max_tries.div_ceil(2)
+    }
+
+    /// The longest time, in seconds and at least one, until no PIN is paused any more; `None` while
+    /// PINs are checked. The Agent pauses them, so that the second half of the TPM's tries stays in
+    /// reserve; the provider's own stop ([`TpmLimits::held_back_secs`]) stays behind it
+    /// (`the_pin_is_paused_at_half_of_the_tpms_tries_rounded_up`).
+    #[must_use]
+    pub fn paused_secs(&self) -> Option<u32> {
+        if self.counted < self.max_tries && self.counted >= self.pause_at() {
+            let above = self.counted - self.pause_at() + 1;
+            return Some(above.saturating_mul(self.interval_secs).max(1));
+        }
+        self.held_back_secs()
+    }
+
+    /// How many wrong tries are left before every PIN is paused; `None` when it is paused already.
+    #[must_use]
+    pub fn tries_before_pause(&self) -> Option<u32> {
+        match self.paused_secs() {
+            Some(_) => None,
+            None => Some(self.pause_at() - self.counted),
+        }
+    }
 }
 
 /// What the Agent asks.

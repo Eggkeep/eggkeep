@@ -17,6 +17,7 @@ use linuxhello_agent::passkey::TpmKeys;
 use linuxhello_agent::pinkdf::Params;
 use linuxhello_agent::pinlock::service::{Limits, PinLockService};
 use linuxhello_agent::pinlock::store::PinLockFile;
+use linuxhello_agent::pinlock::{EarlyEnd, Pause};
 use linuxhello_agent::pinrecord::{PinRecordStore, RecordError};
 use linuxhello_agent::pinsocket::PinTarget;
 use linuxhello_kpxc_bridge::wire::{encode_answer, Answer, Named, MAX_ANSWER};
@@ -1633,21 +1634,181 @@ fn the_largest_list_of_the_bridge_fits() {
 }
 
 #[test]
-fn near_the_tpms_limit_the_right_pin_is_told_how_long_it_waits() {
-    // P-36, #835: wrong PINs use up the TPM's tries but one. The provider then checks no PIN, also
-    // not the right one, and the Agent says for how long at most.
+fn a_paused_pin_is_never_sent_to_the_tpm() {
+    // P-36, #837: at half of the TPM's tries the Agent asks it about no PIN any more, neither a wrong
+    // one nor the right one, and says for how long at most. The TPM's count shows that it was not asked.
     let Some(s) = stack() else { return };
     s.verifier.enrol(1000, b"1234").unwrap();
-    assert_eq!(s.verifier.held_back_for(), None);
+    assert_eq!(s.verifier.held_back_for(1000), None);
     let client = TpmClient::new(&s.socket);
     let limits = client.limits().unwrap();
-    for _ in 1..limits.max_tries {
+    let half = limits.max_tries.div_ceil(2);
+    for _ in 0..half {
         assert_eq!(s.verifier.verify(1000, b"wrong"), Ok(false));
     }
-    assert_eq!(s.verifier.verify(1000, b"1234"), Err(VerifyError));
-    assert_eq!(client.limits().unwrap().counted, limits.max_tries - 1);
+    assert_eq!(client.limits().unwrap().counted, half);
+    for pin in [&b"wrong"[..], b"1234"] {
+        assert_eq!(s.verifier.verify(1000, pin), Err(VerifyError));
+        assert!(matches!(
+            s.verifier.change_pin(1000, pin, b"5678", 0),
+            Err(EnrolError::Tpm(_))
+        ));
+    }
+    assert_eq!(client.limits().unwrap().counted, half);
+    let wait = Some(limits.interval_secs.max(1));
+    assert_eq!(s.verifier.held_back_for(1000), wait);
+    assert_eq!(s.verifier.held_back_until_retry(1000), wait);
+}
+
+/// Has the software TPM allow 16 wrong tries and forget one in 1000 s: with its own few, half of them would be
+/// the provider's last try already. `None` without tpm2-tools, which `LH_REQUIRE_SWTPM=1` makes a failure.
+fn allow_sixteen_tries(s: &Stack) -> Option<()> {
+    let set = std::process::Command::new("tpm2_dictionarylockout")
+        .args(["-T", &s._soft.tcti(), "--setup-parameters"])
+        .args(["--max-tries=16", "--recovery-time=1000"])
+        .arg("--lockout-recovery-time=1000")
+        .status()
+        .is_ok_and(|status| status.success());
+    if !set {
+        assert!(
+            std::env::var_os("LH_REQUIRE_SWTPM").is_none(),
+            "tpm2_dictionarylockout is required and did not run"
+        );
+        eprintln!("SKIPPED: tpm2_dictionarylockout is not installed or refused");
+        return None;
+    }
+    assert_eq!(TpmClient::new(&s.socket).limits().unwrap().max_tries, 16);
+    Some(())
+}
+
+/// The stack with users 1000 and 1001, both with the PIN 1234, a PIN lock, and the TPM's count at half.
+fn paused() -> Option<(Stack, Arc<PinLockService>, TpmVerifier)> {
+    let s = stack()?;
+    allow_sixteen_tries(&s)?;
+    let limits = Limits {
+        max_attempts: 5,
+        lockout_secs: 60,
+        max_lockout_secs: 3600,
+    };
+    let file = PinLockFile::new(s.records.with_file_name("pause.toml"), me());
+    let lock = Arc::new(PinLockService::start(file, limits));
+    let verifier = TpmVerifier::new(PinRecordStore::new(&s.records, me()), &s.socket)
+        .with_params(Params::MINIMUM)
+        .with_pin_lock(Arc::clone(&lock));
+    for uid in [1000, 1001] {
+        verifier.enrol(uid, b"1234").unwrap();
+    }
+    for _ in 0..TpmClient::new(&s.socket)
+        .limits()
+        .unwrap()
+        .max_tries
+        .div_ceil(2)
+    {
+        assert_eq!(verifier.verify(1000, b"wrong"), Ok(false));
+    }
+    assert_eq!(verifier.verify(1000, b"1234"), Err(VerifyError));
+    Some((s, lock, verifier))
+}
+
+/// The TPM's count of wrong tries now.
+fn counted(s: &Stack) -> u32 {
+    TpmClient::new(&s.socket).limits().unwrap().counted
+}
+
+/// P-36, #843: see `docs/security/properties.md`.
+#[test]
+fn three_wrong_pins_after_the_early_end_pause_the_pin_again() {
+    let Some((s, lock, verifier)) = paused() else {
+        return;
+    };
+    let before = counted(&s);
+    let wait = verifier.held_back_for(1000);
+    assert!(wait.is_some());
     assert_eq!(
-        s.verifier.held_back_for(),
-        Some(limits.interval_secs.max(1))
+        lock.end_early(1000, 0, Pause::On, true),
+        Ok(EarlyEnd::Possible)
     );
+    assert_eq!(verifier.held_back_for(1000), None);
+    // The right PIN costs nothing, as often as it is typed.
+    for _ in 0..5 {
+        assert_eq!(verifier.verify(1000, b"1234"), Ok(true));
+        lock.record_pin_success(1000).unwrap();
+    }
+    verifier.change_pin(1000, b"1234", b"5678", 0).unwrap();
+    // A wrong one spends a try, in a sign-in and in a change of the PIN, whatever comes between.
+    assert_eq!(verifier.verify(1000, b"wrong"), Ok(false));
+    assert_eq!(
+        verifier.change_pin(1000, b"wrong", b"9999", 0),
+        Err(EnrolError::WrongPin)
+    );
+    assert_eq!(verifier.verify(1000, b"5678"), Ok(true));
+    assert_eq!(verifier.verify(1000, b"wrong"), Ok(false));
+    for pin in [&b"wrong"[..], b"5678"] {
+        assert_eq!(verifier.verify(1000, pin), Err(VerifyError));
+    }
+    assert_eq!(counted(&s), before + 3);
+    assert!(verifier.held_back_for(1000).is_some());
+    assert_eq!(
+        lock.end_early(1000, 0, Pause::On, true),
+        Ok(EarlyEnd::UsedUp)
+    );
+}
+
+/// P-36, #843: see `docs/security/properties.md`.
+#[test]
+fn one_user_cannot_use_up_the_reserve() {
+    let Some((s, lock, verifier)) = paused() else {
+        return;
+    };
+    let before = counted(&s);
+    lock.end_early(1000, 0, Pause::On, true).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..12 {
+            scope.spawn(|| verifier.verify(1000, b"wrong"));
+        }
+    });
+    let _ = verifier.verify(1000, b"wrong");
+    assert!(counted(&s) > before, "the tries reached the TPM");
+    assert!(counted(&s) <= before + 3, "{} {before}", counted(&s));
+}
+
+/// P-36, #843: see `docs/security/properties.md`.
+#[test]
+fn ending_a_pause_does_not_end_it_for_another_user() {
+    let Some((_s, lock, verifier)) = paused() else {
+        return;
+    };
+    lock.end_early(1000, 0, Pause::On, true).unwrap();
+    assert_eq!(verifier.verify(1000, b"1234"), Ok(true));
+    assert_eq!(verifier.verify(1001, b"1234"), Err(VerifyError));
+    assert_eq!(verifier.held_back_for(1000), None);
+    assert!(verifier.held_back_for(1001).is_some());
+}
+
+/// P-36, #843: see `docs/security/properties.md`.
+#[test]
+fn the_last_try_before_the_limit_is_kept_after_an_early_end() {
+    let Some((s, lock, verifier)) = paused() else {
+        return;
+    };
+    let limits = || TpmClient::new(&s.socket).limits().unwrap();
+    // One person after another uses up their three tries, until the provider stops.
+    for uid in 2000.. {
+        if limits().held_back_secs().is_some() {
+            break;
+        }
+        verifier.enrol(uid, b"1234").unwrap();
+        lock.end_early(uid, 0, Pause::On, true).unwrap();
+        for _ in 0..3 {
+            let _ = verifier.verify(uid, b"wrong");
+        }
+    }
+    let last = limits();
+    assert_eq!(last.counted, last.max_tries - 1);
+    lock.end_early(1000, 0, Pause::On, true).unwrap();
+    for pin in [&b"wrong"[..], b"1234"] {
+        assert_eq!(verifier.verify(1000, pin), Err(VerifyError));
+    }
+    assert_eq!(limits().counted, last.counted);
+    assert!(verifier.held_back_for(1000).is_some());
 }
