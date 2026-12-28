@@ -320,6 +320,11 @@ Rectangle {
                     words: "Your password still works. You can start over in System Settings, under Linux Hello, on the page PIN, but the passkeys kept in this computer are then lost."
                 }
                 Words { objectName: "pin-why"; text: setup.hasPin ? "" : "Your PIN always works, also when your finger or your face does not. It works on this computer only, so choose one that you use nowhere else." }
+                Column { // the answer on the website, or its address when the desktop cannot open it (#833)
+                    width: parent.width; spacing: 4; visible: !setup.hasPin
+                    Push { objectName: "why-pin"; text: "Why do I need a PIN?"; onClicked: setup.settings.openAnswer("why-pin") }
+                    Words { objectName: "why-pin-address"; text: setup.settings.answerAddress ? "Your browser could not be opened. The page is " + setup.settings.answerAddress : ""; wrapMode: Text.WrapAnywhere }
+                }
                 Todo { visible: !setup.hasPin; number: 1; words: "Type a PIN. " + Pin.rulesSentence(setup.settings.rulesJson) }
                 Secret { id: newPin; objectName: "new-pin"; visible: !setup.hasPin; placeholderText: "PIN"; onAccepted: again.forceActiveFocus() }
                 Todo { visible: !setup.hasPin; number: 2; words: "Type it again, so that a slip does not lock you out." }
