@@ -2244,3 +2244,171 @@ fn the_lock_screen_is_told_in_a_message_what_it_takes() {
     );
     assert!(shown("sudo").is_empty(), "the question says it there");
 }
+
+/// Runs the flow with the PAM argument `argument`; the code and how long it took.
+fn go_with(argument: &str, agent: &mut Script, person: &mut Person) -> (Code, Duration) {
+    let limits = Limits {
+        total: Duration::from_millis(400),
+        ..FAST
+    };
+    let mut socket = Socket {
+        accept: true,
+        ..Socket::default()
+    };
+    let start = Instant::now();
+    let code = run(
+        agent,
+        &mut socket,
+        person,
+        "p1",
+        1000,
+        argument,
+        &limits,
+        start,
+    );
+    (code, start.elapsed())
+}
+
+/// The lock screen's service for a reader, with these signals of the Agent.
+fn sensors(signals: impl Into<VecDeque<Option<Signal>>>) -> (Code, Duration, Script, Person) {
+    let mut agent = Script {
+        signals: signals.into(),
+        ..Script::default()
+    };
+    let mut person = Person::default();
+    let (code, took) = go_with("unlock:sensors", &mut agent, &mut person);
+    (code, took, agent, person)
+}
+
+#[test]
+fn a_finger_in_the_sensor_service_opens_without_a_question() {
+    let (code, took, agent, person) = sensors([
+        active(&["face", "fingerprint"]),
+        active(&["fingerprint"]),
+        result("success", "", 0),
+    ]);
+    assert_eq!(code, Code::Success);
+    assert!(took < Duration::from_millis(300), "{took:?}");
+    assert_eq!(
+        agent.calls,
+        [
+            "OpenPrompt(p1,1000)",
+            "Subscribe(p1)",
+            "Authenticate(p1,unlock:sensors)",
+            "ClosePrompt(p1)"
+        ]
+    );
+    // Not even the conditions are asked for: the other service shows them.
+    assert!(agent.asked_status.is_empty());
+    assert!(person.asked.is_empty() && person.shown.is_empty());
+}
+
+#[test]
+fn the_sensor_service_gives_the_reader_back_after_two_minutes() {
+    assert_eq!(Limits::DEFAULT.total, Duration::from_secs(120));
+    let (code, _, agent, _) = sensors([active(&["fingerprint"]), None]);
+    assert_eq!(code, Code::Denied);
+    assert_eq!(agent.calls.last().unwrap(), "ClosePrompt(p1)");
+}
+
+#[test]
+fn time_that_ran_out_is_not_unavailable() {
+    for signals in [
+        vec![active(&["fingerprint"]), None],
+        vec![active(&["fingerprint"]), result("failure", "timeout", 0)],
+        // The Agent said nothing at all in time.
+        vec![None],
+    ] {
+        assert_eq!(sensors(signals.clone()).0, Code::Denied, "{signals:?}");
+    }
+}
+
+#[test]
+fn no_finger_and_no_face_is_unavailable_at_once() {
+    for signals in [
+        vec![result("failure", "", 0)],
+        vec![active(&[]), result("failure", "", 0)],
+        vec![Some(Signal::Closed)],
+    ] {
+        let (code, took, agent, person) = sensors(signals.clone());
+        assert_eq!(code, Code::Unavailable, "{signals:?}");
+        assert!(took < Duration::from_millis(300), "{took:?}");
+        assert_eq!(agent.calls.last().unwrap(), "ClosePrompt(p1)");
+        assert!(person.shown.is_empty());
+    }
+}
+
+#[test]
+fn a_sensor_service_whose_methods_have_all_ended_waits_and_is_denied() {
+    let (code, took, agent, _) =
+        sensors([active(&["face"]), result("failure", "not-recognised", 0)]);
+    assert_eq!(code, Code::Denied);
+    assert!(took >= Duration::from_millis(400), "{took:?}");
+    assert_eq!(agent.calls.last().unwrap(), "ClosePrompt(p1)");
+}
+
+#[test]
+fn an_agent_that_leaves_the_sensor_service_is_unavailable() {
+    let (code, ..) = sensors([active(&["fingerprint"]), Some(Signal::AgentLeft)]);
+    assert_eq!(code, Code::Unavailable);
+    for refused in ["OpenPrompt", "Subscribe", "Authenticate"] {
+        let mut agent = Script {
+            refuse: vec![refused],
+            ..Script::default()
+        };
+        let mut person = Person::default();
+        let (code, _) = go_with("unlock:sensors", &mut agent, &mut person);
+        assert_eq!(code, Code::Unavailable, "{refused}");
+        assert!(person.shown.is_empty());
+    }
+}
+
+#[test]
+fn the_password_service_asks_for_the_pin_and_names_no_sensor() {
+    let mut agent = Script {
+        signals: [active(&["pin"]), result("success", "", 0)].into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("2468")].into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("unlock:pin", &mut agent, &mut person);
+    assert_eq!(code, Code::Success);
+    assert!(agent
+        .calls
+        .contains(&"Authenticate(p1,unlock:pin)".to_string()));
+    // The conditions belong to the context, not to its part.
+    assert_eq!(agent.asked_status[0], "p1,unlock");
+    assert_eq!(
+        person.shown,
+        ["info: Type your PIN and press Enter. To use your password instead, type: password"]
+    );
+}
+
+#[test]
+fn an_empty_answer_beside_the_sensor_service_asks_again_at_once() {
+    let run_with = |answers: [Option<&'static str>; 2]| {
+        let mut agent = Script {
+            signals: [active(&["pin"]), None].into(),
+            ..Script::default()
+        };
+        if answers[1] == Some("2468") {
+            agent.signals.push_back(result("success", "", 0));
+        }
+        let mut person = Person {
+            answers: answers.into(),
+            ..Person::default()
+        };
+        let (code, _) = go_with("unlock:pin", &mut agent, &mut person);
+        (code, person.asked)
+    };
+    let (code, asked) = run_with([Some(""), Some("2468")]);
+    assert_eq!((code, asked.len()), (Code::Success, 2));
+    assert_eq!(
+        asked[1],
+        "PIN (or press Enter again to use your password): "
+    );
+    let (code, asked) = run_with([Some(""), Some("")]);
+    assert_eq!((code, asked.len()), (Code::Unavailable, 2));
+}

@@ -689,3 +689,110 @@ fn an_attempt_that_cannot_start_says_why_in_the_journal() {
         Some("attempt ended Failure (reason None, retry after 0 s)")
     );
 }
+
+/// The kinds that `methods_of_part` leaves of all three methods.
+fn kinds_of(part: SignInPart, factors: u32) -> Vec<AuthMethod> {
+    let all = [AuthMethod::Pin, AuthMethod::Face, AuthMethod::Fingerprint]
+        .map(|kind| fake(kind, Script::UntilCancelled).0);
+    methods_of_part(part, factors, all.into())
+        .iter()
+        .map(|method| method.kind())
+        .collect()
+}
+
+#[test]
+fn the_password_service_starts_no_sensor_when_the_other_one_does() {
+    assert_eq!(kinds_of(SignInPart::Pin, 1), [AuthMethod::Pin]);
+    assert_eq!(kinds_of(SignInPart::Whole, 1).len(), 3);
+}
+
+#[test]
+fn the_sensor_service_never_takes_a_pin() {
+    assert_eq!(
+        kinds_of(SignInPart::Sensors, 1),
+        [AuthMethod::Face, AuthMethod::Fingerprint]
+    );
+}
+
+#[test]
+fn two_factors_stay_in_one_sign_in() {
+    for factors in [2, 3] {
+        assert_eq!(kinds_of(SignInPart::Pin, factors).len(), 3);
+        assert!(kinds_of(SignInPart::Sensors, factors).is_empty());
+    }
+}
+
+/// A sensor that misses `misses` times and then matches, and counts its starts.
+struct Misses {
+    kind: AuthMethod,
+    misses: usize,
+    starts: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Method for Misses {
+    fn kind(&self) -> AuthMethod {
+        self.kind
+    }
+
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn run(&mut self, _cancel: &Cancel) -> MethodEnd {
+        if self.starts.fetch_add(1, Ordering::SeqCst) < self.misses {
+            MethodEnd::Failure(PromptReason::NotRecognised)
+        } else {
+            MethodEnd::Success
+        }
+    }
+}
+
+/// Runs the lock screen's sensor part with one sensor that misses `misses` times; the result and how
+/// often the sensor started.
+fn sensors_with(kind: AuthMethod, misses: usize) -> (PromptResult, usize) {
+    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let sensor = Misses {
+        kind,
+        misses,
+        starts: Arc::clone(&starts),
+    };
+    let methods = methods_of_part(SignInPart::Sensors, 1, vec![Box::new(sensor)]);
+    let mut seen = Recorder::default();
+    let outcome = Orchestrator::run(
+        &rule(),
+        methods,
+        &mut seen,
+        Duration::from_secs(5),
+        &Cancel::default(),
+    );
+    (outcome.result, starts.load(Ordering::SeqCst))
+}
+
+#[test]
+fn a_miss_in_the_sensor_service_waits_for_the_next_touch() {
+    assert_eq!(
+        sensors_with(AuthMethod::Fingerprint, 2),
+        (PromptResult::Success, 3)
+    );
+}
+
+#[test]
+fn the_face_is_looked_at_once() {
+    assert_eq!(
+        sensors_with(AuthMethod::Face, 1),
+        (PromptResult::Failure, 1)
+    );
+}
+
+#[test]
+fn a_reader_that_rests_after_a_miss_stops_when_it_is_told_to() {
+    let sensor = Misses {
+        kind: AuthMethod::Fingerprint,
+        misses: usize::MAX,
+        starts: Arc::default(),
+    };
+    let mut methods = methods_of_part(SignInPart::Sensors, 1, vec![Box::new(sensor)]);
+    let stop = Cancel::default();
+    stop.cancel();
+    assert_eq!(methods[0].run(&stop), MethodEnd::Cancelled);
+}

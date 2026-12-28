@@ -803,8 +803,78 @@ pub fn is_password_word(typed: &str) -> bool {
     typed.trim().eq_ignore_ascii_case(PASSWORD_WORD)
 }
 
+/// Which part of a sign-in a caller of `Authenticate` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInPart {
+    /// Every method the policy allows: the argument is the context alone.
+    Whole,
+    /// The PIN, for the lock screen's service behind the password field: `unlock:pin`.
+    Pin,
+    /// The finger and the face, for the lock screen's service for a reader: `unlock:sensors`.
+    Sensors,
+}
+
+/// What the argument `context` of `Authenticate` asks for: a policy context, and for the lock screen
+/// which part of the sign-in. KDE's lock screen asks two PAM services at the same time, and Linux Hello
+/// answers in both (ADR-0023, amendment of 2026-12-28).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignIn<'a> {
+    /// The policy context, one of [`status::CONTEXTS`].
+    pub context: &'a str,
+    /// The part.
+    pub part: SignInPart,
+}
+
+impl<'a> SignIn<'a> {
+    /// Reads `argument`; `None` for a context that is none of the four and for a part that the context
+    /// does not have (`only_the_lock_screen_has_parts`).
+    #[must_use]
+    pub fn parse(argument: &'a str) -> Option<Self> {
+        let (context, part) = match argument.split_once(':') {
+            None => (argument, SignInPart::Whole),
+            Some((context @ "unlock", "pin")) => (context, SignInPart::Pin),
+            Some((context @ "unlock", "sensors")) => (context, SignInPart::Sensors),
+            Some(_) => return None,
+        };
+        status::CONTEXTS
+            .contains(&context)
+            .then_some(Self { context, part })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_lock_screen_has_parts() {
+        use super::{status::CONTEXTS, SignIn, SignInPart};
+        for context in CONTEXTS {
+            let part = SignInPart::Whole;
+            assert_eq!(SignIn::parse(context), Some(SignIn { context, part }));
+        }
+        let part = |argument| SignIn::parse(argument).map(|asked| (asked.context, asked.part));
+        assert_eq!(part("unlock:pin"), Some(("unlock", SignInPart::Pin)));
+        assert_eq!(
+            part("unlock:sensors"),
+            Some(("unlock", SignInPart::Sensors))
+        );
+        for refused in [
+            "",
+            ":",
+            ":pin",
+            "sudo:pin",
+            "login:sensors",
+            "session:pin",
+            "unlock:",
+            "unlock:face",
+            "unlock:pin:pin",
+            "unlock:PIN",
+            "unlock :pin",
+            "Unlock",
+        ] {
+            assert_eq!(part(refused), None, "{refused:?}");
+        }
+    }
+
     #[test]
     fn error_names_are_a_closed_set_without_duplicates() {
         let mut names: Vec<&str> = ERRORS.to_vec();

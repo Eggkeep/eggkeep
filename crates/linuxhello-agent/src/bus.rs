@@ -22,8 +22,9 @@
 
 use futures_lite::StreamExt;
 use linuxhello_dbus::{
-    ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, AGENT_BUS_NAME, AGENT_INTERFACE,
-    AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
+    ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, SignInPart, AGENT_BUS_NAME,
+    AGENT_INTERFACE, AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION,
+    SIGNAL_CTAP_STATUS,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -49,7 +50,7 @@ use crate::methods::pin::enrol::{
     run_change, run_check, run_set, run_set_passkey_file, CheckJob, Job, PasskeyFiles, PinEnrolment,
 };
 use crate::methods::pin::{opens_window, pause_of, KeyProbe, PinInbox, PinVerifier};
-use crate::orchestrator::{Cancel, Method, MethodEnd, Orchestrator, Reporter};
+use crate::orchestrator::{methods_of_part, Cancel, Method, MethodEnd, Orchestrator, Reporter};
 use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
 use crate::passkey::NoGesture;
 use crate::passkeylist::{Listed, Locks};
@@ -1522,7 +1523,7 @@ impl AgentService {
     }
 
     /// Starts the authentication of a prompt for a context: the Agent runs the methods the
-    /// context allows and reports by the signals and `GetState`. Returns at once.
+    /// context allows, or for the lock screen a part of them (`unlock:pin`, `unlock:sensors`), and reports by the signals and `GetState`. Returns at once.
     async fn authenticate(
         &self,
         prompt_id: &str,
@@ -1539,6 +1540,8 @@ impl AgentService {
             .api()
             .begin_authentication(caller, prompt_id, context)
             .map_err(to_bus)?;
+        // From here on the policy context alone; the part only chooses among the methods.
+        let context = start.context.as_str();
         let notes = self
             .api()
             .started_notes(start.opener_uid, &start.prompt, context);
@@ -1558,8 +1561,17 @@ impl AgentService {
             opener: start.opener_uid,
             prompt: start.prompt.clone(),
         };
-        let methods = (self.methods)(start.subject, &target, context);
-        let deadline = self.auth_deadline;
+        let methods = methods_of_part(
+            start.part,
+            start.rule.factors,
+            (self.methods)(start.subject, &target, context),
+        );
+        let deadline = match start.part {
+            // The lock screen's service for a reader waits two minutes for a touch, and then the reader is
+            // free again (ADR-0023, amendment of 2026-12-28, point 3).
+            SignInPart::Sensors => self.auth_deadline * 2,
+            SignInPart::Whole | SignInPart::Pin => self.auth_deadline,
+        };
         let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
         // Asked on the job's thread, never here: logind may be slow.
         let seat_check = needs_local_seat(context)

@@ -1,10 +1,13 @@
 # shellcheck shell=bash
 # The PAM files of the Plasma lock screen for scripts/prototype/install.sh --lock-screen and
 # uninstall.sh, which source this file (#327). KDE's lock screen asks three PAM services at once:
-# "kde" (the password), "kde-fingerprint" and, from Plasma 6.8, "kde-face". Linux Hello goes into
-# "kde", where the Agent runs the PIN, the fingerprint and the face together; the other two are
-# given a stack that answers "unavailable" (crates/pam-linuxhello/pam.d/kde-unavailable), so that
-# KDE's own pam_fprintd and face module do not take the reader or the camera from the Agent.
+# "kde" (the password), "kde-fingerprint" and, from Plasma 6.8, "kde-face". Where Plasma has
+# "kde-fingerprint" (Plasma 6), Linux Hello asks for the PIN in "kde" and waits for the finger and the
+# face in "kde-fingerprint" (crates/pam-linuxhello/pam.d/kde-sensors), whose success opens the screen
+# without Enter (ADR-0023, amendment of 2026-12-28; #789). Elsewhere the Agent runs all three in "kde".
+# A service that Linux Hello does not use is given a stack that answers "unavailable"
+# (crates/pam-linuxhello/pam.d/kde-unavailable), so that KDE's own pam_fprintd and face module do not
+# take the reader or the camera from the Agent.
 #
 # Where the files live can be changed for tests (scripts/ci/test-prototype-lock-screen.sh):
 #   LH_PAM_ETC     the administrator's PAM files (/etc/pam.d), which take the place of
@@ -21,7 +24,7 @@ LH_KSL_GREETER=${LH_KSL_GREETER:-/usr/lib/*/libexec/kscreenlocker_greet}
 LH_SUDO=${LH_SUDO-sudo}
 LH_XDG=${LH_XDG:-/etc/xdg}
 LH_PAM_MARK="# linux-hello prototype"
-# The services of KDE's lock screen that would claim the reader or the camera.
+# The services of KDE's lock screen whose own files would claim the reader or the camera.
 LH_KDE_BLOCKED=(kde-fingerprint kde-face)
 
 # Runs a command as root, or as it is when LH_SUDO is empty.
@@ -44,17 +47,31 @@ lock_screen_prepare_kde() {
   echo "   copied $from to $etc"
 }
 
-# Installs the "unavailable" stack (the file $1) as each service of LH_KDE_BLOCKED, keeping a file
-# the administrator had there as <file>.linuxhello-orig.
-lock_screen_block_kde_services() {
-  local source=$1 service file
+# Whether KDE's lock screen has a service of its own for a reader: Plasma 6 ships its file, Plasma 5
+# neither has the file nor asks the service.
+lock_screen_has_sensor_service() { [[ -f "$LH_PAM_VENDOR/kde-fingerprint" ]]; }
+
+# The context of the Linux Hello line in "kde": the PIN alone where the sensors have their own service.
+lock_screen_context() { if lock_screen_has_sensor_service; then echo unlock:pin; else echo unlock; fi; }
+
+# Installs each service of LH_KDE_BLOCKED, keeping a file the administrator had there as
+# <file>.linuxhello-orig: the stack that waits for a finger or the face (the file $2) as
+# kde-fingerprint where the lock screen has that service, and the "unavailable" stack (the file $1)
+# otherwise.
+lock_screen_install_kde_services() {
+  local source says service file
   for service in "${LH_KDE_BLOCKED[@]}"; do
     file=$LH_PAM_ETC/$service
     if [[ -f "$file" ]] && ! grep -qF "$LH_PAM_MARK" "$file" && [[ ! -f "$file.linuxhello-orig" ]]; then
       lh_root cp -p "$file" "$file.linuxhello-orig"
     fi
+    if [[ $service == kde-fingerprint ]] && lock_screen_has_sensor_service; then
+      source=$2; says="a finger or the face opens the lock screen without Enter"
+    else
+      source=$1; says="answers \"unavailable\", so only the Agent uses the reader and the camera"
+    fi
     lh_root install -m644 "$source" "$file"
-    echo "   $file: answers \"unavailable\", so only the Agent uses the reader and the camera"
+    echo "   $file: $says"
   done
 }
 
@@ -128,7 +145,7 @@ lock_screen_hide_prompt() {
   rm -f "$tmp"
 }
 
-# Undoes lock_screen_show_prompt, lock_screen_block_kde_services and lock_screen_prepare_kde. Run it after the Linux Hello
+# Undoes lock_screen_show_prompt, lock_screen_install_kde_services and lock_screen_prepare_kde. Run it after the Linux Hello
 # line is gone from the "kde" file: a copy is removed only when it equals its source again, so
 # that a change the administrator made to it is kept.
 lock_screen_uninstall() {

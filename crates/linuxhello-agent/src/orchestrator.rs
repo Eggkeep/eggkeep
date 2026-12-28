@@ -29,7 +29,9 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use linuxhello_dbus::{AuthMethod, MethodOutcome, PromptReason, PromptResult, PromptState};
+use linuxhello_dbus::{
+    AuthMethod, MethodOutcome, PromptReason, PromptResult, PromptState, SignInPart,
+};
 
 use crate::policy::MethodRule;
 use crate::state::{Outcome, Update};
@@ -89,6 +91,71 @@ pub trait Method: Send {
     fn run_ready(&mut self, cancel: &Cancel, ready: &dyn Fn()) -> MethodEnd {
         ready();
         self.run(cancel)
+    }
+}
+
+/// How long the reader rests after a miss before it is asked again.
+const MISS_PAUSE: Duration = Duration::from_millis(250);
+
+/// A method that starts again after a miss, until it matches, cannot run or is told to stop.
+struct UntilItMatches(Box<dyn Method>);
+
+impl Method for UntilItMatches {
+    fn kind(&self) -> AuthMethod {
+        self.0.kind()
+    }
+
+    fn available(&self) -> bool {
+        self.0.available()
+    }
+
+    fn run(&mut self, cancel: &Cancel) -> MethodEnd {
+        loop {
+            let end = self.0.run(cancel);
+            if !matches!(end, MethodEnd::Failure(_)) {
+                return end;
+            }
+            let rested = Instant::now() + MISS_PAUSE;
+            while Instant::now() < rested {
+                if cancel.is_cancelled() {
+                    return MethodEnd::Cancelled;
+                }
+                std::thread::sleep(STOP_POLL);
+            }
+        }
+    }
+}
+
+/// The methods of `methods` that run when a caller asks for `part` of a sign-in that needs `factors`
+/// methods (ADR-0023, amendment of 2026-12-28).
+///
+/// KDE's lock screen asks two PAM services at the same time. In the one behind the password field only
+/// the PIN runs, so that the reader and the camera are left to the other one
+/// (`the_password_service_starts_no_sensor_when_the_other_one_does`). In the one for a reader the
+/// finger and the face run, and never the PIN (`the_sensor_service_never_takes_a_pin`). KDE starts that
+/// service again only after a try in the other one failed, so a finger that missed may touch again
+/// (`a_miss_in_the_sensor_service_waits_for_the_next_touch`); the camera looks once
+/// (`the_face_is_looked_at_once`). More than one factor has to come together in one attempt: then the
+/// part with the PIN runs everything, and the other nothing (`two_factors_stay_in_one_sign_in`).
+pub fn methods_of_part(
+    part: SignInPart,
+    factors: u32,
+    methods: Vec<Box<dyn Method>>,
+) -> Vec<Box<dyn Method>> {
+    let is_pin = |method: &dyn Method| method.kind() == AuthMethod::Pin;
+    match part {
+        SignInPart::Whole => methods,
+        SignInPart::Pin if factors > 1 => methods,
+        SignInPart::Sensors if factors > 1 => Vec::new(),
+        SignInPart::Pin => methods.into_iter().filter(|m| is_pin(&**m)).collect(),
+        SignInPart::Sensors => methods
+            .into_iter()
+            .filter(|m| !is_pin(&**m))
+            .map(|m| match m.kind() {
+                AuthMethod::Fingerprint => Box::new(UntilItMatches(m)) as Box<dyn Method>,
+                _ => m,
+            })
+            .collect(),
     }
 }
 

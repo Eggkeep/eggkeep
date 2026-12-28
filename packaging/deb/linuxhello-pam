@@ -6,12 +6,13 @@
 #   linuxhello-pam enable sudo|unlock|login|sddm ...   add Linux Hello (once per file)
 #   linuxhello-pam disable sudo|unlock|login|sddm ...  remove it
 #   linuxhello-pam disable --all                       remove it from every file that has it
-#   linuxhello-pam complete                            add it to "sudo -i" where sudo has it already
+#   linuxhello-pam complete                            bring what an earlier version turned on up to date
 #   linuxhello-pam status                              show which files have it
 #
 # The contexts are the ones the Agent knows (ADR-0023): sudo is /etc/pam.d/sudo and,
 # where there is one, /etc/pam.d/sudo-i, which "sudo -i" uses; unlock is the
-# Plasma lock screen's /etc/pam.d/kde; login is the text console's /etc/pam.d/login, which greetd's
+# Plasma lock screen's /etc/pam.d/kde and, on Plasma 6, /etc/pam.d/kde-fingerprint, where a finger or
+# the face opens the screen without Enter; login is the text console's /etc/pam.d/login, which greetd's
 # PAM file includes on Ubuntu; sddm is SDDM's /etc/pam.d/sddm, which uses the Agent's context login.
 #
 # The line goes directly before "@include common-auth" (pam-insert.awk), so /etc/nologin and the
@@ -65,6 +66,12 @@ more_files() {
 # Whether file $1 has the line of this command.
 has_line() { [[ -f $1 ]] && grep -qF "$MARK" "$1"; }
 
+# Whether the lock screen has Linux Hello in "kde" alone although it has a service for the reader: it was
+# turned on by a version that did not use that service, or before an upgrade to Plasma 6 (#789).
+unlock_needs_enter() {
+  lock_screen_has_sensor_service && has_line "$PAMDIR/kde" && ! grep -qF "context=$(lock_screen_context) $MARK" "$PAMDIR/kde"
+}
+
 # Whether sudo has Linux Hello and "sudo -i" does not: it was turned on by a version that did not know
 # the second file.
 sudo_is_half_on() { [[ -f $PAMDIR/sudo-i ]] && has_line "$PAMDIR/sudo" && ! has_line "$PAMDIR/sudo-i"; }
@@ -92,7 +99,11 @@ enable_file() {
     lock_screen_prepare_kde || die "no PAM service kde: is Plasma's lock screen installed?"
   fi
   [[ -f $file ]] || die "$file not found: is the program that uses it installed?"
-  if [[ $1 == sddm ]]; then line=$(sddm_lines); else line=$(hello_line "$1"); fi
+  case "$1" in
+    sddm) line=$(sddm_lines) ;;
+    unlock) line=$(hello_line "$(lock_screen_context)") ;;
+    *) line=$(hello_line "$1") ;;
+  esac
   tmp=$(mktemp "$file.XXXXXX")
   awk -v mark="$MARK" -f "$SHARE/pam-insert.awk" -v line="$line" "$file" > "$tmp" || status=$?
   if [[ $status -ne 0 ]]; then
@@ -103,7 +114,7 @@ enable_file() {
   [[ -f $file.linuxhello-orig ]] || cp -p "$file" "$file.linuxhello-orig"
   replace "$file" "$tmp"
   if [[ $1 == unlock ]]; then
-    lock_screen_block_kde_services "$SHARE/kde-unavailable"
+    lock_screen_install_kde_services "$SHARE/kde-unavailable" "$SHARE/kde-sensors"
     lock_screen_show_prompt
   fi
 }
@@ -145,6 +156,7 @@ case "$command" in
     ;;
   complete)
     if sudo_is_half_on; then enable_file sudo "$PAMDIR/sudo-i"; fi
+    if unlock_needs_enter; then enable_file unlock "$PAMDIR/kde"; fi
     ;;
   status)
     for context in sudo unlock login sddm; do
