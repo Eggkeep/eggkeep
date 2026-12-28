@@ -169,6 +169,80 @@ fn a_notification_the_service_refuses_is_a_failure() {
     assert_eq!(run(&host, &mut shown), 1);
 }
 
+/// What `told` shows at an unlock at which the Agent reports `codes`; `refuse` as in [`Shown`].
+fn at_an_unlock(told: &mut Told, codes: &[&str], refuse: bool) -> Vec<String> {
+    let host = Scripted(Some(
+        codes.iter().map(|c| reported(c, "warning", "x")).collect(),
+    ));
+    let mut shown = Shown {
+        refuse,
+        ..Shown::default()
+    };
+    told.after_an_unlock(&host, &mut shown);
+    shown.notes.into_iter().map(|n| n.summary).collect()
+}
+
+const MANY: &str = "Many wrong PINs on this computer";
+const TOO_MANY: &str = "Too many wrong PINs on this computer";
+
+#[test]
+fn an_unlock_says_once_that_the_pin_is_paused() {
+    let mut told = Told::default();
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 45"], false),
+        [TOO_MANY]
+    );
+    assert!(at_an_unlock(&mut told, &["pin-paused: 30"], false).is_empty());
+    // Back to normal in between: the next pause is news.
+    assert!(at_an_unlock(&mut told, &[], false).is_empty());
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 45"], false),
+        [TOO_MANY]
+    );
+}
+
+#[test]
+fn a_pause_that_follows_a_warning_is_said_too() {
+    let mut told = Told::default();
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-pause-near: 2"], false),
+        [MANY]
+    );
+    assert!(at_an_unlock(&mut told, &["pin-pause-near: 1"], false).is_empty());
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 45"], false),
+        [TOO_MANY]
+    );
+}
+
+#[test]
+fn a_falling_count_is_not_said_again() {
+    let mut told = Told::default();
+    at_an_unlock(&mut told, &["pin-paused: 45"], false);
+    assert!(at_an_unlock(&mut told, &["pin-pause-near: 1"], false).is_empty());
+}
+
+#[test]
+fn an_unlock_says_nothing_about_an_expiring_pin() {
+    let mut told = Told::default();
+    let codes = ["pin-expires-soon: 5", "pin-expired", "tpm-cleared"];
+    assert!(at_an_unlock(&mut told, &codes, false).is_empty());
+    let codes = ["pin-expired", "pin-paused: 45"];
+    assert_eq!(at_an_unlock(&mut told, &codes, false), [TOO_MANY]);
+}
+
+#[test]
+fn a_warning_the_desktop_did_not_take_is_said_at_the_next_unlock() {
+    let mut told = Told::default();
+    at_an_unlock(&mut told, &["pin-paused: 45"], true);
+    // An Agent that does not answer changes nothing either.
+    told.after_an_unlock(&Scripted(None), &mut Shown::default());
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 44"], false),
+        [TOO_MANY]
+    );
+}
+
 /// The `(app, summary, body, urgency)` of each `Notify` the fake received.
 type Received = std::sync::Arc<std::sync::Mutex<Vec<(String, String, String, u8)>>>;
 
@@ -198,8 +272,8 @@ impl FakeService {
     }
 }
 
-#[test]
-fn the_session_notifier_calls_the_desktops_notification_service() {
+/// Starts a message bus of its own for one test; returns it with its address.
+fn test_bus() -> (std::process::Child, String) {
     use std::io::{BufRead, BufReader};
     let mut daemon = std::process::Command::new("dbus-daemon")
         .args(["--session", "--nofork", "--print-address=1"])
@@ -210,7 +284,12 @@ fn the_session_notifier_calls_the_desktops_notification_service() {
     BufReader::new(daemon.stdout.take().unwrap())
         .read_line(&mut address)
         .unwrap();
-    let address = address.trim().to_string();
+    (daemon, address.trim().to_string())
+}
+
+#[test]
+fn the_session_notifier_calls_the_desktops_notification_service() {
+    let (mut daemon, address) = test_bus();
     let seen: Received = std::sync::Arc::default();
     let _service = futures_lite::future::block_on(
         zbus::connection::Builder::address(address.as_str())
@@ -240,5 +319,49 @@ fn the_session_notifier_calls_the_desktops_notification_service() {
             note.body.clone(),
             2
         )]
+    );
+}
+
+/// Sends the screen locker's signal that the screen is `locked`, from `connection`.
+fn tell_the_lock(connection: &Connection, locked: bool) {
+    futures_lite::future::block_on(connection.emit_signal(
+        None::<&str>,
+        "/org/freedesktop/ScreenSaver",
+        "org.freedesktop.ScreenSaver",
+        "ActiveChanged",
+        &locked,
+    ))
+    .expect("send the signal");
+}
+
+#[test]
+fn the_screens_unlock_is_heard_and_its_lock_is_not() {
+    use futures_lite::future::{block_on, poll_once};
+    let (mut daemon, address) = test_bus();
+    let locker = block_on(
+        zbus::connection::Builder::address(address.as_str())
+            .name("org.freedesktop.ScreenSaver")
+            .build(),
+    )
+    .expect("be the screen locker");
+    let stranger = block_on(zbus::connection::Builder::address(address.as_str()).build())
+        .expect("be another program");
+    let mut unlocks =
+        block_on(SessionNotifier::on_bus(address).unlocks()).expect("listen for unlocks");
+
+    // Neither the lock nor another program's signal is an unlock.
+    tell_the_lock(&locker, true);
+    tell_the_lock(&stranger, false);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(block_on(poll_once(unlocks.next())), None);
+
+    tell_the_lock(&locker, false);
+    assert!(block_on(unlocks.next()));
+
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert!(
+        !block_on(unlocks.next()),
+        "the end of the bus ends the wait"
     );
 }
