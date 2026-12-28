@@ -138,6 +138,7 @@ fn the_tpm_reports_its_own_dictionary_attack_limits() {
     assert_eq!(
         tpm.limits(),
         Ok(TpmLimits {
+            counted: 0,
             max_tries: 7,
             interval_secs: 111,
             recovery_secs: 222
@@ -163,6 +164,7 @@ fn the_limits_follow_a_change_made_while_the_provider_runs() {
     assert_eq!(
         tpm.limits(),
         Ok(TpmLimits {
+            counted: 0,
             max_tries: 100,
             interval_secs: 10,
             recovery_secs: 10

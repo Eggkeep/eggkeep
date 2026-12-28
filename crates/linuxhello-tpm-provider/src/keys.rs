@@ -69,26 +69,13 @@ use zeroize::Zeroizing;
 
 use crate::wire::TpmLimits;
 
-pub use crate::wire::{Blobs, AUTH_BYTES};
+pub use crate::wire::{has_room, Blobs, AUTH_BYTES, RESERVED_TRIES};
 pub use credential::Credential;
 pub use unlock::Unlock;
 
 mod credential;
 mod sealed;
 mod unlock;
-
-/// How many wrong tries before its limit the TPM is left alone: the provider never spends the last
-/// one, so that no PIN, and no loop of wrong and right PINs, can drive the TPM into a lockout that
-/// only an administrator ends (#345, review finding R-02).
-pub const RESERVED_TRIES: u32 = 1;
-
-/// Whether a check of a PIN may be made when the TPM has counted `counter` wrong tries of `limit`:
-/// only if one more wrong try would still be [`RESERVED_TRIES`] short of the limit. A limit of zero
-/// leaves no room, which is the safe reading of a TPM that says nothing useful
-/// (`the_last_try_before_the_limit_is_never_spent`).
-pub fn has_room(counter: u32, limit: u32) -> bool {
-    counter.saturating_add(RESERVED_TRIES) < limit
-}
 
 /// Why a TPM operation did not give an answer about the PIN.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,7 +172,7 @@ impl Tpm {
         })
     }
 
-    /// The limits the TPM reports for wrong authorisations, read from the TPM at each call. Only
+    /// The TPM's count of wrong authorisations and its limits, read from the TPM at each call. Only
     /// reads; changes nothing.
     ///
     /// An administrator can change these at any time (`tpm2_dictionarylockout`), so they are asked
@@ -197,14 +184,14 @@ impl Tpm {
     ///
     /// [`TpmError::Failed`] when the TPM does not report a value.
     pub fn limits(&mut self) -> Result<TpmLimits, TpmError> {
-        // The three are consecutive variable properties, from TPM2_PT_MAX_AUTH_FAIL on.
+        // The four are consecutive variable properties, from TPM2_PT_LOCKOUT_COUNTER on.
         let (data, _) = self
             .context
             .execute_without_session(|ctx| {
                 ctx.get_capability(
                     CapabilityType::TpmProperties,
-                    PropertyTag::MaxAuthFail.into(),
-                    3,
+                    PropertyTag::LockoutCounter.into(),
+                    4,
                 )
             })
             .map_err(classify)?;
@@ -220,6 +207,7 @@ impl Tpm {
                 .ok_or_else(|| TpmError::Failed(format!("the TPM does not report {name}")))
         };
         Ok(TpmLimits {
+            counted: read(PropertyTag::LockoutCounter, "its counter of wrong tries")?,
             max_tries: read(PropertyTag::MaxAuthFail, "its attempt limit")?,
             interval_secs: read(PropertyTag::LockoutInterval, "its lockout interval")?,
             recovery_secs: read(PropertyTag::LockoutRecovery, "its lockout recovery")?,
