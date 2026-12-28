@@ -174,6 +174,9 @@ put $p 755 "$here/linuxhello-pam" /usr/sbin/linuxhello-pam
 for f in scripts/prototype/pam-insert.awk scripts/prototype/lock-screen-pam.sh crates/pam-linuxhello/pam.d/kde-unavailable crates/pam-linuxhello/pam.d/kde-sensors; do
   put $p 644 "$root/$f" "/usr/share/linuxhello/pam/$(basename "$f")"
 done
+for f in Main.qml metadata.desktop theme.conf; do
+  put $p 644 "$root/plasma/sddm/$f" "/usr/share/sddm/themes/linuxhello/$f"
+done
 finish $p
 
 p=linuxhello-passkeys
