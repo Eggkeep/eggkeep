@@ -1291,11 +1291,12 @@ impl CtapBackend for PasskeyBackend {
         }
         // Before the gesture, and also when the exclude list will end the creation: the window tells
         // nothing about what is known here.
-        let notices: &[&'static str] = if command == Command::MakeCredential && route.remind_second
-        {
-            &[passkey_notice::SECOND_PASSKEY]
-        } else {
-            &[]
+        let notices: &[&'static str] = match (command, route.remind_second) {
+            (Command::MakeCredential, true) => {
+                &[passkey_notice::NEW_PASSKEY, passkey_notice::SECOND_PASSKEY]
+            }
+            (Command::MakeCredential, false) => &[passkey_notice::NEW_PASSKEY],
+            _ => &[],
         };
         let answer = match route.provider {
             RpProvider::Keepassxc => {

@@ -19,6 +19,7 @@ QtObject {
     property string accountsJson: ""
     property int chosen: -1
     property bool secondPasskey: false
+    property bool newPasskey: false
     property var calls: []
     function load() { calls.push("load"); website = "stand-in.example"; phase = "waiting"; }
     function choose(number) { calls.push("choose " + number); }

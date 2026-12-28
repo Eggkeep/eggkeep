@@ -17,7 +17,7 @@ Rectangle {
     id: prompt
     objectName: "prompt"
 
-    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, secondPasskey; load(), choose(number),
+    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey; load(), choose(number),
     // askMethods(), refuse(), sendPin(pin).
     required property var request
 
@@ -127,7 +127,8 @@ Rectangle {
                 anchors { left: parent.left; right: parent.right; margins: 14; verticalCenter: parent.verticalCenter }
                 spacing: 4
                 Text {
-                    text: "A website asks for your passkey"
+                    objectName: "what"
+                    text: prompt.request.newPasskey ? "A website wants to make a new passkey for you" : "A website asks for your passkey"
                     color: "#e5e9ed"
                     font.pixelSize: 13
                 }

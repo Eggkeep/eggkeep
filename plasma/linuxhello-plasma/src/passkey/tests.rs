@@ -329,19 +329,20 @@ fn an_account_name_cannot_hide_or_turn_text() {
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn without_the_notices_the_window_asks_as_usual() {
     let daemon = Daemon::start();
-    let cases: [(&'static [&'static str], u64, bool); 4] = [
-        (&["something-new", "second-passkey"], 7, true),
-        (&["something-new"], 7, false),
-        (&[], 7, false),
+    let cases: [(&'static [&'static str], u64, (bool, bool)); 5] = [
+        (&["something-new", "second-passkey"], 7, (false, true)),
+        (&["new-passkey", "second-passkey"], 7, (true, true)),
+        (&["something-new"], 7, (false, false)),
+        (&[], 7, (false, false)),
         // Refused: that request does not wait.
-        (&["second-passkey"], 6, false),
+        (&["new-passkey", "second-passkey"], 6, (false, false)),
     ];
     for (codes, request, expected) in cases {
         futures_lite::future::block_on(async {
             let (_agent, _calls, client) =
                 setup_all(&daemon, Some(7), &[], Vec::new(), codes).await;
-            let reminds = reminds_of_a_second_passkey(&client, request).await;
-            assert_eq!(reminds, expected, "{codes:?}");
+            let told = notices(&client, request).await;
+            assert_eq!(told, expected, "{codes:?}");
         });
     }
 }

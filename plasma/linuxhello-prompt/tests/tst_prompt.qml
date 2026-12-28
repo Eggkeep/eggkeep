@@ -23,6 +23,7 @@ TestCase {
             property string accountsJson: ""
             property int chosen: -1
             property bool secondPasskey: false
+            property bool newPasskey: false
             property var calls: []
             property int asked: 0
             function choose(number) { calls.push("choose " + number); }
@@ -189,6 +190,13 @@ TestCase {
         var prompt = show({ accountsJson: JSON.stringify(two) });
         prompt.refuse();
         compare(prompt.request.calls, ["refuse"]);
+    }
+
+    function test_a_new_passkey_is_not_called_one_the_person_has() {
+        compare(findChild(show({ pin: true }), "what").text, "A website asks for your passkey");
+        var what = findChild(show({ pin: true, newPasskey: true }), "what");
+        compare(what.text, "A website wants to make a new passkey for you");
+        verify(what.x + what.implicitWidth <= what.parent.width);
     }
 
     function test_the_reminder_of_a_second_passkey_is_shown_and_stops_nothing() {

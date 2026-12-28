@@ -125,6 +125,7 @@ pub mod qobject {
         #[qproperty(QString, accounts_json)]
         #[qproperty(i32, chosen)]
         #[qproperty(bool, second_passkey)]
+        #[qproperty(bool, new_passkey)]
         type PasskeyRequest = super::PasskeyRequestRust;
 
         #[qinvokable]

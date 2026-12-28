@@ -486,7 +486,10 @@ fn a_new_passkey_for_a_website_that_needs_a_second_one_shows_the_reminder() {
     assert!(Route::of(&policy, "github.com").remind_second);
     assert!(!Route::of(&policy, "example.com").remind_second);
 
-    for (remind_second, expected) in [(true, vec!["second-passkey"]), (false, vec![])] {
+    for (remind_second, expected) in [
+        (true, vec!["new-passkey", "second-passkey"]),
+        (false, vec!["new-passkey"]),
+    ] {
         let keys = FakeKeys {
             signs: vec![blobs(2).public],
             ..FakeKeys::default()
@@ -498,7 +501,7 @@ fn a_new_passkey_for_a_website_that_needs_a_second_one_shows_the_reminder() {
         let s = setup_routed(FakePresence::new(Ok(())), keys, route);
         let made = run(&s, Command::MakeCredential, &creation(true));
         assert_eq!(made.0, ctap_status::OK, "a reminder stops nothing");
-        // A sign-in makes no passkey, so it reminds of nothing.
+        // A sign-in makes no passkey, so it is not called new and reminds of nothing.
         run(&s, Command::GetAssertion, &assertion(vec![id(2)], true));
         assert_eq!(*s.presence.noted.lock().unwrap(), [expected, vec![]]);
     }
@@ -2027,7 +2030,13 @@ mod portable {
         let (status, _) = run(&s, Command::MakeCredential, &creation(true));
         assert_eq!(status, ctap_status::OK);
         let noted = s.presence.noted.lock().unwrap();
-        assert_eq!(*noted, [vec![passkey_notice::SECOND_PASSKEY]]);
+        assert_eq!(
+            *noted,
+            [vec![
+                passkey_notice::NEW_PASSKEY,
+                passkey_notice::SECOND_PASSKEY
+            ]]
+        );
     }
 
     #[test]

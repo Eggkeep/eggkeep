@@ -113,6 +113,8 @@ pub mod passkey_notice {
     /// The person should make a second passkey for this website elsewhere: the policy sets
     /// `require_second_credential`. Nothing checks whether they do.
     pub const SECOND_PASSKEY: &str = "second-passkey";
+    /// The website wants to make a new passkey, and does not ask for one the person has.
+    pub const NEW_PASSKEY: &str = "new-passkey";
 }
 
 /// What `GetStatus` reports (ADR-0024): conditions with a code from a closed set, a severity and

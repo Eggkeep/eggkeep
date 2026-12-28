@@ -59,6 +59,8 @@ pub struct PasskeyRequestRust {
     pub(crate) chosen: i32,
     /// Whether to remind the person to make a second passkey for this website elsewhere.
     pub(crate) second_passkey: bool,
+    /// Whether the website wants to make a new passkey, and not to use one.
+    pub(crate) new_passkey: bool,
     /// The number of the shown request, which every answer names.
     request: Option<u64>,
 }
@@ -75,6 +77,7 @@ impl Default for PasskeyRequestRust {
             accounts_json: QString::default(),
             chosen: -1,
             second_passkey: false,
+            new_passkey: false,
             request: None,
         }
     }
@@ -134,17 +137,20 @@ pub(crate) async fn accounts(connection: &Connection, request: u64) -> Result<St
     Ok(serde_json::Value::Array(list).to_string())
 }
 
-/// Whether request `request` comes with the reminder to make a second passkey elsewhere. A question
+/// What the Agent wants said with request `request`: whether it makes a new passkey, and whether to remind
+/// the person to make a second one elsewhere. A question
 /// the Agent refuses, and a code this window does not know, show nothing: a notice never stops a
 /// passkey (`without_the_notices_the_window_asks_as_usual`; ADR-0018, amendment of 2026-12-23).
-pub(crate) async fn reminds_of_a_second_passkey(connection: &Connection, request: u64) -> bool {
+pub(crate) async fn notices(connection: &Connection, request: u64) -> (bool, bool) {
     let codes: Vec<String> = match call(connection, "GetPasskeyNotices", &(request,)).await {
         Ok(reply) => reply.body().deserialize().unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    codes
-        .iter()
-        .any(|code| code == passkey_notice::SECOND_PASSKEY)
+    let says = |notice: &str| codes.iter().any(|code| code == notice);
+    (
+        says(passkey_notice::NEW_PASSKEY),
+        says(passkey_notice::SECOND_PASSKEY),
+    )
 }
 
 /// Tells the Agent that the person picked account `account` for request `request`.
@@ -240,20 +246,21 @@ impl PasskeyRequest {
             let found = on_system_bus(async |connection| {
                 let (request, website) = waiting(connection).await?;
                 let accounts = accounts(connection, request).await?;
-                let second = reminds_of_a_second_passkey(connection, request).await;
-                Ok((request, website, accounts, second))
+                let notices = notices(connection, request).await;
+                Ok((request, website, accounts, notices))
             });
             let _ = qt.queue(move |mut object| {
-                let (request, website, accounts, second, phase) = match found {
-                    Ok((request, website, accounts, second)) => {
-                        (Some(request), website, accounts, second, "waiting")
+                let (request, website, accounts, (new, second), phase) = match found {
+                    Ok((request, website, accounts, notices)) => {
+                        (Some(request), website, accounts, notices, "waiting")
                     }
-                    Err(_) => (None, String::new(), String::new(), false, "failed"),
+                    Err(_) => (None, String::new(), String::new(), (false, false), "failed"),
                 };
                 object.as_mut().rust_mut().get_mut().request = request;
                 object.as_mut().set_website(QString::from(&website));
                 object.as_mut().set_accounts_json(QString::from(&accounts));
                 object.as_mut().set_second_passkey(second);
+                object.as_mut().set_new_passkey(new);
                 object.as_mut().set_phase(QString::from(phase));
             });
         });
