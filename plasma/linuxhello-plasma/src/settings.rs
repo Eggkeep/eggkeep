@@ -14,14 +14,14 @@
 //! `a_pin_goes_only_over_the_pin_socket_and_never_on_the_bus`), then the prompt's `Result`.
 //!
 //! The face sheet (#323, ADR-0027 point 3) works the same way: `refresh()` also asks `HasFace`;
-//! `enrolFace(pin)` runs `EnrolFace` on a prompt with the PIN on the PIN socket
-//! (`recording_a_face_sends_the_pin_only_over_the_pin_socket`), `testFace()` runs `TestFace` on a
-//! prompt with no PIN, and `deleteFace(pin)` calls `DeleteFace` with it. How each ended is `faceResult`.
+//! `enrolFace(pin)` and `deleteFace(pin)` make a change in a round ([`round`]): the PIN opens it with
+//! `OpenEnrolment`, and with an empty `pin` the change belongs to the round that is open (`roundOpen`).
+//! `testFace()` runs `TestFace` on a prompt with no PIN. How each ended is `faceResult`.
 //!
-//! The fingers (#323): `refresh()` also asks `ListFingerprints`; `enrolFinger(finger, pin)` runs
-//! `EnrolFingerprint` on a prompt with the PIN on the PIN socket and shows each `EnrolProgress` step
-//! in `fingerProgress` (`each_touch_of_a_finger_recording_reaches_the_page`);
-//! `deleteFinger(finger, pin)` calls `DeleteFingerprint` with it. "I forgot my PIN" is `reset()`: `Reset` on a
+//! The fingers (#323): `refresh()` also asks `ListFingerprints`; `enrolFinger(finger, pin)` and
+//! `deleteFinger(finger, pin)` work in the same round, and each `EnrolProgress` step is shown in
+//! `fingerProgress` (`each_touch_of_a_finger_recording_reaches_the_page`); `testFinger()` runs
+//! `TestFingerprint` with no PIN, and `finishRound()` ends the round. "I forgot my PIN" is `reset()`: `Reset` on a
 //! prompt, which makes polkit ask the person for the account password (ADR-0003, ADR-0027 point 5);
 //! no PIN is sent (`a_reset_and_the_end_of_a_pin_lock_send_no_pin`). So that the page can name what a reset takes away,
 //! `refresh()` also asks `ListPasskeyWebsites` (ADR-0027, amendment of 2026-12-22); a list that
@@ -38,6 +38,8 @@
 //! on the bus. It starts no program (ADR-0026).
 //!
 //! C4 component: `agentLink` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
+
+pub(crate) mod round;
 
 use core::pin::Pin;
 use std::io::{Read, Write};
@@ -58,6 +60,7 @@ use zeroize::Zeroizing;
 
 use crate::bridge::qobject::AgentSettings;
 use crate::passkey::visible;
+use round::{Change, Told};
 
 /// The Agent's PIN socket (the same path as the Agent's and `linuxhello-ctl`'s).
 pub(crate) const PIN_SOCKET: &str = "/run/linuxhello/pin.sock";
@@ -105,8 +108,8 @@ pub struct AgentSettingsRust {
     /// The websites for which the person has a passkey in the TPM, by name, `["bank.example", …]`;
     /// `null` when the Agent cannot say, which is not the same as none.
     pub(crate) websites_json: QString,
-    /// The last finger action: empty, `recording`, `deleting`, then `recorded`, `deleted`, or why
-    /// it failed (`failure: duplicate`, …).
+    /// The last finger action: empty, `recording`, `deleting`, `testing`, then `recorded`, `deleted`,
+    /// `recognised`, or why it failed (`failure: duplicate`, `round-closed`, …).
     pub(crate) finger_result: QString,
     /// The last step of a finger recording, `{"step": "lift", "done": 2, "needed": 0}`, or empty.
     pub(crate) finger_progress: QString,
@@ -133,7 +136,15 @@ pub struct AgentSettingsRust {
     pub(crate) passkeys: Option<mpsc::Sender<ListOrder>>,
     /// Which opening of the list the page shows: what an earlier one still says is not for it.
     pub(crate) passkeys_opening: u64,
-    /// Set when the person presses Cancel; each action that starts brings one of its own.
+    /// Whether a round of changes is open, so that the next one needs no PIN.
+    pub(crate) round_open: bool,
+    /// Tells the thread that holds the round what to change; dropping it ends the round.
+    pub(crate) round: Option<mpsc::Sender<Change>>,
+    /// The Cancel flag of that round, which is [`Self::stop`] while a change of the round runs.
+    pub(crate) round_stop: Arc<AtomicBool>,
+    /// Which round the page shows: what an earlier one says about itself is not for it.
+    pub(crate) round_number: u64,
+    /// Set when the person presses Cancel; each action that starts brings one of its own, and a round has one.
     pub(crate) stop: Arc<AtomicBool>,
 }
 
@@ -422,32 +433,6 @@ pub(crate) fn passkey_file_json(home: Option<&std::ffi::OsStr>) -> String {
     }
 }
 
-/// Records a face model for the caller: `EnrolFace` on a prompt, with the caller's PIN on the PIN
-/// socket first, as the Agent asks (ADR-0027, point 3). `Ok(())` for `success`; otherwise as for
-/// [`pin_flow`] (`failure: no-face`, `failure: too-dark`, `failure: not-recognised` for a wrong
-/// PIN).
-///
-/// # Errors
-///
-/// As described; never the PIN.
-pub(crate) async fn enrol_face_flow(
-    connection: &Connection,
-    socket: &Path,
-    uid: u32,
-    pin: Zeroizing<Vec<u8>>,
-) -> Result<(), String> {
-    prompt_flow(
-        connection,
-        socket,
-        uid,
-        "face",
-        ("EnrolFace", None),
-        &[pin],
-        &mut |_, _, _| {},
-    )
-    .await
-}
-
 /// Tests the caller's face once: `TestFace` on a prompt, with no PIN. `Ok(())` when the face was
 /// recognised; otherwise as for [`pin_flow`] (`failure: not-recognised`, `failure: too-dark`).
 ///
@@ -471,82 +456,24 @@ pub(crate) async fn test_face_flow(
     .await
 }
 
-/// Deletes every face model of the caller: `DeleteFace` on a prompt, after the caller's PIN on the PIN socket, which
-/// the Agent checks (ADR-0027, amendment of 2026-12-27). `Ok(())` for `success`; otherwise as for [`pin_flow`]
-/// (`failure: not-recognised` for a wrong PIN; nothing is deleted then).
+/// Tests the caller's fingers once: `TestFingerprint` on a prompt, with no PIN. `Ok(())` when one of them was
+/// recognised; otherwise as for [`pin_flow`] (`failure: not-recognised`, `failure: timeout`).
 ///
 /// # Errors
 ///
-/// As described; never the PIN.
-pub(crate) async fn delete_face_flow(
+/// As described.
+pub(crate) async fn test_finger_flow(
     connection: &Connection,
     socket: &Path,
     uid: u32,
-    pin: Zeroizing<Vec<u8>>,
-) -> Result<(), String> {
-    let member = ("DeleteFace", None);
-    let pins = [pin];
-    prompt_flow(
-        connection,
-        socket,
-        uid,
-        "face",
-        member,
-        &pins,
-        &mut |_, _, _| {},
-    )
-    .await
-}
-
-/// Records one of the caller's fingers: `EnrolFingerprint` on a prompt, with the caller's PIN on
-/// the PIN socket first, as the Agent asks (ADR-0027, point 2). Each `EnrolProgress` step goes to
-/// `on_step` as `(step, done, needed)`. `Ok(())` for `success`; otherwise as for [`pin_flow`]
-/// (`failure: duplicate`, `failure: not-recognised` for a wrong PIN).
-///
-/// # Errors
-///
-/// As described; never the PIN.
-pub(crate) async fn enrol_finger_flow(
-    connection: &Connection,
-    socket: &Path,
-    uid: u32,
-    finger: &str,
-    pin: Zeroizing<Vec<u8>>,
-    on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
 ) -> Result<(), String> {
     prompt_flow(
         connection,
         socket,
         uid,
         "finger",
-        ("EnrolFingerprint", Some(finger)),
-        &[pin],
-        on_step,
-    )
-    .await
-}
-
-/// Deletes one of the caller's fingers: `DeleteFingerprint` on a prompt, as [`delete_face_flow`].
-///
-/// # Errors
-///
-/// As described there, or `InvalidArgument` for a finger the Agent does not know.
-pub(crate) async fn delete_finger_flow(
-    connection: &Connection,
-    socket: &Path,
-    uid: u32,
-    finger: &str,
-    pin: Zeroizing<Vec<u8>>,
-) -> Result<(), String> {
-    let member = ("DeleteFingerprint", Some(finger));
-    let pins = [pin];
-    prompt_flow(
-        connection,
-        socket,
-        uid,
-        "finger",
-        member,
-        &pins,
+        ("TestFingerprint", None),
+        &[],
         &mut |_, _, _| {},
     )
     .await
@@ -777,6 +704,24 @@ async fn run_flow(
     socket: &Path,
     uid: u32,
     id: &str,
+    member: (&str, Option<&str>),
+    pins: &[Zeroizing<Vec<u8>>],
+    on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
+) -> Result<(), String> {
+    call(connection, "OpenPrompt", &(id, i64::from(uid)))
+        .await
+        .map_err(|e| error_name(&e))?;
+    call(connection, "Subscribe", &(id,))
+        .await
+        .map_err(|e| error_name(&e))?;
+    act(connection, socket, id, member, pins, on_step).await
+}
+
+/// Calls `member` on the open prompt `id`, sends the `pins` and waits for the `Result`.
+async fn act(
+    connection: &Connection,
+    socket: &Path,
+    id: &str,
     (member, argument): (&str, Option<&str>),
     pins: &[Zeroizing<Vec<u8>>],
     on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
@@ -790,13 +735,7 @@ async fn run_flow(
     let mut heard = MessageStream::for_match_rule(rule, connection, None)
         .await
         .map_err(|e| error_name(&e))?;
-    call(connection, "OpenPrompt", &(id, i64::from(uid)))
-        .await
-        .map_err(|e| error_name(&e))?;
     async {
-        call(connection, "Subscribe", &(id,))
-            .await
-            .map_err(|e| error_name(&e))?;
         match argument {
             Some(argument) => call(connection, member, &(id, argument)).await,
             None => call(connection, member, &(id,)).await,
@@ -1012,20 +951,6 @@ impl AgentSettings {
         });
     }
 
-    /// Records a face model for the caller after the PIN, on a thread of its own; says how it
-    /// ended in `faceResult` (`recorded`, or why not).
-    pub fn enrol_face(self: Pin<&mut Self>, pin: &QString) {
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
-        self.run_action(
-            Self::set_face_result,
-            "recording",
-            "recorded",
-            move |connection, socket| {
-                Box::pin(async move { enrol_face_flow(connection, socket, my_uid(), pin).await })
-            },
-        );
-    }
-
     /// Tests the caller's face once; `faceResult` becomes `recognised`, or why not.
     pub fn test_face(self: Pin<&mut Self>) {
         self.run_action(
@@ -1038,62 +963,142 @@ impl AgentSettings {
         );
     }
 
-    /// Deletes the caller's face models after the PIN; `faceResult` becomes `deleted`, or why not.
+    /// Records a face model for the caller; `faceResult` becomes `recorded`, or why not. `pin` is empty in an
+    /// open round (`roundOpen`), and otherwise opens one.
+    pub fn enrol_face(self: Pin<&mut Self>, pin: &QString) {
+        self.change(Change::RecordFace, pin);
+    }
+
+    /// Deletes the caller's face models; `faceResult` becomes `deleted`, or why not. `pin` as for
+    /// `enrolFace`.
     pub fn delete_face(self: Pin<&mut Self>, pin: &QString) {
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
-        self.run_action(
-            Self::set_face_result,
-            "deleting",
-            "deleted",
-            move |connection, socket| {
-                Box::pin(async move { delete_face_flow(connection, socket, my_uid(), pin).await })
-            },
-        );
+        self.change(Change::DeleteFace, pin);
     }
 
-    /// Records one of the caller's fingers after the PIN; each step goes to `fingerProgress`, the
-    /// end to `fingerResult` (`recorded`, or why not).
+    /// Records one of the caller's fingers; each step goes to `fingerProgress`, the end to `fingerResult`
+    /// (`recorded`, or why not). `pin` as for `enrolFace`.
     pub fn enrol_finger(mut self: Pin<&mut Self>, finger: &QString, pin: &QString) {
-        let finger = finger.to_string();
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
         self.as_mut().set_finger_progress(QString::default());
-        let steps = self.qt_thread();
+        self.change(Change::RecordFinger(finger.to_string()), pin);
+    }
+
+    /// Deletes one of the caller's fingers; `fingerResult` becomes `deleted`, or why not. `pin` as for
+    /// `enrolFace`.
+    pub fn delete_finger(self: Pin<&mut Self>, finger: &QString, pin: &QString) {
+        self.change(Change::DeleteFinger(finger.to_string()), pin);
+    }
+
+    /// Tests the caller's fingers once; `fingerResult` becomes `recognised`, or why not.
+    pub fn test_finger(self: Pin<&mut Self>) {
         self.run_action(
             Self::set_finger_result,
-            "recording",
-            "recorded",
-            move |connection, socket| {
-                Box::pin(async move {
-                    let mut on_step = move |step: &str, done: u32, needed: u32| {
-                        let text =
-                            json!({"step": step, "done": done, "needed": needed}).to_string();
-                        let _ = steps.queue(move |mut object| {
-                            object
-                                .as_mut()
-                                .set_finger_progress(QString::from(text.as_str()));
-                        });
-                    };
-                    enrol_finger_flow(connection, socket, my_uid(), &finger, pin, &mut on_step)
-                        .await
-                })
+            "testing",
+            "recognised",
+            |connection, socket| {
+                Box::pin(async move { test_finger_flow(connection, socket, my_uid()).await })
             },
         );
     }
 
-    /// Deletes one of the caller's fingers after the PIN; `fingerResult` becomes `deleted`, or why not.
-    pub fn delete_finger(self: Pin<&mut Self>, finger: &QString, pin: &QString) {
-        let finger = finger.to_string();
+    /// The person pressed Done: the next change asks for the PIN again.
+    pub fn finish_round(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().get_mut().round = None;
+        self.as_mut().set_round_open(false);
+    }
+
+    /// Shows `text` as the result of `change`, on the finger's or the face's property.
+    fn show_change(self: Pin<&mut Self>, change: &Change, text: &str) {
+        if change.is_finger() {
+            self.set_finger_result(QString::from(text));
+        } else {
+            self.set_face_result(QString::from(text));
+        }
+    }
+
+    /// Opens a round with `pin` and makes no change yet: the setup wizard does it with the PIN that the person
+    /// has just tried out. A PIN that does not open one is not told; the next step then asks for it.
+    pub fn open_round(self: Pin<&mut Self>, pin: &QString) {
+        self.start_round(None, pin);
+    }
+
+    /// Makes `change`: in the open round when `pin` is empty, otherwise in a new round that `pin` opens.
+    fn change(mut self: Pin<&mut Self>, change: Change, pin: &QString) {
+        self.as_mut().show_change(&change, change.words().0);
+        if !pin.is_empty() {
+            return self.start_round(Some(change), pin);
+        }
+        // The round's own flag again: a test in between had one of its own. Cancel, pressed while nothing
+        // ran, is not meant for this change.
+        let stop = Arc::clone(&self.round_stop);
+        stop.store(false, Ordering::Relaxed);
+        self.as_mut().rust_mut().get_mut().stop = stop;
+        let sent = self
+            .round
+            .as_ref()
+            .is_some_and(|round| round.send(change.clone()).is_ok());
+        if !sent {
+            self.as_mut().finish_round();
+            self.show_change(&change, round::CLOSED);
+        }
+    }
+
+    /// Opens a round with `pin` on a thread of its own, which makes `first` and what comes after it.
+    fn start_round(mut self: Pin<&mut Self>, first: Option<Change>, pin: &QString) {
         let pin = Zeroizing::new(pin.to_string().into_bytes());
-        self.run_action(
-            Self::set_finger_result,
-            "deleting",
-            "deleted",
-            move |connection, socket| {
-                Box::pin(async move {
-                    delete_finger_flow(connection, socket, my_uid(), &finger, pin).await
-                })
-            },
-        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let (orders, taken) = mpsc::channel();
+        let number = {
+            let mut rust = self.as_mut().rust_mut();
+            let rust = rust.as_mut().get_mut();
+            rust.stop = Arc::clone(&stop);
+            rust.round_stop = Arc::clone(&stop);
+            rust.round = Some(orders);
+            rust.round_number += 1;
+            rust.round_number
+        };
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let mut tell = |told: Told| {
+                let _ = qt.queue(move |mut object| match told {
+                    // What an earlier round still says about itself is not for the page any more.
+                    Told::Open | Told::Closed if object.round_number != number => {}
+                    Told::Open => object.as_mut().set_round_open(true),
+                    Told::Closed => object.as_mut().finish_round(),
+                    Told::Step(step, done, needed) => {
+                        let text = json!({"step": step, "done": done, "needed": needed});
+                        object
+                            .as_mut()
+                            .set_finger_progress(QString::from(text.to_string().as_str()));
+                    }
+                    Told::Ended(change, ended) => {
+                        let text = ended.err().unwrap_or_else(|| change.words().1.to_string());
+                        object.as_mut().show_change(&change, &text);
+                        object.as_mut().refresh();
+                    }
+                });
+            };
+            futures_lite::future::block_on(async {
+                match Connection::system().await {
+                    Ok(connection) => {
+                        let socket = PathBuf::from(PIN_SOCKET);
+                        let (uid, quiet) = (my_uid(), round::QUIET);
+                        round::hold(
+                            &connection,
+                            &socket,
+                            uid,
+                            pin,
+                            first,
+                            &taken,
+                            &stop,
+                            quiet,
+                            &mut tell,
+                        )
+                        .await;
+                    }
+                    Err(why) => tell(round::refused(first, error_name(&why))),
+                }
+            });
+        });
     }
 
     /// Opens the caller's list of passkeys after the PIN: `passkeysJson` holds it until it closes, and

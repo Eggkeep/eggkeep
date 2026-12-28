@@ -20,6 +20,10 @@ ColumnLayout {
     // What ran last, "record", "delete" or "test", for the words about a wrong PIN.
     property string last: ""
     spacing: Kirigami.Units.largeSpacing
+    // Whether the last change came too late for its round, so that the PIN is asked for again (#827).
+    property bool late: false
+    readonly property string result: settings.faceResult
+    onResultChanged: if (result === "round-closed") { late = true; asked = last; }
 
     QQC2.Label {
         objectName: "face-state"
@@ -52,7 +56,7 @@ ColumnLayout {
             objectName: "record-face"
             text: section.hasFace ? "Improve recognition" : "Record"
             visible: !section.busy
-            onClicked: section.asked = "record"
+            onClicked: { section.late = false; section.asked = "record"; }
         }
         QQC2.Button {
             objectName: "test-face"
@@ -64,11 +68,11 @@ ColumnLayout {
             objectName: "delete-face"
             text: "Delete"
             visible: section.hasFace === true && !section.busy
-            onClicked: section.asked = "delete"
+            onClicked: { section.late = false; section.asked = "delete"; }
         }
         Feedback {
             objectName: "face-feedback"
-            result: countdown.counting ? "" : section.settings.faceResult
+            result: countdown.counting || section.result === "round-closed" ? "" : section.settings.faceResult
             text: section.last === "delete" ? Face.deletingText(section.settings.faceResult) : section.last === "record" ? Face.recordingResultText(section.settings.faceResult)
                 : Face.resultText(section.settings.faceResult)
             // After a wrong PIN the person can type it again at once.
@@ -81,11 +85,13 @@ ColumnLayout {
             onClicked: { if (countdown.counting) countdown.stop(); else section.settings.cancel(); }
         }
     }
+    RoundBar { objectName: "round"; Layout.fillWidth: true; settings: section.settings; busy: section.busy }
     AskPin {
         objectName: "ask-pin"
+        needsPin: !section.settings.roundOpen
         question: section.asked === "delete" ? "Delete your face?" : section.asked === "record" ? (section.hasFace ? "Add another picture of your face?" : "Record your face?") : ""
         action: section.asked === "delete" ? "Delete" : "Record"
-        hint: section.asked === "record" ? Face.pictureHint(section.hasFace) : ""
+        hint: (section.late ? Face.roundClosedText() + " " : "") + (section.asked === "record" ? Face.pictureHint(section.hasFace) : "")
         onConfirmed: pin => {
             section.last = section.asked;
             section.asked = "";

@@ -52,17 +52,12 @@ impl Round {
         }
     }
 
-    /// Whether a new change may start at `now`, after `locks` locks.
+    /// Whether a new change may start at `now`, after `locks` locks. The one that runs is never cut off by the
+    /// time (`a_round_closes_after_a_minute_without_a_change_and_after_five_in_any_case`).
     pub(crate) fn allows(&self, now: Duration, locks: u64) -> bool {
         locks == self.locks
             && now < self.opened + LONGEST
             && (self.changing || now < self.quiet_since + QUIET)
-    }
-
-    /// Whether the round is worth keeping at `now`: it allows a change, or one still runs, which is not cut
-    /// off (`a_round_closes_after_a_minute_without_a_change_and_after_five_in_any_case`).
-    pub(crate) fn lives(&self, now: Duration, locks: u64) -> bool {
-        self.allows(now, locks) || (locks == self.locks && self.changing)
     }
 
     /// Notes that a change starts.
@@ -89,21 +84,18 @@ mod tests {
     fn a_round_closes_after_a_minute_without_a_change_and_after_five_in_any_case() {
         let mut round = Round::new(at(100), 0);
         assert!(round.allows(at(159), 0));
-        assert!(!round.allows(at(160), 0) && !round.lives(at(160), 0));
+        assert!(!round.allows(at(160), 0));
         // A change that runs for two minutes is not cut off, and the minute starts when it ended.
         round.change_starts();
         assert!(round.allows(at(220), 0));
         round.change_ended(at(220));
         assert!(round.allows(at(279), 0));
         assert!(!round.allows(at(280), 0));
-        // Five minutes after the PIN no new change starts; the one that runs goes on.
+        // Five minutes after the PIN no new change starts.
         round.change_ended(at(390));
         assert!(round.allows(at(399), 0));
         round.change_starts();
         assert!(!round.allows(at(400), 0));
-        assert!(round.lives(at(430), 0));
-        round.change_ended(at(430));
-        assert!(!round.lives(at(430), 0));
     }
 
     #[test]
@@ -111,7 +103,7 @@ mod tests {
         let mut round = Round::new(at(0), 3);
         assert!(round.allows(at(1), 3));
         round.change_starts();
-        assert!(!round.allows(at(1), 4) && !round.lives(at(1), 4));
+        assert!(!round.allows(at(1), 4));
     }
 
     #[test]

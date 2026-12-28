@@ -5,9 +5,9 @@
 // and calls (the tests use a plain QtObject). A PIN goes to the Agent only through it, over the PIN socket
 // (ADR-0021), and no field keeps one. The wizard starts no program.
 //
-// After the PIN is set the person tries it out, which is a real sign-in. The wizard then keeps that PIN in
-// memory for the first finger or face, so that it is not asked for twice in a row (`provenPin`): until that one
-// is recorded, a step is refused, the window closes, or five minutes are over. The Agent still checks it.
+// After the PIN is set the person tries it out, which is a real sign-in. That PIN then opens a round of changes
+// (ADR-0027, amendment of 2026-12-28; #827), so that the finger and the face need no second one while the round is
+// open (`settings.roundOpen`). The wizard keeps no PIN.
 //
 // The side shows the penguin and all steps, so that the person sees where they are and can go back to any
 // step, also to the welcome (#774). Colours are those of the person's desktop (Colours.qml).
@@ -53,14 +53,14 @@ Rectangle {
     onStepChanged: {
         for (var field of [newPin, again, testField, fingerPin, facePin]) field.text = "";
         if (step === "pin" && hasPin !== true) newPin.forceActiveFocus();
-        else if (step === "pin" && provenPin === "") testField.forceActiveFocus();
-        else if (step === "finger") (provenPin === "" ? fingerPin : hands).forceActiveFocus();
-        else if (step === "face") (provenPin === "" ? facePin : faceButton).forceActiveFocus();
+        else if (step === "pin" && !pinWorks) testField.forceActiveFocus();
+        else if (step === "finger") (settings.roundOpen ? hands : fingerPin).forceActiveFocus();
+        else if (step === "face") (settings.roundOpen ? faceButton : facePin).forceActiveFocus();
         else next.forceActiveFocus();
     }
 
-    // The PIN that the person tried out here, for the first recording only.
-    property string provenPin: ""
+    // Whether the person tried out the PIN here and it was right.
+    property bool pinWorks: false
     property string tryingPin: ""
     property bool pinTested: false
     readonly property string pinResult: settings.pinResult
@@ -69,21 +69,29 @@ Rectangle {
     function testPin() {
         if (busy || testField.text === "") return;
         pinTested = true;
-        provenPin = "";
+        pinWorks = false;
         tryingPin = testField.text;
         testField.text = "";
         settings.testPin(tryingPin);
     }
     onPinResultChanged: {
         if (pinResult === "testing") return;
-        if (pinResult === "right" && tryingPin !== "") { provenPin = tryingPin; next.forceActiveFocus(); }
+        if (pinResult === "right" && tryingPin !== "") { pinWorks = true; settings.openRound(tryingPin); next.forceActiveFocus(); }
         else if (pinTested && step === "pin") testField.forceActiveFocus();
         tryingPin = "";
     }
-    onFingerResultChanged: { if (Steps.endsProof(fingerResult)) provenPin = ""; if (fingerResult === "recorded" && step === "finger") next.forceActiveFocus(); }
-    onFaceResultChanged: if (!faceTested && Steps.endsProof(faceResult)) provenPin = ""
-    onFinished: provenPin = ""
-    Timer { objectName: "proof-ends"; interval: 300000; running: setup.provenPin !== "" && !setup.busy; onTriggered: setup.provenPin = "" }
+    // A change that came too late for its round: the step asks for the PIN again.
+    property bool late: fingerResult === "round-closed" || faceResult === "round-closed"
+    onFingerResultChanged: {
+        if (fingerResult === "recorded") Qt.callLater(testFinger);
+        else if (testing && !busy && step === "finger") next.forceActiveFocus();
+        else if (late) fingerPin.forceActiveFocus();
+    }
+    onFaceResultChanged: if (late) facePin.forceActiveFocus()
+    onFinished: settings.finishRound()
+    // One more touch after each finger shows whether it works.
+    property bool testing: false
+    function testFinger() { testing = true; settings.testFinger(); }
 
     // The PIN step.
     readonly property string pinProblem: newPin.text === "" || again.text === "" ? "" : Pin.problem(newPin.text, again.text, settings.rulesJson)
@@ -96,17 +104,17 @@ Rectangle {
 
     // While a finger is recorded, and until the person goes on, the print takes the place of the form.
     property bool anotherFinger: false
-    readonly property bool showsPrint: fingerResult === "recording" || (fingerResult === "recorded" && !anotherFinger)
+    readonly property bool showsPrint: fingerResult === "recording" || ((fingerResult === "recorded" || testing) && !anotherFinger)
     function recordFinger() {
-        var pin = provenPin || fingerPin.text;
-        if (busy || pin === "" || hands.chosen === "") return;
-        anotherFinger = false;
+        var pin = settings.roundOpen ? "" : fingerPin.text;
+        if (busy || (pin === "" && !settings.roundOpen) || hands.chosen === "") return;
+        anotherFinger = false; testing = false;
         settings.enrolFinger(hands.chosen, pin);
         fingerPin.text = "";
     }
     function recordFace() {
-        var pin = provenPin || facePin.text;
-        if (busy || pin === "") return;
+        var pin = settings.roundOpen ? "" : facePin.text;
+        if (busy || (pin === "" && !settings.roundOpen)) return;
         faceTested = false;
         countdown.start(pin);
         facePin.text = "";
@@ -306,14 +314,14 @@ Rectangle {
                     head: setup.settings.pinResult === "success" ? "Success! Your PIN is set. Well done!" : "Your PIN is set."
                     words: "It works on this computer only, and is protected by the computer's security chip, the TPM."
                 }
-                Words { visible: setup.hasPin === true && setup.provenPin === ""; text: "Now try it out: sign in with your new PIN, as you will at the lock screen." }
+                Words { visible: setup.hasPin === true && !setup.pinWorks; text: "Now try it out: sign in with your new PIN, as you will at the lock screen." }
                 Row {
-                    spacing: 12; visible: setup.hasPin === true && setup.provenPin === ""
+                    spacing: 12; visible: setup.hasPin === true && !setup.pinWorks
                     Secret { id: testField; objectName: "test-field"; placeholderText: "Your PIN"; enabled: !setup.busy; height: 36; onAccepted: setup.testPin() }
                     Push { objectName: "test-pin"; text: "Sign in"; main: true; enabled: !setup.busy && testField.text !== ""; onClicked: setup.testPin() }
                 }
                 Words { objectName: "test-said"; font.bold: true; text: setup.hasPin && setup.pinTested ? Steps.testText(setup.settings.pinResult) : "" }
-                Note { objectName: "pin-works"; good: true; visible: setup.hasPin === true && setup.provenPin !== ""; head: "It works! You are signed in."; words: "This is how you will sign in from now on." }
+                Note { objectName: "pin-works"; good: true; visible: setup.hasPin === true && setup.pinWorks; head: "It works! You are signed in."; words: "This is how you will sign in from now on." }
                 Note {
                     objectName: "pin-forgotten"; visible: setup.hasPin === true
                     head: "If you forget your PIN"
@@ -345,9 +353,9 @@ Rectangle {
                     id: fingerForm
                     objectName: "finger-form"
                     width: parent.width; spacing: 12; visible: !setup.showsPrint
-                    readonly property int first: setup.provenPin === "" ? 1 : 0
+                    readonly property int first: setup.settings.roundOpen ? 0 : 1
                     Todo { visible: parent.first === 1; number: 1; words: "Type your PIN. It keeps others from adding their finger." }
-                    Secret { id: fingerPin; objectName: "finger-pin"; visible: setup.provenPin === ""; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: fingerButton.forceActiveFocus(); height: 36 }
+                    Secret { id: fingerPin; objectName: "finger-pin"; visible: !setup.settings.roundOpen; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: fingerButton.forceActiveFocus(); height: 36 }
                     Todo { number: parent.first + 1; words: "Click the finger you want to use." }
                     Hands {
                         id: hands
@@ -360,7 +368,7 @@ Rectangle {
                     }
                     Words { objectName: "finger-name"; text: Fingers.fingerWords(hands.chosen); font.bold: true; width: hands.width; horizontalAlignment: Text.AlignHCenter }
                     Todo { number: parent.first + 2; words: "Press Record, then touch the sensor again and again, until it says that it is done." }
-                    Push { id: fingerButton; objectName: "record-finger"; text: "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || fingerPin.text !== "") && hands.chosen !== ""; onClicked: setup.recordFinger() }
+                    Push { id: fingerButton; objectName: "record-finger"; text: "Record"; main: true; enabled: !setup.busy && (setup.settings.roundOpen || fingerPin.text !== "") && hands.chosen !== ""; onClicked: setup.recordFinger() }
                 }
                 FingerPrint {
                     objectName: "print"
@@ -371,26 +379,31 @@ Rectangle {
                     bright: setup.colours.accent
                     share: Fingers.share(setup.settings.fingerProgress)
                     missed: setup.fingerResult === "recording" && Fingers.missed(setup.settings.fingerProgress)
-                    complete: setup.fingerResult === "recorded"
+                    complete: setup.fingerResult !== "recording" && setup.fingerResult !== "failure: not-recognised"
                 }
                 Words {
                     objectName: "finger-said"
                     font { bold: true; pixelSize: setup.showsPrint ? 18 : 15 }
                     horizontalAlignment: setup.showsPrint ? Text.AlignHCenter : Text.AlignLeft
-                    text: (setup.settings.fingerResult === "recording" && Fingers.stepText(setup.settings.fingerProgress)) || (setup.fingerResult === "recorded" && !setup.showsPrint ? "" : Fingers.resultText(setup.settings.fingerResult))
+                    text: setup.late ? Fingers.roundClosedText() : setup.testing ? (setup.anotherFinger ? "" : Fingers.testText(setup.fingerResult, true)) : (setup.settings.fingerResult === "recording" && Fingers.stepText(setup.settings.fingerProgress)) || (setup.fingerResult === "recorded" && !setup.showsPrint ? "" : Fingers.resultText(setup.settings.fingerResult))
                 }
-                Push { objectName: "another-finger"; text: "Add another finger"; width: 190; anchors.horizontalCenter: parent.horizontalCenter; visible: setup.showsPrint && setup.fingerResult === "recorded"; onClicked: { setup.anotherFinger = true; fingerPin.forceActiveFocus(); } }
+                Push { objectName: "another-finger"; text: "Add another finger"; width: 190; anchors.horizontalCenter: parent.horizontalCenter; visible: setup.showsPrint && !setup.busy; onClicked: { setup.anotherFinger = true; (setup.settings.roundOpen ? hands : fingerPin).forceActiveFocus(); } }
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
+                    Push { objectName: "skip-test"; text: "Skip the test"; visible: setup.fingerResult === "testing"; onClicked: setup.settings.cancel() }
+                    Push { objectName: "test-again"; text: "Test again"; visible: setup.testing && setup.showsPrint && !setup.busy && setup.fingerResult !== "recognised"; onClicked: setup.testFinger() }
+                }
             }
 
             Column { // face
                 width: parent.width; spacing: 12; visible: setup.step === "face"
                 Words { text: setup.face ? "Your face is set up. You can test it, or add another picture so that it recognises you better: with glasses, or from a slightly different angle." : "Then you can sign in by looking at the camera. Websites always ask for your PIN or a finger as well." }
-                Todo { visible: setup.provenPin === ""; number: 1; words: "Type your PIN. It keeps others from adding their face." }
-                Secret { id: facePin; objectName: "face-pin"; visible: setup.provenPin === ""; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: setup.recordFace() }
-                Todo { number: setup.provenPin === "" ? 2 : 1; words: "Press Record and look at the camera." }
+                Todo { visible: !setup.settings.roundOpen; number: 1; words: "Type your PIN. It keeps others from adding their face." }
+                Secret { id: facePin; objectName: "face-pin"; visible: !setup.settings.roundOpen; placeholderText: "Your PIN"; enabled: !setup.busy; onAccepted: setup.recordFace() }
+                Todo { number: setup.settings.roundOpen ? 1 : 2; words: "Press Record and look at the camera." }
                 Row {
                     spacing: 8
-                    Push { id: faceButton; objectName: "record-face"; text: setup.face ? "Add a picture" : "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || facePin.text !== ""); onClicked: setup.recordFace() }
+                    Push { id: faceButton; objectName: "record-face"; text: setup.face ? "Add a picture" : "Record"; main: true; enabled: !setup.busy && (setup.settings.roundOpen || facePin.text !== ""); onClicked: setup.recordFace() }
                     Push { objectName: "test-face"; text: "Test"; visible: setup.face === true; enabled: !setup.busy; onClicked: { setup.faceTested = true; setup.settings.testFace(); } }
                 }
                 Words { visible: !countdown.counting; text: setup.busy ? "" : Face.pictureHint(setup.face === true) }
@@ -399,7 +412,7 @@ Rectangle {
                     Countdown { id: countdown; objectName: "countdown"; color: setup.colours.text; onReady: pin => setup.settings.enrolFace(pin) }
                     Words { width: 300; anchors.verticalCenter: parent.verticalCenter; font.bold: true; text: "Get ready and look at the camera." }
                 }
-                Words { objectName: "face-said"; font.bold: true; text: countdown.counting ? "" : setup.faceTested ? Face.resultText(setup.settings.faceResult) : Face.recordingResultText(setup.settings.faceResult) }
+                Words { objectName: "face-said"; font.bold: true; text: countdown.counting ? "" : setup.faceResult === "round-closed" ? Face.roundClosedText() : setup.faceTested ? Face.resultText(setup.settings.faceResult) : Face.recordingResultText(setup.settings.faceResult) }
             }
 
             Column { // done
@@ -444,7 +457,7 @@ Rectangle {
             objectName: "next"
             text: Steps.onward(setup.step, setup.fingers, setup.face)
             // The PIN step has its own main button until there is a PIN.
-            main: setup.step === "welcome" || setup.step === "done" || (setup.step === "pin" && setup.provenPin !== "") || (setup.step === "finger" && setup.showsPrint)
+            main: setup.step === "welcome" || setup.step === "done" || (setup.step === "pin" && setup.pinWorks) || (setup.step === "finger" && setup.showsPrint)
             enabled: setup.mayGoOn && (setup.reachable || setup.step === "done")
             onClicked: setup.goOn()
         }

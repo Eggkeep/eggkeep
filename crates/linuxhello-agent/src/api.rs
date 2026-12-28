@@ -1032,7 +1032,9 @@ impl Api {
     ///
     /// # Errors
     ///
-    /// As [`Api::begin_pin_change`] with a PIN set.
+    /// As [`Api::begin_pin_change`] with a PIN set, and [`ApiError::Denied`] on a prompt whose round has
+    /// closed: its caller sends no PIN, and must hear at once that one is needed
+    /// (`a_round_closes_at_a_lock_and_with_its_prompt`).
     pub fn begin_change(
         &mut self,
         caller: Caller,
@@ -1040,18 +1042,21 @@ impl Api {
         has_pin: bool,
         action: Action,
     ) -> Result<(PinStart, bool), ApiError> {
+        let (now, locks) = (self.now, self.locks.count());
+        let key = caller.uid.zip(PromptId::parse(prompt_id));
+        let round = key
+            .and_then(|key| self.rounds.get(&key))
+            .filter(|_| covers(action));
+        let in_round = round.is_some();
+        if round.is_some_and(|round| !round.allows(now, locks)) {
+            return self.audited(&caller, Err(ApiError::Denied));
+        }
         let start = self.begin_pin_change(caller, prompt_id, true, has_pin)?;
         self.set_job_action(start.opener_uid, &start.prompt, action);
-        let (now, locks) = (self.now, self.locks.count());
         let key = (start.opener_uid, start.prompt.clone());
-        let in_round = covers(action)
-            && self.rounds.get_mut(&key).is_some_and(|round| {
-                let allowed = round.allows(now, locks);
-                if allowed {
-                    round.change_starts();
-                }
-                allowed
-            });
+        if let Some(round) = self.rounds.get_mut(&key).filter(|_| in_round) {
+            round.change_starts();
+        }
         Ok((start, in_round))
     }
 
@@ -1362,9 +1367,9 @@ impl Api {
         self.passkey_lists.retain(|(uid, prompt), list| {
             list.is_open(now, locks) && store_has(&self.store, *uid, prompt)
         });
-        self.rounds.retain(|(uid, prompt), round| {
-            round.lives(now, locks) && store_has(&self.store, *uid, prompt)
-        });
+        // A round that has closed is kept until its prompt goes, so that a late change is refused at once.
+        self.rounds
+            .retain(|(uid, prompt), _| store_has(&self.store, *uid, prompt));
     }
 
     /// Announces a PIN (`ExpectPin`, ADR-0021 amendment 2026-11-18): the connection that opened

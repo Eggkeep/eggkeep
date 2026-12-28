@@ -32,6 +32,11 @@ TestCase {
             function enrolFinger(finger, pin) { calls.push("enrolFinger " + finger + " " + pin); fingerResult = "recording"; }
             function enrolFace(pin) { calls.push("enrolFace " + pin); faceResult = "recording"; }
             function testFace() { calls.push("testFace"); faceResult = "testing"; }
+            property bool roundOpen: false
+            function openRound(pin) { calls.push("openRound " + pin); }
+            function finishRound() { calls.push("finishRound"); roundOpen = false; }
+            function testFinger() { calls.push("testFinger"); fingerResult = "testing"; }
+            function cancel() { calls.push("cancel"); }
         }
     }
     Component { id: setupItem; Setup { width: 780; height: 640 } }
@@ -190,44 +195,66 @@ TestCase {
         var setup = show(Object.assign({ pinJson: '{"set":true}', fingersJson: "[]", faceJson: '{"has":false}' }, extra || {}), "pin");
         part(setup, "test-field").text = "246810"; setup.testPin();
         compare(part(setup, "test-field").text, "");
-        compare(setup.provenPin, "", "not before the Agent said so");
+        compare(setup.settings.calls, ["testPin 246810"], "no round before the Agent said so");
         setup.settings.pinResult = "right";
+        compare(setup.settings.calls[1], "openRound 246810");
+        compare(setup.tryingPin, "", "the wizard keeps no PIN");
+        setup.settings.roundOpen = true;
+        setup.settings.calls = [];
         return setup;
     }
 
-    function test_the_pin_that_was_tried_out_serves_the_first_finger_only() {
+    function test_the_pin_that_was_tried_out_serves_a_whole_round() {
         var setup = proven();
         verify(part(setup, "pin-works").head.indexOf("It works") === 0);
-        setup.goOn(); setup.recordFinger();
-        compare(setup.settings.calls[1], "enrolFinger right-index-finger 246810");
-        setup.settings.fingerResult = "failure: too-short";
+        setup.goOn();
+        verify(!part(setup, "finger-pin").visible);
         setup.recordFinger();
-        compare(setup.settings.calls.length, 3, "after a bad reading the PIN is still there");
+        compare(setup.settings.calls, ["enrolFinger right-index-finger "]);
         setup.settings.fingerResult = "recorded";
-        compare(setup.provenPin, "");
         verify(!part(setup, "finger-form").visible, "first the finished print");
         compare(part(setup, "print").complete, true);
+        tryCompare(setup.settings, "fingerResult", "testing");
+        compare(part(setup, "finger-said").text, "Now try it out: touch the sensor once more with this finger.");
+        verify(part(setup, "skip-test").visible && !part(setup, "another-finger").visible);
+        setup.settings.fingerResult = "failure: not-recognised";
+        verify(!part(setup, "print").complete && part(setup, "test-again").visible);
+        part(setup, "test-again").clicked();
+        setup.settings.fingerResult = "recognised";
+        verify(part(setup, "finger-said").text.indexOf("It works.") === 0 && !part(setup, "test-again").visible);
         part(setup, "another-finger").clicked();
-        verify(part(setup, "finger-pin").visible);
-        setup.recordFinger(); setup.recordFace();
-        compare(setup.settings.calls.length, 3, "nothing more is recorded without the PIN");
+        verify(part(setup, "finger-form").visible && !part(setup, "finger-pin").visible);
+        compare(part(setup, "finger-said").text, "");
+        setup.settings.calls = [];
+        setup.recordFinger();
+        setup.settings.fingerResult = "failure: duplicate";
+        picture(setup);
+        compare(setup.settings.calls, ["enrolFinger right-index-finger ", "enrolFace "]);
+        setup.finished();
+        verify(!setup.settings.roundOpen, "closing the window ends the round");
     }
 
-    function test_the_pin_that_was_tried_out_is_forgotten() {
-        var closed = proven(); closed.finished();
-        compare(closed.provenPin, "");
-        var late = proven(); compare(part(late, "proof-ends").interval, 300000); verify(part(late, "proof-ends").running);
-        part(late, "proof-ends").triggered();
-        compare(late.provenPin, "");
-        var refused = proven(); refused.recordFinger(); refused.settings.fingerResult = "failure: not-recognised";
-        compare(refused.provenPin, "");
+    function test_a_change_that_comes_too_late_asks_for_the_pin_again() {
+        var setup = proven();
+        setup.goOn(); setup.recordFinger();
+        setup.settings.roundOpen = false;
+        setup.settings.fingerResult = "round-closed";
+        verify(part(setup, "finger-pin").visible && part(setup, "finger-form").visible);
+        verify(part(setup, "finger-said").text.indexOf("without your PIN is over") > 0);
+        setup.settings.calls = [];
+        setup.recordFinger();
+        compare(setup.settings.calls, [], "nothing more is recorded without the PIN");
+        part(setup, "finger-pin").text = "246810"; setup.recordFinger();
+        compare(setup.settings.calls, ["enrolFinger right-index-finger 246810"]);
     }
 
     function test_a_wrong_pin_at_the_test_is_said_and_not_kept() {
         var setup = show({ pinJson: '{"set":true}' }, "pin");
         part(setup, "test-field").text = "999999"; setup.testPin();
         setup.settings.pinResult = "failure: not-recognised";
-        compare(setup.provenPin + setup.tryingPin, "");
+        compare(setup.tryingPin, "");
+        compare(setup.settings.calls, ["testPin 999999"]);
+        verify(!setup.pinWorks);
         compare(part(setup, "test-said").text, "That is not your PIN. Try again.");
         compare(part(setup, "pin-said").text, "");
         verify(part(setup, "next").enabled, "the test can be left out");
@@ -247,18 +274,22 @@ TestCase {
         type("246810"); keyClick(Qt.Key_Return);
         compare(setup.settings.calls[1], "testPin 246810");
         setup.settings.pinResult = "right";
+        compare(setup.settings.calls[2], "openRound 246810");
+        setup.settings.roundOpen = true;
         keyClick(Qt.Key_Return);
         compare(setup.step, "finger");
         verify(!part(setup, "finger-pin").visible, "the PIN is not asked for twice in a row");
         part(setup, "record-finger").forceActiveFocus(); keyClick(Qt.Key_Return);
-        compare(setup.settings.calls[2], "enrolFinger right-index-finger 246810");
+        compare(setup.settings.calls[3], "enrolFinger right-index-finger ");
         setup.settings.fingerResult = "recorded"; setup.settings.fingersJson = '["right-index-finger"]';
-        setup.goOn();
+        tryVerify(function () { return setup.settings.calls[4] === "testFinger"; });
+        setup.settings.fingerResult = "recognised";
+        keyClick(Qt.Key_Return);
         compare(setup.step, "face");
         part(setup, "countdown").second = 1;
-        type("246810"); keyClick(Qt.Key_Return);
-        tryVerify(function () { return setup.settings.calls.length === 4; });
-        compare(setup.settings.calls[3], "enrolFace 246810", "after the first finger the PIN is typed again");
+        keyClick(Qt.Key_Return);
+        tryVerify(function () { return setup.settings.calls.length === 6; });
+        compare(setup.settings.calls[5], "enrolFace ", "one PIN for the finger and the face");
     }
 
     function test_two_different_pins_or_a_broken_rule_never_reach_the_agent() {

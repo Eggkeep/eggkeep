@@ -11,13 +11,14 @@ ColumnLayout {
     property string question: "" // "Delete your face?"; empty while nothing is asked
     property string action: ""   // on the button: "Delete"
     property string hint: ""     // what to think of before going on; empty for nothing
+    property bool needsPin: true // false in an open round: then it asks only whether to go on, and hands on an empty PIN
     signal confirmed(string pin)
     signal cancelled()
     visible: question !== ""
     spacing: Kirigami.Units.smallSpacing
 
     // On a line of its own, so that it fits a narrow window.
-    QQC2.Label { objectName: "question"; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: ask.question + " Type your PIN:"; font.bold: true }
+    QQC2.Label { objectName: "question"; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: ask.question + (ask.needsPin ? " Type your PIN:" : ""); font.bold: true }
     QQC2.Label { objectName: "hint"; Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""; text: ask.hint }
     RowLayout {
         spacing: Kirigami.Units.largeSpacing
@@ -25,6 +26,7 @@ ColumnLayout {
             id: pin
             objectName: "asked-pin"
             placeholderText: ""
+            visible: ask.needsPin
             onVisibleChanged: { text = ""; if (visible) forceActiveFocus(); }
             onAccepted: if (yes.enabled) yes.clicked()
             Keys.onEscapePressed: ask.cancelled()
@@ -33,7 +35,7 @@ ColumnLayout {
             id: yes
             objectName: "confirm"
             text: ask.action
-            enabled: pin.text !== ""
+            enabled: pin.text !== "" || !ask.needsPin
             onClicked: { var typed = pin.text; pin.text = ""; ask.confirmed(typed); }
         }
         QQC2.Button { text: "Cancel"; onClicked: ask.cancelled() }

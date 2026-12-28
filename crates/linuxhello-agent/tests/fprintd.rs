@@ -1191,10 +1191,13 @@ fn a_round_closes_at_a_lock_and_with_its_prompt() {
         let id = open_prompt(&client, "round").await;
         change(&client, &socket, &id, OPEN, Some(b"1234")).await;
         locks.note();
-        assert_eq!(
-            change(&client, &socket, &id, DELETE_THUMB, None).await,
-            None
-        );
+        // The page sends no PIN in a round, so it hears at once that the round is over.
+        let late = call(&client, "DeleteFingerprint", &(id.as_str(), "left-thumb")).await;
+        assert!(is_error(&late, "io.github.LinuxHello.Error.Denied"), "{late:?}");
+        // One more PIN on the same prompt opens the next round.
+        let again = change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        assert_eq!(again, word("success"));
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
         // A prompt of the same id that is opened again starts without a round.
         let id = open_prompt(&client, "round-2").await;
         change(&client, &socket, &id, OPEN, Some(b"1234")).await;
