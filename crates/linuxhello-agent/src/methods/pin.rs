@@ -281,6 +281,10 @@ impl PinVerifier for KeyAwareVerifier {
     fn stretched(&self, uid: u32, pin: &[u8]) -> Result<Auth, VerifyError> {
         self.inner.stretched(uid, pin)
     }
+
+    fn held_back_for(&self) -> Option<u32> {
+        self.inner.held_back_for()
+    }
 }
 
 /// The verifier of an Agent that has no way to check a PIN yet: always unavailable.
