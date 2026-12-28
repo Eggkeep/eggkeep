@@ -146,4 +146,40 @@ TestCase {
         page.settings.fingerResult = "cancelled: ";
         verify(!findChild(page, "cancel").visible && !silence.running);
     }
+
+    function test_every_button_on_the_face_page_works_the_same_way_and_the_pin_is_typed_once() {
+        for (var way of [["record-face", "enrolFace 246810"], ["delete-face", "deleteFace 246810"]]) {
+            var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+            verify(!findChild(page, "ask-pin").visible, "no field before a button is pressed");
+            findChild(page, way[0]).clicked();
+            compare(page.settings.calls, [], "nothing happens before the PIN");
+            verify(findChild(page, "ask-pin").visible && !findChild(page, way[0]).visible);
+            findChild(page, "asked-pin").text = "246810";
+            findChild(page, "confirm").clicked();
+            compare(page.settings.calls, [way[1]]);
+            compare(findChild(page, "asked-pin").text, "");
+            verify(!findChild(page, "ask-pin").visible);
+        }
+        var tested = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        findChild(tested, "test-face").clicked();
+        compare(tested.settings.calls, ["testFace"], "a test needs no PIN");
+        findChild(tested, "cancel-face").clicked();
+        verify(tested.settings.cancelled);
+    }
+
+    function test_the_finger_page_asks_for_the_pin_after_the_button_too() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        findChild(page, "record").clicked();
+        verify(findChild(page, "question").text.indexOf("Record your right index finger?") === 0);
+        page.width = 480;
+        wait(50);
+        verify(findChild(page, "ask-pin").implicitWidth <= 480, "it fits a narrow window");
+        compare(page.settings.calls, []);
+        findChild(page, "asked-pin").text = "246810";
+        findChild(page, "confirm").clicked();
+        compare(page.settings.calls, ["enrolFinger right-index-finger 246810"]);
+        page.settings.fingerResult = "failure: not-recognised";
+        findChild(page, "finger-feedback").acknowledged();
+        verify(findChild(page, "ask-pin").visible, "a wrong PIN can be typed again");
+    }
 }

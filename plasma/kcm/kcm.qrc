@@ -15,7 +15,7 @@
 <file alias="Hands.qml">ui/Hands.qml</file>
 <file alias="Feedback.qml">ui/Feedback.qml</file>
 <file alias="feedback.js">ui/feedback.js</file>
-<file alias="ConfirmDelete.qml">ui/ConfirmDelete.qml</file>
+<file alias="AskPin.qml">ui/AskPin.qml</file>
 <file alias="FingerPrint.qml">ui/FingerPrint.qml</file>
 <file alias="MethodPicture.qml">ui/MethodPicture.qml</file>
 <file alias="ResetSection.qml">ui/ResetSection.qml</file>

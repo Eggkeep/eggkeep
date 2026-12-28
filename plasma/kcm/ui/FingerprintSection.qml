@@ -27,7 +27,7 @@ ColumnLayout {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         visible: section.enrolled !== null && section.enrolled.length === 0
-        text: "No finger is recorded. Choose a finger, type your PIN and press Record; then touch the sensor until it is done."
+        text: "Choose a finger below and press Record; then touch the sensor until it is done."
     }
     Repeater {
         model: section.enrolled || []
@@ -38,17 +38,27 @@ ColumnLayout {
                 text: "Delete"
                 objectName: "delete-" + modelData
                 enabled: !section.busy && section.asked === ""
-                onClicked: section.asked = modelData
+                onClicked: { section.toDelete = true; section.asked = modelData; }
             }
         }
     }
-    // The finger that Delete was pressed for, until the PIN is typed or the person cancels.
+    // The finger that a button was pressed for, until the PIN is typed or the person cancels, and whether to delete it.
     property string asked: ""
+    property bool toDelete: false
+    property string last: "" // the finger of the last action
     property bool deleting: false // the last action was a deletion, for the words after a wrong PIN
-    ConfirmDelete {
-        objectName: "confirm-delete"
-        what: section.asked === "" ? "" : "your " + Fingers.fingerWords(section.asked).toLowerCase()
-        onConfirmed: pin => { section.deleting = true; section.settings.deleteFinger(section.asked, pin); section.asked = ""; }
+    AskPin {
+        objectName: "ask-pin"
+        question: section.asked === "" ? "" : (section.toDelete ? "Delete your " : "Record your ") + Fingers.fingerWords(section.asked).toLowerCase() + "?"
+        action: section.toDelete ? "Delete" : "Record"
+        onConfirmed: pin => {
+            var finger = section.asked;
+            section.last = finger;
+            section.asked = "";
+            section.deleting = section.toDelete;
+            section.another = false;
+            if (section.toDelete) section.settings.deleteFinger(finger, pin); else section.settings.enrolFinger(finger, pin);
+        }
         onCancelled: section.asked = ""
     }
     // While a finger is recorded, and until the person goes on, the print takes the place of the form.
@@ -64,7 +74,7 @@ ColumnLayout {
     ColumnLayout {
         objectName: "form"
         Layout.fillWidth: true
-        visible: section.enrolled !== null && !section.showsPrint && hands.addable.length > 0
+        visible: section.enrolled !== null && !section.showsPrint && hands.addable.length > 0 && section.asked === ""
         QQC2.Label { text: "Click the finger you want to add:" }
         Hands {
             id: hands
@@ -75,25 +85,11 @@ ColumnLayout {
             onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
         }
         QQC2.Label { text: Fingers.fingerWords(hands.chosen); font.bold: true; Layout.preferredWidth: hands.width; horizontalAlignment: Text.AlignHCenter }
-        RowLayout {
-            QQC2.Label { text: "PIN:" }
-            Kirigami.PasswordField {
-                id: pin
-                placeholderText: ""
-                onAccepted: if (record.enabled) record.clicked()
-            }
-            QQC2.Button {
-                id: record
-                objectName: "record"
-                text: "Record"
-                enabled: pin.text !== "" && hands.chosen !== "" && !section.busy
-                onClicked: {
-                    section.another = false;
-                    section.deleting = false;
-                    section.settings.enrolFinger(hands.chosen, pin.text);
-                    pin.text = "";
-                }
-            }
+        QQC2.Button {
+            objectName: "record"
+            text: "Record"
+            enabled: hands.chosen !== "" && !section.busy
+            onClicked: { section.toDelete = false; section.asked = hands.chosen; }
         }
     }
     RowLayout {
@@ -129,5 +125,7 @@ ColumnLayout {
         objectName: "finger-feedback"
         result: section.showsPrint || section.settings.fingerResult === "recorded" ? "" : section.settings.fingerResult
         text: section.deleting ? Fingers.deletingText(section.settings.fingerResult) : Fingers.resultText(section.settings.fingerResult)
+        // After a wrong PIN the person can type it again at once.
+        onAcknowledged: if (section.settings.fingerResult === "failure: not-recognised") section.asked = section.last
     }
 }
