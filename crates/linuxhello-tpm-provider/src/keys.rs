@@ -214,6 +214,35 @@ impl Tpm {
         })
     }
 
+    /// Whether somebody has set the administration password of the TPM (`lockoutAuth`), which changes its
+    /// lockout settings: the bit `lockoutAuthSet` of `TPM2_PT_PERMANENT`. Only reads; changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`TpmError::Failed`] when the TPM does not say so. That is never taken for "no password".
+    pub fn has_administration_password(&mut self) -> Result<bool, TpmError> {
+        /// `TPMA_PERMANENT`: `ownerAuthSet`, `endorsementAuthSet`, then `lockoutAuthSet`.
+        const LOCKOUT_AUTH_SET: u32 = 1 << 2;
+        let (data, _) = self
+            .context
+            .execute_without_session(|ctx| {
+                ctx.get_capability(
+                    CapabilityType::TpmProperties,
+                    PropertyTag::Permanent.into(),
+                    1,
+                )
+            })
+            .map_err(classify)?;
+        if let CapabilityData::TpmProperties(properties) = data {
+            if let Some(property) = properties.find(PropertyTag::Permanent) {
+                return Ok(property.value() & LOCKOUT_AUTH_SET != 0);
+            }
+        }
+        Err(TpmError::Failed(
+            "the TPM does not report whether its administration password is set".to_string(),
+        ))
+    }
+
     /// The TPM's counter of wrong authorisations and the number at which it locks, for the whole
     /// machine: `(counter, limit)`. The counter only falls with time (every `interval` seconds of
     /// [`TpmLimits`]), whatever the right PINs that follow a wrong one.

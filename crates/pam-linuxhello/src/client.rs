@@ -9,6 +9,11 @@
 //! the bus. When the person uses the sensor or the camera instead, they press Enter on an empty
 //! PIN and the module waits for that method. The answer becomes a PAM code.
 //!
+//! KDE's lock screen asks two PAM services at the same time, and the module answers in both (ADR-0023,
+//! amendment of 2026-12-28). Behind the password field (`context=unlock:pin`) it asks for the PIN. In
+//! the service for a reader (`context=unlock:sensors`) it asks and says nothing and waits for a finger
+//! or the face, which then opens the screen without Enter (`wait_for_a_sensor`).
+//!
 //! Fail closed for login, as ADR-0023 decision 2 defines it: whenever Linux Hello cannot give a
 //! clear answer (the bus or the Agent is not there or hangs, the context is not named, the person
 //! gives no answer in time) the module returns *unavailable*, so the PAM stack goes on to the
@@ -27,9 +32,10 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use linuxhello_dbus::status::PIN_LOCKED;
+use linuxhello_dbus::status::{split_code, PIN_LOCKED, PIN_PAUSED};
 use linuxhello_dbus::{
-    is_password_word, PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH,
+    is_password_word, PromptId, SignIn, SignInPart, AGENT_BUS_NAME, AGENT_INTERFACE,
+    AGENT_OBJECT_PATH,
 };
 use zeroize::Zeroizing;
 
@@ -60,10 +66,6 @@ const CLEAR_FIELD_LINE: &str = "Now clear the field, type your account password 
 /// the PIN still can: it was unplugged, or libfprint switched it off for a while to let it cool down
 /// (#767).
 const READER_GONE_LINE: &str = "The fingerprint sensor is not available now. Use your PIN.";
-
-/// The contexts a module argument may name (the policy schema's contexts, ADR-0023 amendment of
-/// 2026-11-19, point 3).
-pub const CONTEXTS: [&str; 4] = ["login", "unlock", "sudo", "session"];
 
 /// What the module answers PAM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,7 +502,10 @@ pub fn authenticate_at(
     conversation: &mut dyn Conversation,
 ) -> Code {
     let start = Instant::now();
-    let Some(context) = request.context.filter(|c| CONTEXTS.contains(c)) else {
+    let Some((argument, asked)) = request
+        .context
+        .and_then(|argument| Some((argument, SignIn::parse(argument)?)))
+    else {
         return Code::Unavailable;
     };
     // A name that is no user is "unavailable", not "unknown": `PAM_USER_UNKNOWN` ends the stack under
@@ -516,7 +521,9 @@ pub fn authenticate_at(
         return Code::Unavailable;
     }
     let Ok(mut agent) = BusAgent::connect(bus, limits) else {
-        conversation.info(UNAVAILABLE_LINE);
+        if asked.part != SignInPart::Sensors {
+            conversation.info(UNAVAILABLE_LINE);
+        }
         return Code::Unavailable;
     };
     let nanos = std::time::SystemTime::now()
@@ -530,16 +537,77 @@ pub fn authenticate_at(
         conversation,
         prompt.as_str(),
         uid,
-        context,
+        argument,
         limits,
         start,
     )
+}
+
+/// Waits for a finger or the face in the lock screen's service for a reader, without a question and
+/// without a message (`a_finger_in_the_sensor_service_opens_without_a_question`; ADR-0023, amendment of
+/// 2026-12-28).
+///
+/// The Agent lets a finger that missed touch again. KDE cannot stop a service that asks nothing, so
+/// the wait ends after `limits.total`, and the prompt is closed so that the reader is free
+/// (`the_sensor_service_gives_the_reader_back_after_two_minutes`). KDE leaves a service that answered
+/// "unavailable" out until the next lock, so that is the answer only when nothing could run
+/// (`time_that_ran_out_is_not_unavailable`). When everything that ran has ended, such as a camera that
+/// found nobody, the answer waits for the same end: newer versions of KDE start the service again at
+/// once, and the camera would never rest
+/// (`a_sensor_service_whose_methods_have_all_ended_waits_and_is_denied`).
+fn wait_for_a_sensor(
+    agent: &mut dyn Agent,
+    prompt: &str,
+    uid: u32,
+    argument: &str,
+    limits: &Limits,
+    start: Instant,
+) -> Code {
+    let end = start + limits.total;
+    if agent
+        .call("OpenPrompt", &[Arg::Str(prompt), Arg::I64(i64::from(uid))])
+        .is_err()
+    {
+        return Code::Unavailable;
+    }
+    let code = sensor_answer(agent, prompt, argument, end).unwrap_or(Code::Unavailable);
+    let _ = agent.call("ClosePrompt", &[Arg::Str(prompt)]);
+    if code == Code::Denied {
+        std::thread::sleep(end.saturating_duration_since(Instant::now()));
+    }
+    code
+}
+
+/// What the Agent says about the finger and the face until `end`.
+fn sensor_answer(
+    agent: &mut dyn Agent,
+    prompt: &str,
+    argument: &str,
+    end: Instant,
+) -> Result<Code, Fault> {
+    agent.call("Subscribe", &[Arg::Str(prompt)])?;
+    agent.call("Authenticate", &[Arg::Str(prompt), Arg::Str(argument)])?;
+    let mut ran = false;
+    while let Some(signal) = agent.signal(prompt, end)? {
+        match signal {
+            Signal::Active(methods) => ran |= !methods.is_empty(),
+            Signal::Result(result, ..) if result == "success" => return Ok(Code::Success),
+            Signal::Result(..) | Signal::Closed if ran => return Ok(Code::Denied),
+            Signal::Result(..) | Signal::Closed | Signal::AgentLeft => {
+                return Ok(Code::Unavailable)
+            }
+            Signal::PinEnded(..) | Signal::ReaderGone => {}
+        }
+    }
+    Ok(Code::Denied)
 }
 
 /// The flow on an `agent`: open the prompt, start, ask, wait, close. The prompt is always closed
 /// once it was opened (`the_prompt_is_always_closed`). When a call to the Agent or the bus fails
 /// the person is told that Linux Hello is not available (`an_unreachable_agent_is_announced`);
 /// an answer of *unavailable* the person chose (an empty PIN) or a timeout is not announced.
+///
+/// `argument` is what the PAM file names: a context, and for the lock screen a part of it ([`SignIn`]).
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     agent: &mut dyn Agent,
@@ -547,10 +615,16 @@ pub fn run(
     conversation: &mut dyn Conversation,
     prompt: &str,
     uid: u32,
-    context: &str,
+    argument: &str,
     limits: &Limits,
     start: Instant,
 ) -> Code {
+    let Some(SignIn { context, part }) = SignIn::parse(argument) else {
+        return Code::Unavailable;
+    };
+    if part == SignInPart::Sensors {
+        return wait_for_a_sensor(agent, prompt, uid, argument, limits, start);
+    }
     let mut start = start;
     let mut prompt = prompt.to_string();
     let mut told = Vec::new();
@@ -576,6 +650,8 @@ pub fn run(
             conversation: &mut *conversation,
             prompt: &prompt,
             context,
+            argument,
+            beside_sensors: part == SignInPart::Pin,
             limits,
             end: start + limits.total,
             came: VecDeque::new(),
@@ -610,7 +686,7 @@ pub fn run(
 const MAX_CONDITIONS: usize = 8;
 
 /// Shows the Agent's conditions for the prompt's user as PAM messages, an error for `severe` and
-/// a text otherwise, each code once (`told` holds those already shown). A locked PIN is not shown but
+/// a text otherwise, each code once (`told` holds those already shown). A locked or paused PIN is not shown but
 /// returned, as its sentence: what the person can do instead depends on the methods that run. A call
 /// that fails is ignored: the status never changes the answer and never asks anything
 /// (`the_conditions_are_shown_as_pam_messages`, `a_failed_status_call_changes_nothing`).
@@ -627,7 +703,9 @@ fn tell(
         if told.len() >= MAX_CONDITIONS {
             return pin_locked;
         }
-        if code == PIN_LOCKED {
+        // A PIN paused for everybody is as much out of use as the person's own lock (P-36).
+        if [PIN_LOCKED, PIN_PAUSED].contains(&split_code(&code).0) {
+            // With both the person reads about the pause, which the Agent names last.
             pin_locked = Some(sentence);
             continue;
         }
@@ -761,6 +839,10 @@ struct Attempt<'a> {
     prompt: &'a str,
     /// What the person signs in to.
     context: &'a str,
+    /// The same as the Agent is told it, with the part of the sign-in where there is one.
+    argument: &'a str,
+    /// Whether the finger and the face are asked for in another service at the same time.
+    beside_sensors: bool,
     /// The limits.
     limits: &'a Limits,
     /// When the attempt must be over.
@@ -919,8 +1001,10 @@ impl Attempt<'_> {
     fn steps(mut self, context: &str, answer: Option<Answer>) -> Result<Ended, Fault> {
         let mut answer = answer;
         self.agent.call("Subscribe", &[Arg::Str(self.prompt)])?;
-        self.agent
-            .call("Authenticate", &[Arg::Str(self.prompt), Arg::Str(context)])?;
+        self.agent.call(
+            "Authenticate",
+            &[Arg::Str(self.prompt), Arg::Str(self.argument)],
+        )?;
         let mut until = self.soon(self.limits.call);
         let mut answered: Option<Vec<String>> = None;
         let mut pin_sent = false;
@@ -1080,6 +1164,14 @@ impl Attempt<'_> {
                         };
                         match asked {
                             Asked::Sent => pin_sent = true,
+                            // The sensors answer in the other service. People press Enter after a
+                            // touch from habit, so the first empty answer only asks again
+                            // (`an_empty_answer_beside_the_sensor_service_asks_again_at_once`).
+                            Asked::Empty if !other && self.beside_sensors && empty == 0 => {
+                                empty = 1;
+                                until = self.soon(ALREADY_HERE);
+                                continue;
+                            }
                             // Only the PIN can be used and the person gave none: they want the
                             // password.
                             Asked::Empty if !other => return Ok(Ended::With(Code::Unavailable)),

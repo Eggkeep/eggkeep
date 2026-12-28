@@ -29,6 +29,11 @@ function pinFirstText() {
     return "After each start of the computer, type your PIN once. After that your face is enough.";
 }
 
+// Said above the PIN field when a change came too late for its round.
+function roundClosedText() {
+    return "The time for changes without your PIN is over, or the screen was locked.";
+}
+
 // Whether an action is running, so that no second one starts.
 function busy(faceResult) {
     return faceResult === "recording" || faceResult === "testing" || faceResult === "deleting";

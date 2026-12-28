@@ -171,7 +171,7 @@ finish $p
 p=libpam-linuxhello
 put $p 644 "$rel/libpam_linuxhello.so" /usr/lib/x86_64-linux-gnu/security/pam_linuxhello.so
 put $p 755 "$here/linuxhello-pam" /usr/sbin/linuxhello-pam
-for f in scripts/prototype/pam-insert.awk scripts/prototype/lock-screen-pam.sh crates/pam-linuxhello/pam.d/kde-unavailable; do
+for f in scripts/prototype/pam-insert.awk scripts/prototype/lock-screen-pam.sh crates/pam-linuxhello/pam.d/kde-unavailable crates/pam-linuxhello/pam.d/kde-sensors; do
   put $p 644 "$root/$f" "/usr/share/linuxhello/pam/$(basename "$f")"
 done
 finish $p

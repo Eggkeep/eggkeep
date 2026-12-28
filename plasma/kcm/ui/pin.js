@@ -88,13 +88,21 @@ function lockedMinutes(statusJson) {
     return number ? Number(number[1]) : 0;
 }
 
+// What still works while the PIN is locked, or paused with every other PIN on the computer, and what the account password can
+// do. During a pause no finger and no face is named: right after a start neither is a way in.
+function wayOut(paused) {
+    return paused
+        ? "Your account password still works. You can also unlock the PIN now with it: nothing is deleted. After that you have three wrong tries. This works once, until the computer has forgotten enough of the wrong PINs."
+        : "Your account password, your fingers and your face still work. You can also unlock the PIN now with your account password: nothing is deleted. That works once, until you have used the right PIN.";
+}
+
 // The words for lockResult: how ending the lock with the account password is going, or ended (#792).
 function lockText(lockResult) {
     if (lockResult === "") return "";
     if (lockResult === "unlocking") return "Type your account password in the window that opens.";
     if (lockResult === "unlocked") return "Done. You can use your PIN again.";
     if (lockResult.indexOf("cancelled") === 0) return "Your PIN is still locked.";
-    if (lockResult === "LimitReached") return "This works only once until you have used the right PIN. Please wait until the time is over; your account password works meanwhile.";
+    if (lockResult === "LimitReached") return "This works only once, and you have used it. Please wait until the time is over; your account password works meanwhile.";
     if (lockResult === "InvalidArgument") return "Your PIN is not locked any more.";
     if (lockResult.indexOf("failure: not-recognised") === 0) return "The account password was not right. Your PIN is still locked.";
     return "Linux Hello could not do that. Your PIN is still locked.";

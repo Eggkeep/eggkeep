@@ -111,6 +111,8 @@ fn main() -> ExitCode {
         passkey_file_command(&args, &mut out)
     } else if args == ["notify"] {
         status::notify::run(&host, &mut status::notify::SessionNotifier::default())
+    } else if args == ["notify", "--stay"] {
+        status::notify::stay(&host, &mut status::notify::SessionNotifier::default())
     } else if matches!(args[0].as_str(), "status" | "doctor") {
         status::run(
             &args,

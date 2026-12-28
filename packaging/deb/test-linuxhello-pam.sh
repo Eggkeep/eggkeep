@@ -9,7 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 dir="$(mktemp -d)"; trap 'rm -rf "$dir"' EXIT
 root="$here/../.."
 mkdir "$dir/share" "$dir/vendor" "$dir/xdg"
-cp "$root"/scripts/prototype/{pam-insert.awk,lock-screen-pam.sh} "$root/crates/pam-linuxhello/pam.d/kde-unavailable" "$dir/share/"
+cp "$root"/scripts/prototype/{pam-insert.awk,lock-screen-pam.sh} "$root"/crates/pam-linuxhello/pam.d/kde-{unavailable,sensors} "$dir/share/"
 export LH_PAM_ETC="$dir" LH_PAM_VENDOR="$dir/vendor" LH_XDG="$dir/xdg" LINUXHELLO_SHARE="$dir/share" LH_PAM_ETC_TEST=yes
 cmd="$here/linuxhello-pam"
 pass=0; fail=0
@@ -117,6 +117,24 @@ check "unlock keeps KDE's own services off the reader and the camera" 'cmp -s "$
 check "unlock lets the lock screen show the question" 'grep -q "ShowPromptInRegularAuthenticator=true" "$dir/xdg/kscreenlockerrc"'
 "$cmd" disable --all >/dev/null
 check "disable --all leaves nothing of the lock screen behind" '[ -z "$(ls "$dir"/kde* "$dir/xdg/kscreenlockerrc" 2>/dev/null)" ]'
+
+# Plasma 6 has a service for a reader (ADR-0023, amendment of 2026-12-28; #789).
+"$cmd" enable unlock >/dev/null # as the version before did it: everything in "kde"
+echo 'auth required pam_fprintd.so' > "$dir/vendor/kde-fingerprint"
+"$cmd" complete >/dev/null
+check "complete moves the finger and the face to KDE's service for a reader" 'grep -q "context=unlock:pin # linux-hello$" "$dir/kde" && [ "$(count "$dir/kde")" = 1 ] && cmp -s "$dir/kde-fingerprint" "$dir/share/kde-sensors"'
+check "and keeps KDE's service for a face off the camera" 'cmp -s "$dir/kde-face" "$dir/share/kde-unavailable"'
+cat "$dir"/kde* > "$dir/once"; "$cmd" complete >/dev/null
+check "complete changes nothing the second time" 'cat "$dir"/kde* | cmp -s - "$dir/once"'
+"$cmd" disable unlock >/dev/null
+check "disable unlock leaves nothing behind there either" '[ -z "$(ls "$dir"/kde* 2>/dev/null)" ]'
+"$cmd" complete >/dev/null
+check "complete turns nothing on where the lock screen is off" '[ -z "$(ls "$dir"/kde* 2>/dev/null)" ]'
+"$cmd" enable unlock >/dev/null
+check "enable uses both services at once" 'grep -q "context=unlock:pin # linux-hello$" "$dir/kde" && grep -q "^auth required pam_linuxhello.so context=unlock:sensors$" "$dir/kde-fingerprint"'
+"$cmd" status > "$dir/status"
+check "status names the lock screen" 'grep -qx "unlock  enabled" "$dir/status"'
+"$cmd" disable --all >/dev/null; rm "$dir/vendor/kde-fingerprint"
 
 reset
 printf 'auth required pam_linuxhello.so context=sudo\n@include common-auth\n' > "$dir/sudo"; cp "$dir/sudo" "$dir/before"

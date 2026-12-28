@@ -58,12 +58,6 @@ function mayGoOn(step, hasPin, busy) {
     return !busy && (step !== "pin" || hasPin === true);
 }
 
-// Whether the PIN that was tried out is forgotten after a recording ended so: when it worked, and when the
-// Agent did not take the PIN. After a finger that read badly the person tries again without typing it.
-function endsProof(result) {
-    return result === "recorded" || result.indexOf("failure: not-recognised") === 0 || result.indexOf("locked") >= 0;
-}
-
 // The words for a test of the PIN, from pinResult; empty when the last action was no test.
 function testText(pinResult) {
     if (pinResult === "testing") return "Testing your PIN…";

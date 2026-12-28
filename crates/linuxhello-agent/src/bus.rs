@@ -22,8 +22,9 @@
 
 use futures_lite::StreamExt;
 use linuxhello_dbus::{
-    ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, AGENT_BUS_NAME, AGENT_INTERFACE,
-    AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
+    ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, SignInPart, AGENT_BUS_NAME,
+    AGENT_INTERFACE, AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION,
+    SIGNAL_CTAP_STATUS,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -48,13 +49,13 @@ use crate::methods::fingerprint::{Fprintd, FINGERS};
 use crate::methods::pin::enrol::{
     run_change, run_check, run_set, run_set_passkey_file, CheckJob, Job, PasskeyFiles, PinEnrolment,
 };
-use crate::methods::pin::{opens_window, KeyProbe, PinInbox, PinVerifier};
-use crate::orchestrator::{Method, Orchestrator, Reporter};
+use crate::methods::pin::{opens_window, pause_of, KeyProbe, PinInbox, PinVerifier};
+use crate::orchestrator::{methods_of_part, Cancel, Method, MethodEnd, Orchestrator, Reporter};
 use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
 use crate::passkey::NoGesture;
 use crate::passkeylist::{Listed, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
-use crate::pinlock::EarlyEnd;
+use crate::pinlock::{EarlyEnd, Pause};
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::schema::parse_layer;
 use crate::policy::user_store::{UserPolicyStore, MAX_POLICY_BYTES};
@@ -395,15 +396,21 @@ impl AgentService {
         self.api.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the PIN key of `uid` still loads, asked of the key probe on a thread of its own and
+    /// Whether the PIN key of `uid` still loads and what the TPM has counted, asked of the key probe on a thread of its own and
     /// never under the state lock, so that a slow TPM provider holds up no other call
     /// (`a_slow_key_probe_does_not_hold_up_other_calls`, R-20, #362). `None`, "nobody can tell",
     /// without a uid or a probe, or when [`MAX_PROBES`] are already being asked.
     async fn key_answer(&self, uid: Option<u32>) -> KeyAnswer {
         let (Some(uid), Some(probe)) = (uid, self.api().key_probe()) else {
-            return KeyAnswer::Known(None);
+            return KeyAnswer::Known {
+                loads: None,
+                limits: None,
+            };
         };
-        KeyAnswer::Known(off_thread(move || probe.key_loads(uid)).await.flatten())
+        let (loads, limits) = off_thread(move || (probe.key_loads(uid), probe.tpm_limits()))
+            .await
+            .unwrap_or_default();
+        KeyAnswer::Known { loads, limits }
     }
 
     /// Sends the `Closed` signal for every prompt that closed since the last call, to the peers
@@ -499,11 +506,14 @@ impl AgentService {
     /// one: the prompt must not stay "running" (the way `Authenticate` ends without an updates
     /// channel), and the caller is told the service cannot do it now.
     fn end_unwaited(&self, prompt: &PromptId, opener: u32) -> AgentError {
-        self.api().agent_report(
+        let mut api = self.api();
+        api.close_round(opener, prompt);
+        api.agent_report(
             opener,
             prompt,
             Update::Result(Outcome::new(PromptResult::Failure)),
         );
+        drop(api);
         to_bus(ApiError::Unavailable)
     }
 
@@ -524,11 +534,34 @@ impl AgentService {
         action: Action,
         work: impl FnOnce(&PinStart) -> bool + Send + 'static,
     ) -> Result<(), AgentError> {
-        let (Some(pin_change), Some(lock), Some(updates), Some(verifier)) = (
+        let verifier = self
+            .pin_verifier
+            .clone()
+            .ok_or_else(|| to_bus(ApiError::Unavailable))?;
+        self.start_change(caller, prompt_id, action, verifier, move |start, _| {
+            Outcome::new(if work(start) {
+                PromptResult::Success
+            } else {
+                PromptResult::Failure
+            })
+        })
+    }
+
+    /// The same, where `work` says how the job ends and may report steps. No PIN is asked when a round that
+    /// covers `action` is open on this prompt (ADR-0027, amendment of 2026-12-28;
+    /// `in_an_open_round_no_change_asks_for_the_pin`).
+    fn start_change(
+        &self,
+        caller: Caller,
+        prompt_id: &str,
+        action: Action,
+        verifier: Arc<dyn PinVerifier>,
+        work: impl FnOnce(&PinStart, &Sender<AgentUpdate>) -> Outcome + Send + 'static,
+    ) -> Result<(), AgentError> {
+        let (Some(pin_change), Some(lock), Some(updates)) = (
             self.pin_change.clone(),
             self.lock.clone(),
             self.updates.clone(),
-            self.pin_verifier.clone(),
         ) else {
             return Err(to_bus(ApiError::Unavailable));
         };
@@ -536,41 +569,40 @@ impl AgentService {
             .uid
             .is_some_and(|uid| pin_change.enrolment.has_pin(uid));
         // The same checks as `ChangePin`: the caller's own prompt, a PIN set, one job at a time.
-        let start = {
-            let mut api = self.api();
-            let start = api
-                .begin_pin_change(caller, prompt_id, true, has_pin)
-                .map_err(to_bus)?;
-            api.set_job_action(start.opener_uid, &start.prompt, action);
-            start
-        };
+        let (start, in_round) = self
+            .api()
+            .begin_change(caller, prompt_id, has_pin, action)
+            .map_err(to_bus)?;
         // Registered before the call returns, so that a PIN sent right after it is not lost. It
         // waits for the PINs announced for this prompt and for no other (P-46).
-        let Some(wait) = pin_change.inbox.wait_for_prompt(PinTarget {
-            opener: start.opener_uid,
-            prompt: start.prompt.clone(),
-        }) else {
-            return Err(self.end_unwaited(&start.prompt, start.opener_uid));
+        let wait = if in_round {
+            None
+        } else {
+            let target = PinTarget {
+                opener: start.opener_uid,
+                prompt: start.prompt.clone(),
+            };
+            match pin_change.inbox.wait_for_prompt(target) {
+                Some(wait) => Some(wait),
+                None => return Err(self.end_unwaited(&start.prompt, start.opener_uid)),
+            }
         };
         let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
         self.spawn_job(&prompt, opener, move || {
             let ran = catch_unwind(AssertUnwindSafe(|| {
-                let check = CheckJob {
-                    subject: start.subject,
-                    wait: PIN_WAIT,
-                    lock: &lock,
-                    verifier: &*verifier,
-                    clock: wall_clock_seconds,
-                };
-                if let Err(outcome) = run_check(&check, &wait, &start.stop) {
-                    return outcome;
+                if let Some(wait) = wait {
+                    let check = CheckJob {
+                        subject: start.subject,
+                        wait: PIN_WAIT,
+                        lock: &lock,
+                        verifier: &*verifier,
+                        clock: wall_clock_seconds,
+                    };
+                    if let Err(outcome) = run_check(&check, &wait, &start.stop) {
+                        return outcome;
+                    }
                 }
-                drop(wait);
-                Outcome::new(if work(&start) {
-                    PromptResult::Success
-                } else {
-                    PromptResult::Failure
-                })
+                work(&start, &updates)
             }));
             // Whatever went wrong, the prompt must not stay "running" for ever.
             let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
@@ -897,6 +929,10 @@ fn apply_updates(
                     let notes = {
                         let service = service.get().await;
                         let mut api = service.api();
+                        if matches!(report.update, Update::Result(_)) {
+                            let now = service.started.elapsed();
+                            api.change_ended(report.uid, &report.prompt, report.generation, now);
+                        }
                         api.job_report(report.uid, &report.prompt, report.generation, report.update)
                     };
                     for note in &notes {
@@ -907,6 +943,47 @@ fn apply_updates(
         })
         .map_err(|e| zbus::Error::Failure(e.to_string()))?;
     Ok(())
+}
+
+/// How long a finger test waits for a touch before it gives the reader back.
+const FINGER_TEST_LIMIT: Duration = Duration::from_secs(30);
+
+/// One attempt of `method`, stopped by `stop` or after [`FINGER_TEST_LIMIT`], as the outcome of a prompt.
+fn finger_test(method: &mut dyn Method, stop: &Cancel) -> Outcome {
+    let limit = Cancel::default();
+    let (ended, end) = std::sync::mpsc::channel::<()>();
+    let (watched, limited) = (stop.clone(), limit.clone());
+    std::thread::spawn(move || {
+        let until = std::time::Instant::now() + FINGER_TEST_LIMIT;
+        while !watched.is_cancelled() && std::time::Instant::now() < until {
+            // Ends as soon as the attempt does, which drops the sender.
+            if end.recv_timeout(Duration::from_millis(50))
+                == Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            {
+                return;
+            }
+        }
+        limited.cancel();
+    });
+    let how = if method.available() {
+        method.run(&limit)
+    } else {
+        MethodEnd::Unavailable
+    };
+    drop(ended);
+    let failed = |reason| Outcome {
+        reason,
+        ..Outcome::new(PromptResult::Failure)
+    };
+    match how {
+        MethodEnd::Success => Outcome::new(PromptResult::Success),
+        MethodEnd::Failure(reason) => failed(reason),
+        MethodEnd::Cancelled if stop.is_cancelled() => Outcome::new(PromptResult::Cancelled),
+        MethodEnd::Cancelled => failed(linuxhello_dbus::PromptReason::Timeout),
+        MethodEnd::Unavailable | MethodEnd::LockedOut(_) => {
+            failed(linuxhello_dbus::PromptReason::None)
+        }
+    }
 }
 
 /// Whether the Agent's bus loop answers: a `GetCapabilities` call to its own name goes through the
@@ -990,6 +1067,13 @@ static CTAP_REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 
 /// How many [`off_thread`] calls are running.
 static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The pause of every PIN as `probe` knows it, which may wait for the TPM provider; [`Pause::Off`] when nobody can say.
+fn pause_now(probe: Option<&Arc<dyn KeyProbe>>) -> Pause {
+    probe
+        .and_then(|probe| probe.tpm_limits())
+        .map_or(Pause::Off, |limits| pause_of(&limits))
+}
 
 /// Runs `work` on a thread of its own and waits for it without blocking the bus thread: the thread
 /// closes its end of a socket pair when done, which wakes this one. `None` when [`MAX_PROBES`] are
@@ -1439,7 +1523,7 @@ impl AgentService {
     }
 
     /// Starts the authentication of a prompt for a context: the Agent runs the methods the
-    /// context allows and reports by the signals and `GetState`. Returns at once.
+    /// context allows, or for the lock screen a part of them (`unlock:pin`, `unlock:sensors`), and reports by the signals and `GetState`. Returns at once.
     async fn authenticate(
         &self,
         prompt_id: &str,
@@ -1456,6 +1540,8 @@ impl AgentService {
             .api()
             .begin_authentication(caller, prompt_id, context)
             .map_err(to_bus)?;
+        // From here on the policy context alone; the part only chooses among the methods.
+        let context = start.context.as_str();
         let notes = self
             .api()
             .started_notes(start.opener_uid, &start.prompt, context);
@@ -1475,8 +1561,17 @@ impl AgentService {
             opener: start.opener_uid,
             prompt: start.prompt.clone(),
         };
-        let methods = (self.methods)(start.subject, &target, context);
-        let deadline = self.auth_deadline;
+        let methods = methods_of_part(
+            start.part,
+            start.rule.factors,
+            (self.methods)(start.subject, &target, context),
+        );
+        let deadline = match start.part {
+            // The lock screen's service for a reader waits two minutes for a touch, and then the reader is
+            // free again (ADR-0023, amendment of 2026-12-28, point 3).
+            SignInPart::Sensors => self.auth_deadline * 2,
+            SignInPart::Whole | SignInPart::Pin => self.auth_deadline,
+        };
         let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
         // Asked on the job's thread, never here: logind may be slow.
         let seat_check = needs_local_seat(context)
@@ -1669,75 +1764,24 @@ impl AgentService {
         }
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (fingerprints, username) = self.fingerprints_of(&caller)?;
-        let (Some(pin_change), Some(lock), Some(updates)) = (
-            self.pin_change.clone(),
-            self.lock.clone(),
-            self.updates.clone(),
-        ) else {
-            return Err(to_bus(ApiError::Unavailable));
+        let (finger, verifier) = (finger.to_string(), Arc::clone(&fingerprints.verifier));
+        let work = move |start: &PinStart, updates: &Sender<AgentUpdate>| {
+            let mut progress = |step, done| {
+                let _ = updates.send(AgentUpdate {
+                    uid: start.opener_uid,
+                    prompt: start.prompt.clone(),
+                    generation: start.generation,
+                    update: Update::Progress(step, done, 0),
+                });
+            };
+            futures_lite::future::block_on(fingerprints.fprintd.enrol(
+                &username,
+                &finger,
+                &start.stop,
+                &mut progress,
+            ))
         };
-        let has_pin = caller
-            .uid
-            .is_some_and(|uid| pin_change.enrolment.has_pin(uid));
-        // The same checks as `ChangePin`: the caller's own prompt, a PIN set, one job at a time.
-        let start = {
-            let mut api = self.api();
-            let start = api
-                .begin_pin_change(caller, prompt_id, true, has_pin)
-                .map_err(to_bus)?;
-            api.set_job_action(start.opener_uid, &start.prompt, Action::Enrolment);
-            start
-        };
-        // Registered before the call returns, so that a PIN sent right after it is not lost. It
-        // waits for the PINs announced for this prompt and for no other (P-46).
-        let Some(wait) = pin_change.inbox.wait_for_prompt(PinTarget {
-            opener: start.opener_uid,
-            prompt: start.prompt.clone(),
-        }) else {
-            return Err(self.end_unwaited(&start.prompt, start.opener_uid));
-        };
-        let finger = finger.to_string();
-        std::thread::spawn(move || {
-            let ran = catch_unwind(AssertUnwindSafe(|| {
-                let check = CheckJob {
-                    subject: start.subject,
-                    wait: PIN_WAIT,
-                    lock: &lock,
-                    verifier: &*fingerprints.verifier,
-                    clock: wall_clock_seconds,
-                };
-                if let Err(outcome) = run_check(&check, &wait, &start.stop) {
-                    return outcome;
-                }
-                drop(wait);
-                let steps = updates.clone();
-                let (uid, prompt, generation) =
-                    (start.opener_uid, start.prompt.clone(), start.generation);
-                let mut progress = move |step, done| {
-                    let _ = steps.send(AgentUpdate {
-                        uid,
-                        prompt: prompt.clone(),
-                        generation,
-                        update: Update::Progress(step, done, 0),
-                    });
-                };
-                futures_lite::future::block_on(fingerprints.fprintd.enrol(
-                    &username,
-                    &finger,
-                    &start.stop,
-                    &mut progress,
-                ))
-            }));
-            // Whatever went wrong, the prompt must not stay "running" for ever.
-            let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
-            let _ = updates.send(AgentUpdate {
-                uid: start.opener_uid,
-                prompt: start.prompt,
-                generation: start.generation,
-                update: Update::Result(outcome),
-            });
-        });
-        Ok(())
+        self.start_change(caller, prompt_id, Action::Enrolment, verifier, work)
     }
 
     /// Starts the destructive reset after a forgotten PIN (ADR-0003, ADR-0027 point 5) on a prompt
@@ -1801,8 +1845,11 @@ impl AgentService {
     /// Starts ending the caller's PIN lock before its time (ADR-0027, amendment of 2026-12-27, second part; #792) on a
     /// prompt the caller opened: polkit asks the person for the account password (action
     /// `io.github.LinuxHello.end-pin-lock`), root needs no polkit. It is as if the time had run out, once until the
-    /// next right PIN. Returns at once; the end is the `Result` signal. `InvalidArgument` when the PIN is not locked
-    /// and `LimitReached` when it was ended early before; then nobody is asked for a password.
+    /// next right PIN. While every PIN on the computer is paused (P-36) it ends the pause too, for this person alone
+    /// and once until the TPM's count is below half again; three wrong PINs may follow (amendment of 2026-12-28, second
+    /// part; #843, `the_account_password_ends_a_paused_pin`). Returns at once; the end is the `Result` signal.
+    /// `InvalidArgument` when the PIN is neither locked nor paused and `LimitReached` when nothing is left that the
+    /// password could end; then nobody is asked for one.
     async fn end_pin_lock(
         &self,
         prompt_id: &str,
@@ -1819,9 +1866,15 @@ impl AgentService {
             .ok_or_else(|| to_bus(ApiError::Denied))?
             .as_str()
             .to_string();
+        // Asked before the state lock is taken, like the status (R-20, #362).
+        let probe = self.api().key_probe();
+        let asked = probe.clone();
+        let pause = off_thread(move || pause_now(asked.as_ref()))
+            .await
+            .unwrap_or(Pause::Off);
         let start = self
             .api()
-            .begin_end_pin_lock(caller, prompt_id)
+            .begin_end_pin_lock(caller, prompt_id, pause)
             .map_err(to_bus)?;
         let polkit = self.polkit.clone();
         std::thread::spawn(move || {
@@ -1834,7 +1887,12 @@ impl AgentService {
                 // Asked again: another prompt may have used it up while this one waited for the password.
                 let now = wall_clock_seconds();
                 Outcome::new(
-                    match lock.end_early(start.subject, now, start.needs_polkit) {
+                    match lock.end_early(
+                        start.subject,
+                        now,
+                        pause_now(probe.as_ref()),
+                        start.needs_polkit,
+                    ) {
                         Ok(EarlyEnd::Possible | EarlyEnd::NotLocked) => PromptResult::Success,
                         Ok(EarlyEnd::UsedUp) | Err(_) => PromptResult::Failure,
                     },
@@ -1951,6 +2009,42 @@ impl AgentService {
         Ok(())
     }
 
+    /// Starts one attempt to recognise a finger of the caller on a prompt the caller opened for itself; the
+    /// end is `Result` (`success`, or `failure` with `not-recognised`, or with no reason when the reader
+    /// cannot be used). It needs no PIN because it signs nobody in (`a_finger_test_signs_nobody_in`), and it
+    /// gives the reader back after [`FINGER_TEST_LIMIT`]. fprintd does not say which finger it was. Returns
+    /// at once.
+    async fn test_fingerprint(
+        &self,
+        prompt_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let (fingerprints, username) = self.fingerprints_of(&caller)?;
+        let updates = self
+            .updates
+            .clone()
+            .ok_or_else(|| to_bus(ApiError::Unavailable))?;
+        let start = self
+            .api()
+            .begin_test(caller, prompt_id, Action::FingerTest)
+            .map_err(to_bus)?;
+        let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
+        self.spawn_job(&prompt, opener, move || {
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                finger_test(&mut fingerprints.fprintd.method(&username), &start.stop)
+            }));
+            let _ = updates.send(AgentUpdate {
+                uid: start.opener_uid,
+                prompt: start.prompt,
+                generation: start.generation,
+                update: Update::Result(ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure))),
+            });
+        })
+    }
+
     /// Starts recording a face model for the caller on a prompt the caller opened for itself: the
     /// Agent first waits for the caller's PIN on the PIN socket and checks it, counted like any
     /// other, and only then asks the face helper to record (`face_enrolment_asks_for_the_pin_first`).
@@ -1967,67 +2061,40 @@ impl AgentService {
         self.tick(connection).await;
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (faces, username) = self.faces_of(&caller)?;
-        let (Some(pin_change), Some(lock), Some(updates)) = (
-            self.pin_change.clone(),
-            self.lock.clone(),
-            self.updates.clone(),
-        ) else {
-            return Err(to_bus(ApiError::Unavailable));
-        };
-        let has_pin = caller
-            .uid
-            .is_some_and(|uid| pin_change.enrolment.has_pin(uid));
-        // The same checks as `EnrolFingerprint`: the caller's own prompt, a PIN set, one job at a
-        // time.
-        let start = {
-            let mut api = self.api();
-            let start = api
-                .begin_pin_change(caller, prompt_id, true, has_pin)
-                .map_err(to_bus)?;
-            api.set_job_action(start.opener_uid, &start.prompt, Action::FaceEnrolment);
-            start
-        };
-        // Registered before the call returns, so that a PIN sent right after it is not lost.
-        let Some(wait) = pin_change.inbox.wait_for_prompt(PinTarget {
-            opener: start.opener_uid,
-            prompt: start.prompt.clone(),
-        }) else {
-            return Err(self.end_unwaited(&start.prompt, start.opener_uid));
-        };
-        std::thread::spawn(move || {
-            let ran = catch_unwind(AssertUnwindSafe(|| {
-                let check = CheckJob {
-                    subject: start.subject,
-                    wait: PIN_WAIT,
-                    lock: &lock,
-                    verifier: &*faces.verifier,
-                    clock: wall_clock_seconds,
-                };
-                if let Err(outcome) = run_check(&check, &wait, &start.stop) {
-                    return outcome;
-                }
-                drop(wait);
-                let _ = updates.send(AgentUpdate {
-                    uid: start.opener_uid,
-                    prompt: start.prompt.clone(),
-                    generation: start.generation,
-                    update: Update::Progress(linuxhello_dbus::EnrolStep::Waiting, 0, 0),
-                });
-                faces.helper.enrol(
-                    &username,
-                    (faces.infrared_required)(start.opener_uid),
-                    &start.stop,
-                )
-            }));
-            let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
+        let verifier = Arc::clone(&faces.verifier);
+        let work = move |start: &PinStart, updates: &Sender<AgentUpdate>| {
             let _ = updates.send(AgentUpdate {
                 uid: start.opener_uid,
-                prompt: start.prompt,
+                prompt: start.prompt.clone(),
                 generation: start.generation,
-                update: Update::Result(outcome),
+                update: Update::Progress(linuxhello_dbus::EnrolStep::Waiting, 0, 0),
             });
-        });
-        Ok(())
+            faces.helper.enrol(
+                &username,
+                (faces.infrared_required)(start.opener_uid),
+                &start.stop,
+            )
+        };
+        self.start_change(caller, prompt_id, Action::FaceEnrolment, verifier, work)
+    }
+
+    /// Asks for the caller's PIN and then opens a round on this prompt: until it closes, `EnrolFingerprint`,
+    /// `DeleteFingerprint`, `EnrolFace` and `DeleteFace` on this prompt ask for no PIN (ADR-0027, amendment
+    /// of 2026-12-28). Returns at once; the end is the prompt's `Result`.
+    async fn open_enrolment(
+        &self,
+        prompt_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let api = Arc::clone(&self.api);
+        self.start_after_pin(caller, prompt_id, Action::EnrolmentRound, move |start| {
+            api.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .open_round(start.opener_uid, &start.prompt, start.generation)
+        })
     }
 
     /// Returns whether the caller has a PIN, and when it was set or last changed in seconds since
@@ -2266,7 +2333,7 @@ impl AgentService {
 
     /// Announces that the prompt window is about to send one PIN on the PIN socket, for request
     /// `request`. Only the window the Agent started for that request may say so, not before the
-    /// account is picked, and the PIN
+    /// account is picked and not while the PIN is paused (P-36), and the PIN
     /// reaches that request alone (`a_pin_from_the_window_reaches_its_request`). The call carries
     /// the request's number and nothing secret (ADR-0021).
     async fn expect_passkey_pin(
@@ -2278,7 +2345,7 @@ impl AgentService {
         let (caller, found) = self.window_request(&header, connection).await;
         let (_, process) = caller_and_process(connection, header.sender(), &self.callers).await;
         let announced = found.and_then(|(_, uid, waiting)| {
-            if waiting.request != request || !waiting.takes_gesture() {
+            if waiting.request != request || !waiting.takes_gesture() || waiting.pin_paused() {
                 return Err(ApiError::Denied);
             }
             let pid = process.ok_or(ApiError::Denied)?;

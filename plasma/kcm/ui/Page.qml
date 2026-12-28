@@ -23,6 +23,7 @@ KCM.SimpleKCM {
     // What the pages say it with; the sections read the same.
     readonly property var facts: ({
         hasPin: Pin.isSet(agentSettings.pinJson), locked: Pin.lockedSentence(agentSettings.statusJson), codes: Status.codes(agentSettings.statusJson),
+        paused: Status.pausedMinutes(agentSettings.statusJson),
         fingers: Fingers.enrolled(agentSettings.fingersJson), noReader: Fingers.unavailable(agentSettings.fingersJson),
         hasFace: Face.hasFace(agentSettings.faceJson), noCamera: Face.unavailable(agentSettings.faceJson),
         websites: Passkeys.websites(agentSettings.websitesJson)
@@ -39,13 +40,13 @@ KCM.SimpleKCM {
     AgentSettings { id: agentSettings }
     WhenBack { onBack: if (agentLink.reachable) agentSettings.refresh() }
 
-    // The Agent does not announce that time passes: while the PIN is locked the page asks again, so that what it says
+    // The Agent does not announce that time passes: while the PIN is locked or paused the page asks again, so that what it says
     // counts down (the maintainer's wish, #792).
     Timer {
         objectName: "lock-clock"
         interval: 10000
         repeat: true
-        running: agentLink.reachable && page.visible && Pin.lockedSentence(agentSettings.statusJson) !== ""
+        running: agentLink.reachable && page.visible && (Pin.lockedSentence(agentSettings.statusJson) !== "" || Status.pausedMinutes(agentSettings.statusJson) > 0)
         onTriggered: agentSettings.refresh()
     }
 

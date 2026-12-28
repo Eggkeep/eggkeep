@@ -8,6 +8,7 @@
 
 use std::process::{Command, Stdio};
 
+use linuxhello_tpm_provider::forget::{self, Outcome};
 use linuxhello_tpm_provider::keys::{Blobs, TpmError, AUTH_BYTES};
 use linuxhello_tpm_provider::testing::SoftTpm;
 use linuxhello_tpm_provider::wire::TpmLimits;
@@ -191,6 +192,131 @@ fn lock_after_three(soft: &SoftTpm) -> Option<()> {
         .status()
         .ok()?;
     status.success().then_some(())
+}
+
+/// What the reserve is worth, and what the message about a paused PIN may say: a lockout ends as soon as the
+/// TPM has forgotten one try, and not after its recovery time, which is about its administration password.
+#[test]
+fn a_locked_tpm_checks_again_once_it_has_forgotten_a_try() {
+    let Some(soft) = SoftTpm::start() else { return };
+    if set_limits(&soft, 3, 3, 3600).is_none() {
+        assert!(
+            std::env::var("LH_REQUIRE_SWTPM").is_err(),
+            "tpm2-tools are required here"
+        );
+        eprintln!("SKIPPED: tpm2_dictionarylockout is not installed or refused");
+        return;
+    }
+    let mut tpm = soft.open();
+    let blobs = tpm.enrol(&auth(1)).unwrap();
+    for _ in 0..3 {
+        assert_eq!(tpm.verify(&blobs, &auth(9)), Ok(false));
+    }
+    assert_eq!(tpm.verify(&blobs, &auth(1)), Err(TpmError::Locked));
+    assert_eq!(tpm.limits().map(|limits| limits.recovery_secs), Ok(3600));
+    std::thread::sleep(std::time::Duration::from_millis(4500));
+    assert_eq!(tpm.verify(&blobs, &auth(1)), Ok(true));
+}
+
+/// A software TPM with these settings and the lockout setup of the installed tools; `None` when it or they
+/// are missing, which is a failure where `LH_REQUIRE_SWTPM` is set.
+fn soft_with_limits(tries: u32, interval: u32, recovery: u32) -> Option<SoftTpm> {
+    let soft = SoftTpm::start()?;
+    if set_limits(&soft, tries, interval, recovery).is_none() {
+        assert!(
+            std::env::var("LH_REQUIRE_SWTPM").is_err(),
+            "tpm2-tools are required here"
+        );
+        eprintln!("SKIPPED: tpm2_dictionarylockout is not installed or refused");
+        return None;
+    }
+    Some(soft)
+}
+
+/// A plain connection to the software TPM, as the provider opens the device.
+fn plain(soft: &SoftTpm) -> std::io::Result<std::net::TcpStream> {
+    std::net::TcpStream::connect(("127.0.0.1", soft.port))
+}
+
+#[test]
+fn a_long_time_to_forget_becomes_ten_minutes() {
+    let Some(soft) = soft_with_limits(32, 7200, 86_400) else {
+        return;
+    };
+    let mut tpm = soft.open();
+    let done = forget::shorten(&mut tpm, || plain(&soft));
+    assert_eq!(done, Ok(Outcome::Shortened(7200)));
+    // Again at the next start: there is nothing left to do.
+    let again = forget::shorten(&mut tpm, || -> std::io::Result<std::net::TcpStream> {
+        panic!("nothing is sent")
+    });
+    assert_eq!(again, Ok(Outcome::ShortEnough));
+    // Still no administration password, and PINs work.
+    assert_eq!(tpm.has_administration_password(), Ok(false));
+    let blobs = tpm.enrol(&auth(1)).unwrap();
+    assert_eq!(tpm.verify(&blobs, &auth(1)), Ok(true));
+}
+
+#[test]
+fn the_other_settings_are_written_back_unchanged() {
+    let Some(soft) = soft_with_limits(17, 601, 4321) else {
+        return;
+    };
+    let mut tpm = soft.open();
+    let blobs = tpm.enrol(&auth(1)).unwrap();
+    assert_eq!(tpm.verify(&blobs, &auth(9)), Ok(false));
+    assert_eq!(
+        forget::shorten(&mut tpm, || plain(&soft)),
+        Ok(Outcome::Shortened(601))
+    );
+    assert_eq!(
+        tpm.limits(),
+        Ok(TpmLimits {
+            // The wrong try of before still counts.
+            counted: 1,
+            max_tries: 17,
+            interval_secs: 600,
+            recovery_secs: 4321
+        })
+    );
+}
+
+#[test]
+fn a_shorter_time_is_left_alone() {
+    for interval in [600, 111, 0] {
+        let Some(soft) = soft_with_limits(7, interval, 222) else {
+            return;
+        };
+        let mut tpm = soft.open();
+        let done = forget::shorten(&mut tpm, || -> std::io::Result<std::net::TcpStream> {
+            panic!("nothing is sent")
+        });
+        assert_eq!(done, Ok(Outcome::ShortEnough), "{interval}");
+        assert_eq!(tpm.limits().map(|l| l.interval_secs), Ok(interval));
+    }
+}
+
+#[test]
+fn nothing_is_sent_to_a_tpm_with_an_administration_password() {
+    let Some(soft) = soft_with_limits(32, 7200, 86_400) else {
+        return;
+    };
+    let status = Command::new("tpm2_changeauth")
+        .args(["-c", "lockout", "a test password"])
+        .env(
+            "TPM2TOOLS_TCTI",
+            format!("swtpm:host=127.0.0.1,port={}", soft.port),
+        )
+        .status()
+        .expect("tpm2_changeauth comes with tpm2_dictionarylockout");
+    assert!(status.success());
+    let mut tpm = soft.open();
+    assert_eq!(tpm.has_administration_password(), Ok(true));
+    let done = forget::shorten(&mut tpm, || -> std::io::Result<std::net::TcpStream> {
+        panic!("nothing is sent")
+    });
+    assert_eq!(done, Ok(Outcome::ManagedByAnother));
+    assert_eq!(tpm.limits().map(|l| l.interval_secs), Ok(7200));
 }
 
 #[test]

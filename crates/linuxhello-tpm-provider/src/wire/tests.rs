@@ -1164,9 +1164,10 @@ fn the_wait_is_the_longest_time_until_one_more_try() {
     assert_eq!(limits(30, 32).held_back_secs(), None);
     // One short of the limit: the TPM has to forget one try.
     assert_eq!(limits(31, 32).held_back_secs(), Some(7200));
-    // At the limit the TPM itself is locked, for its own time.
-    assert_eq!(limits(32, 32).held_back_secs(), Some(86_400));
-    assert_eq!(limits(40, 32).held_back_secs(), Some(86_400));
+    // At the limit the TPM itself is locked, and forgets a try at the same pace. Its recovery time is
+    // about its administration password and does not matter here.
+    assert_eq!(limits(32, 32).held_back_secs(), Some(2 * 7200));
+    assert_eq!(limits(33, 32).held_back_secs(), Some(3 * 7200));
     // A TPM that says nothing useful holds everything back, and never for no time at all.
     let silent = TpmLimits {
         counted: 0,
@@ -1175,4 +1176,40 @@ fn the_wait_is_the_longest_time_until_one_more_try() {
         recovery_secs: 0,
     };
     assert_eq!(silent.held_back_secs(), Some(1));
+}
+
+#[test]
+fn the_pin_is_paused_at_half_of_the_tpms_tries_rounded_up() {
+    let limits = |counted, max_tries| TpmLimits {
+        counted,
+        max_tries,
+        interval_secs: 7200,
+        recovery_secs: 86_400,
+    };
+    for (max_tries, pause_at) in [(32, 16), (3, 2), (4, 2), (5, 3)] {
+        let last = limits(pause_at - 1, max_tries);
+        assert_eq!(last.paused_secs(), None, "{max_tries}");
+        assert_eq!(last.tries_before_pause(), Some(1), "{max_tries}");
+        let paused = limits(pause_at, max_tries);
+        assert_eq!(paused.paused_secs(), Some(7200), "{max_tries}");
+        assert_eq!(paused.tries_before_pause(), None, "{max_tries}");
+    }
+    assert_eq!(limits(0, 32).tries_before_pause(), Some(16));
+    // Every try above the last allowed one has to be forgotten, also those of the provider's stop.
+    assert_eq!(limits(20, 32).paused_secs(), Some(5 * 7200));
+    assert_eq!(limits(31, 32).paused_secs(), Some(16 * 7200));
+    // One that has locked itself forgets at the same pace.
+    assert_eq!(limits(32, 32).paused_secs(), Some(17 * 7200));
+    // One that allows no try, or a single one, is held back by the provider in any case.
+    assert_eq!(limits(0, 0).tries_before_pause(), None);
+    assert_eq!(limits(0, 1).paused_secs(), Some(7200));
+    assert_eq!(
+        TpmLimits {
+            interval_secs: 0,
+            ..limits(16, 32)
+        }
+        .paused_secs(),
+        Some(1)
+    );
+    assert_eq!(limits(u32::MAX, u32::MAX).paused_secs(), Some(u32::MAX));
 }

@@ -54,6 +54,10 @@ struct FileRecord {
     /// older Agent reads the file of people who never used it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     ended_early: bool,
+    /// The wrong PINs since the pause of every PIN was ended for this uid. Left out while it was not, for the
+    /// same two reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pause_tries: Option<u32>,
 }
 
 /// The lockout file of the Agent.
@@ -115,6 +119,7 @@ impl PinLockFile {
                 lockouts: r.lockouts,
                 locked_until: r.locked_until,
                 ended_early: r.ended_early,
+                pause_tries: r.pause_tries,
             })
             .collect())
     }
@@ -136,6 +141,7 @@ impl PinLockFile {
                     lockouts: r.lockouts,
                     locked_until: r.locked_until,
                     ended_early: r.ended_early,
+                    pause_tries: r.pause_tries,
                 })
                 .collect(),
         };

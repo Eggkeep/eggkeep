@@ -98,6 +98,61 @@ fn only_what_to_act_on_is_notified() {
 }
 
 #[test]
+fn a_paused_pin_gives_one_notification_after_the_sign_in() {
+    let notes = notes_for(&[reported(
+        "pin-paused: 45",
+        "warning",
+        "The Agent's own sentence.",
+    )]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let Note {
+        summary,
+        body,
+        urgent,
+        ..
+    } = &notes[0];
+    assert_eq!(summary, "Too many wrong PINs on this computer");
+    assert!(body.contains("at most 45 minutes"), "{body}");
+    assert!(body.contains("may have tried"), "{body}");
+    assert!(!body.contains("The Agent's own sentence."), "{body}");
+    assert!(!urgent);
+
+    let one = notes_for(&[reported("pin-paused: 1", "warning", "x")]);
+    assert!(one[0].body.contains("at most 1 minute."), "{one:?}");
+}
+
+#[test]
+fn a_long_pause_is_said_in_hours() {
+    for (minutes, said) in [
+        (119, "at most 119 minutes."),
+        (120, "at most 2 hours."),
+        (121, "at most 3 hours."),
+        (1920, "at most 32 hours."),
+    ] {
+        let notes = notes_for(&[reported(&format!("pin-paused: {minutes}"), "warning", "x")]);
+        assert!(notes[0].body.contains(said), "{minutes}: {notes:?}");
+    }
+}
+
+#[test]
+fn few_tries_left_before_the_pause_are_notified_with_their_number() {
+    let notes = notes_for(&[reported("pin-pause-near: 3", "warning", "x")]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].summary, "Many wrong PINs on this computer");
+    assert!(notes[0].body.contains("After 3 more"), "{notes:?}");
+    assert!(notes[0].body.contains("may have tried"), "{notes:?}");
+    assert!(!notes[0].urgent);
+}
+
+#[test]
+fn a_pause_code_without_its_number_is_not_notified() {
+    for code in ["pin-paused", "pin-paused: soon", "pin-pause-near"] {
+        let notes = notes_for(&[reported(code, "warning", "x")]);
+        assert!(notes.is_empty(), "{code}: {notes:?}");
+    }
+}
+
+#[test]
 fn nothing_is_shown_without_an_answer_or_without_conditions() {
     let mut shown = Shown::default();
     assert_eq!(run(&Scripted(None), &mut shown), 1);
@@ -115,14 +170,91 @@ fn a_notification_the_service_refuses_is_a_failure() {
     assert_eq!(run(&host, &mut shown), 1);
 }
 
+/// What `told` shows at an unlock at which the Agent reports `codes`; `refuse` as in [`Shown`].
+fn at_an_unlock(told: &mut Told, codes: &[&str], refuse: bool) -> Vec<String> {
+    let host = Scripted(Some(
+        codes.iter().map(|c| reported(c, "warning", "x")).collect(),
+    ));
+    let mut shown = Shown {
+        refuse,
+        ..Shown::default()
+    };
+    told.after_an_unlock(&host, &mut shown);
+    shown.notes.into_iter().map(|n| n.summary).collect()
+}
+
+const MANY: &str = "Many wrong PINs on this computer";
+const TOO_MANY: &str = "Too many wrong PINs on this computer";
+
+#[test]
+fn an_unlock_says_once_that_the_pin_is_paused() {
+    let mut told = Told::default();
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 45"], false),
+        [TOO_MANY]
+    );
+    assert!(at_an_unlock(&mut told, &["pin-paused: 30"], false).is_empty());
+    // Back to normal in between: the next pause is news.
+    assert!(at_an_unlock(&mut told, &[], false).is_empty());
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 45"], false),
+        [TOO_MANY]
+    );
+}
+
+#[test]
+fn a_pause_that_follows_a_warning_is_said_too() {
+    let mut told = Told::default();
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-pause-near: 2"], false),
+        [MANY]
+    );
+    assert!(at_an_unlock(&mut told, &["pin-pause-near: 1"], false).is_empty());
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 45"], false),
+        [TOO_MANY]
+    );
+}
+
+#[test]
+fn a_falling_count_is_not_said_again() {
+    let mut told = Told::default();
+    at_an_unlock(&mut told, &["pin-paused: 45"], false);
+    assert!(at_an_unlock(&mut told, &["pin-pause-near: 1"], false).is_empty());
+}
+
+#[test]
+fn an_unlock_says_nothing_about_an_expiring_pin() {
+    let mut told = Told::default();
+    let codes = ["pin-expires-soon: 5", "pin-expired", "tpm-cleared"];
+    assert!(at_an_unlock(&mut told, &codes, false).is_empty());
+    let codes = ["pin-expired", "pin-paused: 45"];
+    assert_eq!(at_an_unlock(&mut told, &codes, false), [TOO_MANY]);
+}
+
+#[test]
+fn a_warning_the_desktop_did_not_take_is_said_at_the_next_unlock() {
+    let mut told = Told::default();
+    at_an_unlock(&mut told, &["pin-paused: 45"], true);
+    // An Agent that does not answer changes nothing either.
+    told.after_an_unlock(&Scripted(None), &mut Shown::default());
+    assert_eq!(
+        at_an_unlock(&mut told, &["pin-paused: 44"], false),
+        [TOO_MANY]
+    );
+}
+
 /// The `(app, summary, body, urgency)` of each `Notify` the fake received.
 type Received = std::sync::Arc<std::sync::Mutex<Vec<(String, String, String, u8)>>>;
 
 /// A fake notification service that records each `Notify`.
-struct FakeService(Received);
+struct FakeService(Received, &'static [&'static str]);
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl FakeService {
+    async fn get_capabilities(&self) -> Vec<&'static str> {
+        self.1.to_vec()
+    }
     #[allow(clippy::too_many_arguments)]
     async fn notify(
         &self,
@@ -144,8 +276,8 @@ impl FakeService {
     }
 }
 
-#[test]
-fn the_session_notifier_calls_the_desktops_notification_service() {
+/// Starts a message bus of its own for one test; returns it with its address.
+fn test_bus() -> (std::process::Child, String) {
     use std::io::{BufRead, BufReader};
     let mut daemon = std::process::Command::new("dbus-daemon")
         .args(["--session", "--nofork", "--print-address=1"])
@@ -156,35 +288,133 @@ fn the_session_notifier_calls_the_desktops_notification_service() {
     BufReader::new(daemon.stdout.take().unwrap())
         .read_line(&mut address)
         .unwrap();
-    let address = address.trim().to_string();
+    (daemon, address.trim().to_string())
+}
+
+/// What the notification service of a desktop with `capabilities` receives for `note`.
+fn received(note: &Note, capabilities: &'static [&'static str]) -> (String, String, String, u8) {
+    let (mut daemon, address) = test_bus();
     let seen: Received = std::sync::Arc::default();
     let _service = futures_lite::future::block_on(
         zbus::connection::Builder::address(address.as_str())
             .name("org.freedesktop.Notifications")
             .serve_at(
                 "/org/freedesktop/Notifications",
-                FakeService(std::sync::Arc::clone(&seen)),
+                FakeService(std::sync::Arc::clone(&seen), capabilities),
             )
             .build(),
     )
     .expect("serve the fake service");
-    let mut notifier = SessionNotifier::on_bus(address.clone());
+    assert!(SessionNotifier::on_bus(address).show(note));
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    let mut seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    seen.remove(0)
+}
+
+#[test]
+fn the_session_notifier_calls_the_desktops_notification_service() {
     let note = Note {
         summary: "Linux Hello needs attention".into(),
         body: "The TPM no longer holds the key.".into(),
         urgent: true,
+        answer: None,
     };
-    assert!(notifier.show(&note));
-    let seen = seen.lock().unwrap().clone();
-    let _ = daemon.kill();
-    let _ = daemon.wait();
     assert_eq!(
-        seen,
-        [(
+        received(&note, &["body", SHOWS_LINKS]),
+        (
             "Linux Hello".to_string(),
             note.summary.clone(),
             note.body.clone(),
             2
-        )]
+        )
+    );
+}
+
+#[test]
+fn a_notification_about_wrong_pins_links_to_its_answer() {
+    for code in ["pin-paused: 45", "pin-pause-near: 3"] {
+        let note = &notes_for(&[reported(code, "warning", "x")])[0];
+        let (_, _, body, _) = received(note, &["body", SHOWS_LINKS]);
+        assert_eq!(
+            body,
+            format!(
+                "{} <a href=\"https://linuxhello.github.io/questions.html#pin-paused\">More information</a>",
+                note.body
+            )
+        );
+    }
+}
+
+#[test]
+fn a_desktop_that_cannot_show_links_gets_the_text_alone() {
+    let note = &notes_for(&[reported("pin-paused: 45", "warning", "x")])[0];
+    assert_eq!(received(note, &["body", "body-markup"]).2, note.body);
+}
+
+#[test]
+fn other_notifications_have_no_link() {
+    for (code, severity) in [
+        ("pin-expires-soon: 5", "warning"),
+        ("pin-expired", "warning"),
+        ("tpm-cleared", "severe"),
+    ] {
+        let notes = notes_for(&[reported(code, severity, "The Agent's own sentence.")]);
+        assert_eq!(notes[0].answer, None, "{code}");
+    }
+}
+
+#[test]
+fn the_link_is_one_that_the_windows_open_too() {
+    let list = include_str!("../../../../../plasma/linuxhello-plasma/src/answers.rs");
+    let (page, name) = PIN_PAUSED_ANSWER
+        .split_once('#')
+        .expect("the address has an anchor");
+    assert!(list.contains(&format!("const PAGE: &str = \"{page}\";")));
+    assert!(list.contains(&format!("    \"{name}\",\n")));
+}
+
+/// Sends the screen locker's signal that the screen is `locked`, from `connection`.
+fn tell_the_lock(connection: &Connection, locked: bool) {
+    futures_lite::future::block_on(connection.emit_signal(
+        None::<&str>,
+        "/org/freedesktop/ScreenSaver",
+        "org.freedesktop.ScreenSaver",
+        "ActiveChanged",
+        &locked,
+    ))
+    .expect("send the signal");
+}
+
+#[test]
+fn the_screens_unlock_is_heard_and_its_lock_is_not() {
+    use futures_lite::future::{block_on, poll_once};
+    let (mut daemon, address) = test_bus();
+    let locker = block_on(
+        zbus::connection::Builder::address(address.as_str())
+            .name("org.freedesktop.ScreenSaver")
+            .build(),
+    )
+    .expect("be the screen locker");
+    let stranger = block_on(zbus::connection::Builder::address(address.as_str()).build())
+        .expect("be another program");
+    let mut unlocks =
+        block_on(SessionNotifier::on_bus(address).unlocks()).expect("listen for unlocks");
+
+    // Neither the lock nor another program's signal is an unlock.
+    tell_the_lock(&locker, true);
+    tell_the_lock(&stranger, false);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(block_on(poll_once(unlocks.next())), None);
+
+    tell_the_lock(&locker, false);
+    assert!(block_on(unlocks.next()));
+
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert!(
+        !block_on(unlocks.next()),
+        "the end of the bus ends the wait"
     );
 }

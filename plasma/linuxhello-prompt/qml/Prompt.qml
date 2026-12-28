@@ -17,7 +17,7 @@ Rectangle {
     id: prompt
     objectName: "prompt"
 
-    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey, coloursJson; load(), choose(number),
+    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey, pinPaused, coloursJson; load(), choose(number),
     // askMethods(), refuse(), sendPin(pin).
     required property var request
 
@@ -87,6 +87,9 @@ Rectangle {
         request.choose(number);
     }
 
+    // The PIN is paused, and no finger can answer either: nothing here is worth waiting for.
+    readonly property bool pinOut: request.pinPaused && !request.pin && !request.fingerprint && !request.fingerprintStarting
+
     // What the person can do now, in one sentence.
     readonly property string hint: request.phase === "" ? "Asking Linux Hello…"
         : request.phase === "sending" || request.phase === "sent" ? "Checking…"
@@ -95,6 +98,7 @@ Rectangle {
         : request.fingerprint && request.pin ? "Touch the fingerprint sensor, or type your PIN."
         : request.fingerprint ? "Touch the fingerprint sensor."
         : request.pin ? "Type your Linux Hello PIN."
+        : pinOut ? "Your PIN is locked for now."
         : "Waiting for Linux Hello…"
 
     // Asks at once when the request is there, and then again and again: the reader starts, waits and stops.
@@ -186,6 +190,26 @@ Rectangle {
                 objectName: "reminderText"
                 anchors { left: parent.left; right: parent.right; margins: 10; verticalCenter: parent.verticalCenter }
                 text: "Make a second passkey for this website on another device too, such as your phone. If this computer is lost or reset, you can then still sign in."
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: prompt.colours.text
+                font.pixelSize: 13
+            }
+        }
+        // Why there is no field for the PIN (P-36). It names nobody: the security chip counts for the whole computer.
+        Rectangle {
+            objectName: "paused"
+            visible: prompt.request.pinPaused
+            width: parent.width
+            height: paused.implicitHeight + 16
+            color: "transparent"
+            border.color: prompt.colours.warning
+            radius: 8
+            Text {
+                id: paused
+                objectName: "pausedText"
+                anchors { left: parent.left; right: parent.right; margins: 10; verticalCenter: parent.verticalCenter }
+                text: "Your PIN is locked for your protection, because too many wrong PINs were typed on this computer. System Settings says for how long, under Linux Hello, on the page PIN, and whether you can unlock it now."
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 color: prompt.colours.text
@@ -398,7 +422,7 @@ Rectangle {
                 palette.dark: prompt.colours.accent
                 running: visible
                 visible: prompt.request.phase === "sending" || prompt.request.phase === "sent"
-                         || (ways.visible && !fingerCard.visible && !prompt.request.pin)
+                         || (ways.visible && !fingerCard.visible && !prompt.request.pin && !prompt.pinOut)
             }
         }
         Button {

@@ -24,6 +24,7 @@ TestCase {
             property int chosen: -1
             property bool secondPasskey: false
             property bool newPasskey: false
+            property bool pinPaused: false
             property string coloursJson: ""
             property var calls: []
             property int asked: 0
@@ -237,6 +238,27 @@ TestCase {
         findChild(prompt, "field").text = "246810";
         prompt.submit();
         compare(prompt.request.calls, ["pin 246810"]);
+    }
+
+    function test_a_paused_pin_is_said_and_a_finger_still_answers() {
+        verify(!findChild(show({ pin: true }), "paused").visible);
+        var prompt = show({ pinPaused: true });
+        wait(50);
+        verify(findChild(prompt, "paused").visible);
+        var text = findChild(prompt, "pausedText");
+        verify(text.text.indexOf("locked for your protection") > 0);
+        verify(text.contentWidth <= text.width && text.contentHeight <= text.parent.height);
+        verify(!findChild(prompt, "field").visible);
+        compare(findChild(prompt, "hint").text, "Your PIN is locked for now.");
+        verify(!findChild(prompt, "busy").visible, "nothing is on its way");
+        var room = prompt.implicitHeight;
+        prompt.request.fingerprint = true;
+        wait(50);
+        verify(findChild(prompt, "hint").text.indexOf("Touch") === 0);
+        verify(findChild(prompt, "paused").visible, "it still says why there is no field");
+        compare(prompt.implicitHeight, room);
+        prompt.refuse();
+        compare(prompt.request.calls, ["refuse"]);
     }
 
     function test_an_empty_pin_is_not_sent() {

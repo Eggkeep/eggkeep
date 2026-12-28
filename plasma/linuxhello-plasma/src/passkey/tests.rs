@@ -329,19 +329,25 @@ fn an_account_name_cannot_hide_or_turn_text() {
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn without_the_notices_the_window_asks_as_usual() {
     let daemon = Daemon::start();
-    let cases: [(&'static [&'static str], u64, (bool, bool)); 5] = [
-        (&["something-new", "second-passkey"], 7, (false, true)),
-        (&["new-passkey", "second-passkey"], 7, (true, true)),
-        (&["something-new"], 7, (false, false)),
-        (&[], 7, (false, false)),
+    let cases: [(&'static [&'static str], u64, [bool; 3]); 6] = [
+        (
+            &["something-new", "second-passkey"],
+            7,
+            [false, true, false],
+        ),
+        (&["new-passkey", "second-passkey"], 7, [true, true, false]),
+        (&["pin-paused"], 7, [false, false, true]),
+        (&["something-new"], 7, [false; 3]),
+        (&[], 7, [false; 3]),
         // Refused: that request does not wait.
-        (&["new-passkey", "second-passkey"], 6, (false, false)),
+        (&["new-passkey", "second-passkey"], 6, [false; 3]),
     ];
     for (codes, request, expected) in cases {
         futures_lite::future::block_on(async {
             let (_agent, _calls, client) =
                 setup_all(&daemon, Some(7), &[], Vec::new(), codes).await;
             let told = notices(&client, request).await;
+            let told = [told.new_passkey, told.second_passkey, told.pin_paused];
             assert_eq!(told, expected, "{codes:?}");
         });
     }

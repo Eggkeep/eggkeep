@@ -76,9 +76,9 @@ pub trait PinEnrolment: Send + Sync {
         Err(EnrolError::Record)
     }
 
-    /// As [`PinVerifier::held_back_for`]: for how many seconds at most no PIN is checked, so that a
+    /// As [`PinVerifier::held_back_for`]: for how many seconds at most no PIN of `uid` is checked, so that a
     /// change that was not made says why (`a_held_back_change_says_how_long_it_waits`).
-    fn held_back_until_retry(&self) -> Option<u32> {
+    fn held_back_until_retry(&self, _uid: u32) -> Option<u32> {
         None
     }
 }
@@ -256,7 +256,7 @@ pub fn run_change(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
             },
             Err(_) => failure(PromptReason::None),
         },
-        Err(EnrolError::Tpm(_)) => no_answer(job.enrolment.held_back_until_retry()),
+        Err(EnrolError::Tpm(_)) => no_answer(job.enrolment.held_back_until_retry(job.subject)),
         Err(_) => failure(PromptReason::None),
     }
 }
@@ -342,7 +342,7 @@ fn checked_pin(
             },
             Err(_) => failure(PromptReason::None),
         }),
-        Err(_) => Err(no_answer(job.verifier.held_back_for())),
+        Err(_) => Err(no_answer(job.verifier.held_back_for(job.subject))),
     }
 }
 

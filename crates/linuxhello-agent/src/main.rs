@@ -390,7 +390,8 @@ async fn run() -> zbus::Result<()> {
         TPM_SOCKET,
     )
     .with_audit(Arc::new(Audit::journal()))
-    .with_agent_key_slot(Arc::clone(&agent_key));
+    .with_agent_key_slot(Arc::clone(&agent_key))
+    .with_pin_lock(Arc::clone(&lock));
     let passkey_keys = TpmKeys::new(
         PinRecordStore::new(USER_POLICY_ROOT, rustix::process::getuid().as_raw()),
         TPM_SOCKET,

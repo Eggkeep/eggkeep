@@ -107,6 +107,17 @@ TestCase {
         compare(findChild(page, "lock-feedback").kind, "good");
     }
 
+    function test_a_paused_pin_can_be_unlocked_on_its_page() {
+        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', statusJson: '[["pin-paused: 120","warning","x"]]' });
+        compare(findChild(page, "state").headline, "Your PIN is paused");
+        verify(findChild(page, "what-works").text.indexOf("three wrong tries") > 0);
+        findChild(page, "unlock").clicked();
+        compare(page.settings.lockResult, "unlocking");
+        page.settings.lockResult = "unlocked"; page.settings.statusJson = "[]";
+        verify(!findChild(page, "unlock").visible);
+        verify(!findChild(page, "what-works").visible);
+    }
+
     function test_the_overview_says_large_that_the_pin_is_locked_and_counts_down() {
         var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."],["pin-expired","warning",""]]' });
         verify(findChild(page, "banner").visible);
@@ -187,6 +198,75 @@ TestCase {
         verify(findChild(page, "ask-pin").visible, "a wrong PIN can be typed again");
     }
 
+    function test_one_pin_is_enough_for_a_round_of_changes_until_done() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        verify(!findChild(page, "round").visible);
+        findChild(page, "record").clicked();
+        findChild(page, "asked-pin").text = "246810";
+        findChild(page, "confirm").clicked();
+        page.settings.roundOpen = true;
+        page.settings.fingerResult = "recorded";
+        // After each recording one more touch, by itself.
+        tryCompare(page.settings, "fingerResult", "testing");
+        compare(findChild(page, "finger-step").text, "Now try it out: touch the sensor once more with this finger.");
+        compare(findChild(page, "cancel").text, "Skip the test");
+        page.settings.fingerResult = "recognised";
+        verify(findChild(page, "finger-step").text.indexOf("It works.") === 0);
+        verify(!findChild(page, "test-again").visible);
+        findChild(page, "another").clicked();
+        verify(findChild(page, "form").visible && findChild(page, "round").visible);
+        // The next finger needs nothing but the button.
+        findChild(page, "record").clicked();
+        verify(!findChild(page, "ask-pin").visible);
+        page.settings.fingerResult = "failure: duplicate";
+        // A deletion is still asked about, without the PIN.
+        findChild(page, "delete-left-thumb").clicked();
+        compare(findChild(page, "question").text, "Delete your left thumb?");
+        verify(!findChild(page, "asked-pin").visible);
+        findChild(page, "confirm").clicked();
+        compare(page.settings.calls, ["enrolFinger right-index-finger 246810", "testFinger", "enrolFinger right-index-finger ", "deleteFinger left-thumb "]);
+        page.settings.fingerResult = "deleted";
+        findChild(page, "done").clicked();
+        verify(!page.settings.roundOpen && !findChild(page, "round").visible);
+        findChild(page, "record").clicked();
+        verify(findChild(page, "asked-pin").visible, "after Done the PIN is asked for again");
+    }
+
+    function test_a_change_that_comes_too_late_asks_for_the_pin_and_says_why() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
+        findChild(page, "record").clicked();
+        page.settings.roundOpen = false;
+        page.settings.fingerResult = "round-closed";
+        verify(findChild(page, "asked-pin").visible);
+        verify(findChild(page, "hint").text.indexOf("the screen was locked") > 0);
+        compare(findChild(page, "finger-feedback").result, "", "no box besides");
+        findChild(page, "asked-pin").text = "246810";
+        findChild(page, "confirm").clicked();
+        compare(page.settings.calls[1], "enrolFinger right-index-finger 246810");
+        var face = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}', roundOpen: true });
+        findChild(face, "delete-face").clicked();
+        verify(!findChild(face, "asked-pin").visible);
+        findChild(face, "confirm").clicked();
+        compare(face.settings.calls, ["deleteFace "]);
+        face.settings.roundOpen = false;
+        face.settings.faceResult = "round-closed";
+        verify(findChild(face, "asked-pin").visible && findChild(face, "hint").text.indexOf("the screen was locked") > 0);
+    }
+
+    function test_a_finger_can_be_tested_at_any_time_without_the_pin() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        findChild(page, "test").clicked();
+        compare(page.settings.calls, ["testFinger"]);
+        compare(findChild(page, "finger-step").text, "Touch the sensor with the finger you want to test.");
+        page.settings.fingerResult = "failure: not-recognised";
+        verify(findChild(page, "finger-step").text.indexOf("did not recognise") > 0);
+        findChild(page, "test-again").clicked();
+        findChild(page, "cancel").clicked();
+        verify(page.settings.cancelled);
+        page.settings.fingerResult = "cancelled: ";
+        compare(findChild(page, "finger-step").text, "Stopped. Nothing was changed.");
+    }
+
     function test_the_countdown_before_a_picture_can_be_cancelled() {
         var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         var countdown = findChild(page, "countdown");
@@ -233,6 +313,10 @@ TestCase {
     function test_the_link_about_a_locked_pin_goes_away_with_the_lock() {
         var page = open("kcm_linuxhello_pin", everything);
         page.settings.statusJson = "[]";
+        verify(!findChild(page, "answer-pin-locked").visible);
+        // A paused PIN has an answer of its own, and only one link is shown.
+        page.settings.statusJson = '[["pin-paused: 120","warning","Your PIN is locked for your protection."]]';
+        verify(findChild(page, "answer-pin-paused").visible);
         verify(!findChild(page, "answer-pin-locked").visible);
     }
 }

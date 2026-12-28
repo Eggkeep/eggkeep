@@ -105,6 +105,9 @@ pub enum Action {
     /// A PIN lock was ended before its time, with the account password or by root (ADR-0027, amendment of
     /// 2026-12-27, second part; #792).
     PinLockEnd,
+    /// The pause of every PIN was ended for one user, with the account password or by root, and with it a lock of
+    /// their own when there was one (ADR-0027, amendment of 2026-12-28, second part; #843).
+    PinPauseEnd,
     /// The settings page's face test: one recognition attempt that signs nobody in.
     FaceTest,
     /// The person's passkey file was set up (ADR-0035; #675).
@@ -114,6 +117,11 @@ pub enum Action {
     PolicyChange,
     /// The person's list of passkeys was opened with the PIN (ADR-0027, amendment of 2026-12-26).
     PasskeyList,
+    /// A round of changes to fingers and the face was opened with the PIN (ADR-0027, amendment of
+    /// 2026-12-28; #827).
+    EnrolmentRound,
+    /// The settings page's finger test: one recognition attempt that signs nobody in.
+    FingerTest,
 }
 
 impl Action {
@@ -129,10 +137,13 @@ impl Action {
             Self::FingerDeletion => "finger_deletion",
             Self::FaceDeletion => "face_deletion",
             Self::PinLockEnd => "pin_lock_ended",
+            Self::PinPauseEnd => "pin_pause_ended",
             Self::FaceTest => "face_test",
             Self::PasskeyFile => "passkey_file",
             Self::PolicyChange => "policy_change",
             Self::PasskeyList => "passkey_list",
+            Self::EnrolmentRound => "enrolment_round",
+            Self::FingerTest => "finger_test",
         }
     }
 
@@ -148,10 +159,13 @@ impl Action {
             Self::FingerDeletion => "finger deletion ended",
             Self::FaceDeletion => "face deletion ended",
             Self::PinLockEnd => "early end of a PIN lock ended",
+            Self::PinPauseEnd => "early end of a PIN pause ended",
             Self::FaceTest => "face test ended",
             Self::PasskeyFile => "passkey file set-up ended",
             Self::PolicyChange => "policy change ended",
             Self::PasskeyList => "passkey list request ended",
+            Self::EnrolmentRound => "request for a round of changes ended",
+            Self::FingerTest => "finger test ended",
         }
     }
 }
