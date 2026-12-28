@@ -347,20 +347,30 @@ fn private_tempdir() -> tempfile::TempDir {
         .expect("a temporary directory")
 }
 
-/// P-36 (and the rule of ADR-0021 that Linux Hello never changes the TPM's own anti-hammering
-/// settings): nothing in the Agent or the TPM provider calls the commands that set the dictionary
-/// attack parameters or clear its counter, and neither holds the lockout authorisation. The TPM's
-/// limit is the owner's to set; Linux Hello only reads it and keeps its own limit below it.
+/// P-95 (ADR-0036): the TPM's own protection against guessing is changed in one place only, the provider's
+/// `forget.rs`, which shortens the time to forget a wrong try where nobody manages the TPM. Nothing else in
+/// the Agent or the provider names the command, by name or by number, only the provider's start calls that
+/// place, and nothing at all clears the TPM's counter or sets its administration password.
 #[test]
-fn agent_never_changes_tpm_lockout_parameters() {
-    let forbidden = [
-        "dictionary_attack_parameters",
-        "DictionaryAttackParameters",
+fn the_tpms_lockout_settings_are_changed_in_one_place_only() {
+    let never = [
         "dictionary_attack_lock_reset",
         "DictionaryAttackLockReset",
+        "0x139",
+        "0x0139",
+        "0000_0139",
         "Hierarchy::Lockout",
-        "lockout_auth",
-        "LockoutAuth",
+        "hierarchy_change_auth",
+        "HierarchyChangeAuth",
+    ];
+    let only_in_forget = [
+        "dictionary_attack_parameters",
+        "DictionaryAttackParameters",
+        "0x13a",
+        "0x013a",
+        "0000_013a",
+        "4000_000a",
+        "4000000a",
     ];
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
@@ -382,14 +392,24 @@ fn agent_never_changes_tpm_lockout_parameters() {
         "the scan must see the sources, saw {}",
         files.len()
     );
+    let mut callers = Vec::new();
     for path in files {
         let text = std::fs::read_to_string(&path).unwrap();
-        for word in forbidden {
+        let the_place = path.ends_with("linuxhello-tpm-provider/src/forget.rs");
+        for word in never {
+            assert!(!text.contains(word), "{} mentions {word}", path.display());
+        }
+        for word in only_in_forget {
             assert!(
-                !text.contains(word),
-                "{} mentions {word}: Linux Hello must not change the TPM's lockout settings",
+                the_place || !text.contains(word),
+                "{} mentions {word}: only forget.rs may change the TPM's lockout settings",
                 path.display()
             );
         }
+        if !the_place && text.contains("shorten(") {
+            callers.push(path);
+        }
     }
+    assert_eq!(callers.len(), 1, "{callers:?}");
+    assert!(callers[0].ends_with("linuxhello-tpm-provider/src/main.rs"));
 }
