@@ -60,7 +60,7 @@ step() { printf '\n==> %s\n' "$*"; }
 MARK="# linux-hello prototype"
 # module_unknown=ignore: a module that cannot be loaded (a library upgrade that broke it) must not end
 # the stack, or nobody could sign in to sudo or the console (#359).
-# The lock screen's PAM files: lock_screen_prepare_kde and lock_screen_block_kde_services.
+# The lock screen's PAM files: lock_screen_prepare_kde and lock_screen_install_kde_services.
 # shellcheck source=scripts/prototype/lock-screen-pam.sh
 source "$root/scripts/prototype/lock-screen-pam.sh"
 pam_line() { printf 'auth [success=done authinfo_unavail=ignore module_unknown=ignore default=die] pam_linuxhello.so context=%s %s\n' "$1" "$MARK"; }
@@ -295,8 +295,8 @@ step "adding Linux Hello to PAM (the account password keeps working after it)"
 add_to_pam /etc/pam.d/sudo sudo
 if [[ $lock == yes ]]; then
   lock_screen_prepare_kde || die "no PAM service kde to add Linux Hello to"
-  add_to_pam /etc/pam.d/kde unlock
-  lock_screen_block_kde_services "$root/crates/pam-linuxhello/pam.d/kde-unavailable"
+  add_to_pam /etc/pam.d/kde "$(lock_screen_context)"
+  lock_screen_install_kde_services "$root/crates/pam-linuxhello/pam.d/kde-unavailable" "$root/crates/pam-linuxhello/pam.d/kde-sensors"
   lock_screen_show_prompt
 fi
 if [[ $console == yes ]]; then add_to_pam /etc/pam.d/login login; fi

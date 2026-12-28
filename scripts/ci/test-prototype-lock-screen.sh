@@ -7,6 +7,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$here/../.."
 unavailable="$repo/crates/pam-linuxhello/pam.d/kde-unavailable"
+sensors="$repo/crates/pam-linuxhello/pam.d/kde-sensors"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
@@ -22,7 +23,7 @@ fresh() {
   source "$repo/scripts/prototype/lock-screen-pam.sh"
 }
 # What install.sh --lock-screen does, then what uninstall.sh does (its line removal, then this).
-install_all() { lock_screen_prepare_kde && echo "auth sufficient pam_linuxhello.so context=unlock $LH_PAM_MARK" >> "$LH_PAM_ETC/kde" && lock_screen_block_kde_services "$unavailable" && lock_screen_show_prompt; }
+install_all() { lock_screen_prepare_kde && echo "auth sufficient pam_linuxhello.so context=$(lock_screen_context) $LH_PAM_MARK" >> "$LH_PAM_ETC/kde" && lock_screen_install_kde_services "$unavailable" "$sensors" && lock_screen_show_prompt; }
 uninstall_all() { grep -vF "$LH_PAM_MARK" "$LH_PAM_ETC/kde" > "$dir/k" && cat "$dir/k" > "$LH_PAM_ETC/kde"; lock_screen_uninstall; }
 # The trees under etc/ and xdg/ as one comparable listing: names and contents.
 snapshot() { local d; for d in "$LH_PAM_ETC" "$LH_XDG"; do (cd "$d" && shopt -s nullglob dotglob && for f in *; do echo "== $f"; cat "$f"; done); done; }
@@ -75,8 +76,9 @@ rm -rf "$dir"
 
 # kde_fingerprint_and_kde_face_answer_unavailable: both services get the stack whose only auth line
 # is pam_linuxhello without a context (the module then answers PAM_AUTHINFO_UNAVAIL), and no line
-# of it can answer success on its own.
+# of it can answer success on its own. So on Plasma 5, which has no service for a reader.
 fresh
+rm "$dir/vendor/kde-fingerprint"
 install_all >/dev/null
 problem=""
 for service in kde-fingerprint kde-face; do
@@ -89,10 +91,20 @@ grep -vE '^[[:space:]]*#' "$unavailable" | grep -qE 'pam_permit|context=' && pro
 if [[ -z "$problem" ]]; then ok kde_fingerprint_and_kde_face_answer_unavailable; else bad kde_fingerprint_and_kde_face_answer_unavailable "$problem"; fi
 rm -rf "$dir"
 
+# plasma_6_waits_for_a_finger_or_a_face_in_kde_fingerprint: "kde" asks for the PIN alone, kde-face stays off.
+fresh
+install_all >/dev/null
+stack() { grep -vE '^[[:space:]]*(#|$)' "$dir/etc/$1"; }
+if [[ "$(stack kde-fingerprint)" == "auth required pam_linuxhello.so context=unlock:sensors" && "$(stack kde-face)" == "auth required pam_linuxhello.so" ]] \
+  && grep -qF "context=unlock:pin $LH_PAM_MARK" "$dir/etc/kde"; then
+  ok plasma_6_waits_for_a_finger_or_a_face_in_kde_fingerprint
+else bad plasma_6_waits_for_a_finger_or_a_face_in_kde_fingerprint "$(snapshot)"; fi
+rm -rf "$dir"
+
 # installing_twice_changes_nothing
 fresh
 install_all >/dev/null; first=$(snapshot)
-lock_screen_prepare_kde >/dev/null; lock_screen_block_kde_services "$unavailable" >/dev/null; lock_screen_show_prompt >/dev/null; second=$(snapshot)
+lock_screen_prepare_kde >/dev/null; lock_screen_install_kde_services "$unavailable" "$sensors" >/dev/null; lock_screen_show_prompt >/dev/null; second=$(snapshot)
 if [[ "$first" == "$second" ]]; then ok installing_twice_changes_nothing; else bad installing_twice_changes_nothing "the second run changed etc/"; fi
 rm -rf "$dir"
 
