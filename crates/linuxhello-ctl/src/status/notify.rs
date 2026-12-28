@@ -4,20 +4,30 @@
 //!
 //! The desktop starts it once per session from its autostart entry
 //! (`plasma/autostart/linuxhello-notify.desktop`); no screen part starts it. It asks the Agent for
-//! the caller's conditions (`GetStatus`, ADR-0024), picks `pin-expires-soon`, `pin-expired` and every
-//! `severe` condition, and hands each to the desktop's notification service
+//! the caller's conditions (`GetStatus`, ADR-0024), picks `pin-expires-soon`, `pin-expired`,
+//! `pin-paused`, `pin-pause-near` (#848) and every `severe` condition, and hands each to the desktop's notification service
 //! (`org.freedesktop.Notifications` on the session bus) in its own words, chosen by code: the
-//! days come from the code's parameter, never from the Agent's sentence (ADR-0024, amendment of
+//! number comes from the code's parameter, never from the Agent's sentence (ADR-0024, amendment of
 //! 2026-11-22). An unknown severe code shows the Agent's sentence. It starts no program
 //! (ADR-0026) and shows nothing when the Agent does not answer.
+//!
+//! With `--stay`, as the autostart entry starts it, it then stays open and asks the Agent again each
+//! time the screen is unlocked, because that is when a person comes back to a computer at which somebody
+//! may have typed wrong PINs (#850). Then it says only that every PIN is paused or soon will be, and
+//! each of the two once. It hears of the unlock from the desktop (`ActiveChanged` of
+//! `org.freedesktop.ScreenSaver` on the session bus), asks nothing in between, and ends with the
+//! session bus.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
+use futures_lite::StreamExt;
 use linuxhello_dbus::status::{
-    days_of_pin_expires_soon, split_code, PIN_EXPIRED, PIN_EXPIRES_SOON,
+    days_of_pin_expires_soon, minutes_of_pin_paused, split_code, tries_of_pin_pause_near,
+    PIN_EXPIRED, PIN_EXPIRES_SOON, PIN_PAUSED, PIN_PAUSE_NEAR,
 };
-use zbus::Variant;
+use zbus::message::Type;
+use zbus::{Connection, MatchRule, MessageStream, Variant};
 
 use crate::ask::{self, Reported};
 use crate::probe::Host;
@@ -27,6 +37,9 @@ const MAX_NOTIFICATIONS: usize = 3;
 
 /// How long the notification service may take to answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// The name and the interface of the desktop's screen locker on the session bus.
+const SCREEN_LOCKER: &str = "org.freedesktop.ScreenSaver";
 
 /// One notification: its title, its text and whether it is urgent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +56,20 @@ pub struct Note {
 pub trait Notifier {
     /// Shows `note`; whether the service took it.
     fn show(&mut self, note: &Note) -> bool;
+}
+
+/// What a notification about wrong PINs asks at its end. It names nobody: the TPM counts for everybody
+/// on the computer together (ADR-0024, amendment of 2026-12-28).
+const NOT_YOU: &str = "Was that not you? Then somebody may have tried your PIN.";
+
+/// A pause of `minutes` in words: whole minutes, or from two hours on whole hours, rounded up, because
+/// the time is the longest it can take (`a_long_pause_is_said_in_hours`).
+fn pause_in_words(minutes: u64) -> String {
+    match minutes {
+        1 => "1 minute".to_string(),
+        2..=119 => format!("{minutes} minutes"),
+        _ => format!("{} hours", minutes.div_ceil(60)),
+    }
 }
 
 /// The notification for `condition`, or `None` when it is not one to show after login.
@@ -71,6 +98,24 @@ fn note_for(condition: &Reported) -> Option<Note> {
             urgent: false,
         });
     }
+    if base == PIN_PAUSED {
+        let time = pause_in_words(minutes_of_pin_paused(&condition.code)?);
+        return Some(Note {
+            summary: "Too many wrong PINs on this computer".to_string(),
+            body: format!(
+                "Your PIN is paused to protect the computer's security chip. You can use it again in at most {time}. {NOT_YOU}"
+            ),
+            urgent: false,
+        });
+    }
+    if base == PIN_PAUSE_NEAR {
+        let tries = tries_of_pin_pause_near(&condition.code)?;
+        return Some(Note {
+            summary: "Many wrong PINs on this computer".to_string(),
+            body: format!("After {tries} more, every PIN on it is paused for a while. {NOT_YOU}"),
+            urgent: false,
+        });
+    }
     (condition.severity == "severe").then(|| Note {
         summary: "Linux Hello needs attention".to_string(),
         body: condition.sentence.clone(),
@@ -79,7 +124,8 @@ fn note_for(condition: &Reported) -> Option<Note> {
 }
 
 /// The notifications for `conditions`, at most three, severe ones first
-/// (`a_pin_that_expires_soon_gives_one_notification`, `only_what_to_act_on_is_notified`).
+/// (`a_pin_that_expires_soon_gives_one_notification`, `only_what_to_act_on_is_notified`,
+/// `a_paused_pin_gives_one_notification_after_the_sign_in`).
 pub fn notes_for(conditions: &[Reported]) -> Vec<Note> {
     let mut notes: Vec<Note> = conditions.iter().filter_map(note_for).collect();
     notes.sort_by_key(|note| !note.urgent);
@@ -87,15 +133,120 @@ pub fn notes_for(conditions: &[Reported]) -> Vec<Note> {
     notes
 }
 
+/// How far wrong PINs have used up the TPM's tries, as the Agent's conditions say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Used {
+    /// Neither code is there.
+    #[default]
+    Few,
+    /// `pin-pause-near`: few tries are left before every PIN is paused.
+    Many,
+    /// `pin-paused`: every PIN is paused.
+    TooMany,
+}
+
+impl Used {
+    /// What the condition `code` says about it.
+    fn of(code: &str) -> Self {
+        match split_code(code).0 {
+            PIN_PAUSED => Self::TooMany,
+            PIN_PAUSE_NEAR => Self::Many,
+            _ => Self::Few,
+        }
+    }
+
+    /// The most that `conditions` say about it, and the condition that says it.
+    fn worst(conditions: &[Reported]) -> (Self, Option<&Reported>) {
+        let worst = conditions.iter().max_by_key(|c| Self::of(&c.code));
+        (worst.map_or(Self::Few, |c| Self::of(&c.code)), worst)
+    }
+}
+
+/// What a person was told in this session about wrong PINs on this computer.
+#[derive(Default)]
+struct Told(Used);
+
+impl Told {
+    /// Asks the Agent and shows what is worse than what was told before
+    /// (`an_unlock_says_once_that_the_pin_is_paused`, `a_falling_count_is_not_said_again`). Without an
+    /// answer, and when the desktop refuses the notification, the next unlock tries again
+    /// (`a_warning_the_desktop_did_not_take_is_said_at_the_next_unlock`).
+    fn after_an_unlock(&mut self, host: &dyn Host, notifier: &mut dyn Notifier) {
+        let Some(conditions) = ask::get_status(host) else {
+            return;
+        };
+        let (now, worst) = Used::worst(&conditions);
+        if now > self.0 {
+            let shown = worst
+                .and_then(note_for)
+                .is_some_and(|note| notifier.show(&note));
+            if !shown {
+                return;
+            }
+        }
+        self.0 = now;
+    }
+}
+
+/// Runs `notify --stay`: what [`run`] does, and then the same question at each unlock of the screen
+/// until the session bus closes. Returns 1 when the session bus cannot be reached, otherwise what
+/// [`run`] returned.
+pub fn stay(host: &dyn Host, notifier: &mut SessionNotifier) -> u8 {
+    // Listens first, so that no unlock during the first question is missed.
+    let unlocks = futures_lite::future::block_on(notifier.unlocks());
+    let conditions = ask::get_status(host);
+    let code = show_all(conditions.as_deref(), notifier);
+    let Ok(mut unlocks) = unlocks else {
+        return 1;
+    };
+    // Only what was shown counts as told; a refused notification is said at the next unlock.
+    let mut told = Told::default();
+    if code == 0 {
+        told.0 = Used::worst(conditions.as_deref().unwrap_or_default()).0;
+    }
+    while futures_lite::future::block_on(unlocks.next()) {
+        told.after_an_unlock(host, notifier);
+    }
+    code
+}
+
+/// The unlocks of the screen, as the desktop tells them on the session bus.
+struct Unlocks {
+    /// The signals of the desktop's screen locker.
+    signals: MessageStream,
+    /// Kept so that the signals keep coming.
+    _connection: Connection,
+}
+
+impl Unlocks {
+    /// Waits for the next unlock; `false` when the bus has closed. A lock is not one
+    /// (`the_screens_unlock_is_heard_and_its_lock_is_not`).
+    async fn next(&mut self) -> bool {
+        while let Some(signal) = self.signals.next().await {
+            let Ok(signal) = signal else { continue };
+            if matches!(signal.body().deserialize::<bool>(), Ok(false)) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Runs `notify`: asks the Agent through `host` and shows what to act on through `notifier`.
 /// Returns 0 when everything there was to show was shown (also when there was nothing), 1 when
 /// the Agent did not answer or the service refused a notification.
 pub fn run(host: &dyn Host, notifier: &mut dyn Notifier) -> u8 {
-    let Some(conditions) = ask::get_status(host) else {
+    show_all(ask::get_status(host).as_deref(), notifier)
+}
+
+/// Shows what to act on of `conditions`, the Agent's answer, through `notifier`; returns what [`run`]
+/// returns.
+fn show_all(conditions: Option<&[Reported]>, notifier: &mut dyn Notifier) -> u8 {
+    let Some(conditions) = conditions else {
         return 1;
     };
     let mut code = 0;
-    for note in notes_for(&conditions) {
+    for note in notes_for(conditions) {
         if !notifier.show(&note) {
             code = 1;
         }
@@ -119,13 +270,34 @@ impl SessionNotifier {
         }
     }
 
-    /// Sends `note` with `Notify`; whether it was taken.
-    async fn send(&self, note: &Note) -> bool {
+    /// A connection to the session bus.
+    async fn connect(&self) -> zbus::Result<Connection> {
         let builder = match &self.address {
             Some(address) => zbus::connection::Builder::address(address.as_str()),
             None => zbus::connection::Builder::session(),
         };
-        let Ok(connection) = builder.method_timeout(ANSWER_WAIT).build().await else {
+        builder.method_timeout(ANSWER_WAIT).build().await
+    }
+
+    /// Starts to listen for unlocks of the screen.
+    async fn unlocks(&self) -> zbus::Result<Unlocks> {
+        let connection = self.connect().await?;
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(SCREEN_LOCKER)
+            .interface(SCREEN_LOCKER)
+            .member("ActiveChanged")
+            .build()?;
+        let signals = MessageStream::for_match_rule(rule, &connection, None).await?;
+        Ok(Unlocks {
+            signals,
+            _connection: connection,
+        })
+    }
+
+    /// Sends `note` with `Notify`; whether it was taken.
+    async fn send(&self, note: &Note) -> bool {
+        let Ok(connection) = self.connect().await else {
             return false;
         };
         let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
