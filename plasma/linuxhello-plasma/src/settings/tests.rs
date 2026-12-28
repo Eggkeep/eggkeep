@@ -865,6 +865,18 @@ fn a_deletion_sends_the_pin_only_over_the_pin_socket_and_says_how_it_ended() {
 }
 
 #[test]
+fn an_action_ends_when_the_person_cancels_it_and_not_before() {
+    let stop = AtomicBool::new(false);
+    futures_lite::future::block_on(async {
+        assert_eq!(unless_stopped(&stop, async { Ok(()) }).await, Ok(()));
+        stop.store(true, Ordering::Relaxed);
+        let forever = core::future::pending::<Result<(), String>>();
+        let ended = unless_stopped(&stop, forever).await;
+        assert_eq!(ended, Err("cancelled: ".to_string()));
+    });
+}
+
+#[test]
 fn an_error_of_another_kind_is_unavailable() {
     assert_eq!(error_name(&zbus::Error::InvalidReply), "Unavailable");
 }

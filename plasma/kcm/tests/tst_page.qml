@@ -129,4 +129,21 @@ TestCase {
         compare(findChild(page, "where-pin").text, "Allowed for: logging in, unlocking the screen, sudo, passkeys in apps.");
         verify(findChild(page, "where-fingerprint").visible);
     }
+
+    function test_a_recording_says_when_no_touch_gets_through_and_can_be_cancelled() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        verify(!findChild(page, "cancel").visible);
+        page.settings.fingerProgress = '{"step":"waiting","done":0,"needed":0}';
+        page.settings.fingerResult = "recording";
+        var silence = findChild(page, "silence");
+        verify(silence.running && !findChild(page, "quiet").visible);
+        silence.triggered();
+        verify(findChild(page, "quiet").visible);
+        page.settings.fingerProgress = '{"step":"passed","done":1,"needed":0}';
+        verify(!findChild(page, "quiet").visible, "a touch got through");
+        findChild(page, "cancel").clicked();
+        verify(page.settings.cancelled);
+        page.settings.fingerResult = "cancelled: ";
+        verify(!findChild(page, "cancel").visible && !silence.running);
+    }
 }

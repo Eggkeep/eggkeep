@@ -43,7 +43,8 @@ use core::pin::Pin;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use cxx_qt::{CxxQtType, Threading};
@@ -132,6 +133,8 @@ pub struct AgentSettingsRust {
     pub(crate) passkeys: Option<mpsc::Sender<ListOrder>>,
     /// Which opening of the list the page shows: what an earlier one still says is not for it.
     pub(crate) passkeys_opening: u64,
+    /// Set when the person presses Cancel; each action that starts brings one of its own.
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 /// What the page asks of its open list of passkeys. Dropping the sender closes it.
@@ -849,6 +852,24 @@ async fn run_flow(
     .await
 }
 
+/// How often a running action looks whether the person pressed Cancel.
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+/// Waits for `action`, or gives up with `cancelled: ` once `stop` is set. The caller then drops its connection to the bus,
+/// and the Agent ends what ran on the prompts of a connection that left.
+async fn unless_stopped(
+    stop: &AtomicBool,
+    action: impl core::future::Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    let stopped = async {
+        while !stop.load(Ordering::Relaxed) {
+            async_io::Timer::after(STOP_POLL).await;
+        }
+        Err("cancelled: ".to_string())
+    };
+    futures_lite::future::or(action, stopped).await
+}
+
 /// The uid of this process, the subject of a PIN change.
 fn my_uid() -> u32 {
     std::os::unix::fs::MetadataExt::uid(
@@ -1182,6 +1203,11 @@ impl AgentSettings {
         );
     }
 
+    /// Ends the recording, the test or whatever else runs now; its result becomes `cancelled: `.
+    pub fn cancel(self: Pin<&mut Self>) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
     /// Runs one action on a thread of its own: the result property that `set_result` sets is
     /// `running` while it runs, then `done` or why it failed, and the page reads everything again.
     fn run_action<F>(
@@ -1200,12 +1226,14 @@ impl AgentSettings {
             + 'static,
     {
         set_result(self.as_mut(), QString::from(running));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.as_mut().rust_mut().get_mut().stop = Arc::clone(&stop);
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let socket = PathBuf::from(PIN_SOCKET);
             let result = futures_lite::future::block_on(async {
                 let connection = Connection::system().await.map_err(|e| error_name(&e))?;
-                action(&connection, &socket).await
+                unless_stopped(&stop, action(&connection, &socket)).await
             });
             let text = match result {
                 Ok(()) => done.to_string(),

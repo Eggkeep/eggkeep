@@ -39,6 +39,7 @@ function resultText(faceResult) {
     switch (faceResult) {
     case "": return "";
     case "recording": return "Look straight at the camera…";
+    case "cancelled: ": return "Stopped. Nothing was changed.";
     case "testing": return "Look at the camera…";
     case "deleting": return "Deleting…";
     case "recorded": return "Done. Your face is recorded. Press Test to check that it is recognised.";

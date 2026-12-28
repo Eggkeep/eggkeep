@@ -80,6 +80,7 @@ function resultText(fingerResult) {
     switch (fingerResult) {
     case "": return "";
     case "recording": return "Recording…";
+    case "cancelled: ": return "Stopped. No finger was added.";
     case "deleting": return "Deleting…";
     case "recorded": return "Done. The finger is recorded.";
     case "deleted": return "The finger is deleted.";
@@ -99,4 +100,9 @@ function resultText(fingerResult) {
 function deletingText(fingerResult) {
     if (fingerResult === "failure: not-recognised") return "The PIN is not right. The finger was not deleted.";
     return resultText(fingerResult);
+}
+
+// Said while a recording waits and no touch gets through: the sensor tells nothing about a finger it cannot read at all.
+function quietText() {
+    return "No touch is getting through. Dry your finger, lay it flat on the sensor and hold it for a second. If that does not help, press Cancel and use another finger.";
 }

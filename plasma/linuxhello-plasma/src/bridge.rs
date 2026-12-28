@@ -113,6 +113,9 @@ pub mod qobject {
 
         #[qinvokable]
         fn end_pin_lock(self: Pin<&mut AgentSettings>);
+
+        #[qinvokable]
+        fn cancel(self: Pin<&mut AgentSettings>);
     }
 
     impl cxx_qt::Threading for AgentSettings {}

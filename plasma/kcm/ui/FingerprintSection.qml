@@ -55,6 +55,12 @@ ColumnLayout {
     property bool another: false
     readonly property bool recording: settings.fingerResult === "recording"
     readonly property bool showsPrint: recording || (settings.fingerResult === "recorded" && !another)
+    // No touch has got through for a while: some fingers a sensor cannot read, and then it says nothing at all.
+    property bool quiet: false
+    readonly property string progress: settings.fingerProgress
+    onProgressChanged: { quiet = false; if (recording) silence.restart(); }
+    onRecordingChanged: { quiet = false; if (recording) silence.restart(); else silence.stop(); }
+    Timer { id: silence; objectName: "silence"; interval: 10000; onTriggered: section.quiet = true }
     ColumnLayout {
         objectName: "form"
         Layout.fillWidth: true
@@ -108,6 +114,14 @@ ColumnLayout {
                 font.bold: true
                 text: (section.recording && Fingers.stepText(section.settings.fingerProgress)) || Fingers.resultText(section.settings.fingerResult)
             }
+            QQC2.Label {
+                objectName: "quiet"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                visible: section.recording && section.quiet
+                text: Fingers.quietText()
+            }
+            QQC2.Button { objectName: "cancel"; text: "Cancel"; visible: section.recording; onClicked: section.settings.cancel() }
             QQC2.Button { text: "Add another finger"; visible: !section.recording && hands.addable.length > 0; onClicked: section.another = true }
         }
     }

@@ -11,7 +11,7 @@ link=$(mktemp -d); trap 'rm -rf "$link"' EXIT
 module="$link/io/github/LinuxHello/AgentLink"; mkdir -p "$module"
 printf '%s\n' 'module io.github.LinuxHello.AgentLink' 'AgentLink 1.0 AgentLink.qml' 'AgentSettings 1.0 AgentSettings.qml' > "$module/qmldir"
 printf 'import QtQuick\nQtObject { property bool reachable: false; function ping() {} }\n' > "$module/AgentLink.qml"
-{ printf 'import QtQuick\nQtObject {\n    property int refreshed: 0\n    function refresh() { refreshed++; }\n    function hidePasskeys() {}\n    function endPinLock() { lockResult = "unlocking"; }\n'
+{ printf 'import QtQuick\nQtObject {\n    property int refreshed: 0\n    function refresh() { refreshed++; }\n    function hidePasskeys() {}\n    property bool cancelled: false\n    function cancel() { cancelled = true; }\n    function endPinLock() { lockResult = "unlocking"; }\n'
   for name in statusJson pinJson rulesJson policyJson userPolicy error pinResult faceJson faceResult fingersJson websitesJson fingerResult fingerProgress resetResult lockResult policyResult passkeyFileJson passkeyFileResult passkeysJson passkeysResult; do
     echo "    property string $name: \"\""
   done
