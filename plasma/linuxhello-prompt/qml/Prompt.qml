@@ -438,5 +438,22 @@ Rectangle {
             background: Rectangle { color: refusal.hovered ? prompt.colours.hover : "transparent"; border.color: prompt.colours.line; radius: 6 }
             contentItem: Text { text: refusal.text; color: prompt.colours.text; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         }
+        // Where the questions people have about this window are answered (#833). Text and no link: the window may ask
+        // nobody to open a page (P-82). Small and last, so that it does not pass for the website that asks.
+        Text {
+            objectName: "answers"
+            text: "More information: linuxhello.github.io/questions.html" + (prompt.request.pinPaused ? "#pin-paused" : "")
+            textFormat: Text.PlainText
+            width: parent.width
+            // One line, in smaller letters where the font is wide.
+            height: Math.ceil(answersLine.height)
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 9
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            color: prompt.colours.text
+            font.pixelSize: 12
+            FontMetrics { id: answersLine; font.pixelSize: 12 }
+        }
     }
 }
