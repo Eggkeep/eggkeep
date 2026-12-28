@@ -42,7 +42,7 @@ use zbus::{connection, interface, Connection};
 use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName, PinStart, ResetStart};
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::{CredentialIndex, IndexError};
-use crate::methods::after_pin::after_the_pin;
+use crate::methods::after_pin::{after_the_pin, PinTyped, QUICK_ANSWER};
 use crate::methods::face::FaceHelper;
 use crate::methods::fingerprint::{Fprintd, FINGERS};
 use crate::methods::pin::enrol::{
@@ -2313,8 +2313,17 @@ impl AgentService {
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let subject = self.api().prompt_subject(&caller, prompt_id);
         let key = self.key_answer(subject).await;
+        // Waited for only a moment: the screen must not wait for a TPM that closes a window.
+        let typed = match (subject, self.openings.clone()) {
+            (Some(uid), Some(openings)) => off_thread(move || {
+                PinTyped::ask(move || openings.pin_typed_since_start(uid)).within(QUICK_ANSWER)
+            })
+            .await
+            .flatten(),
+            _ => None,
+        };
         self.api()
-            .get_prompt_status_with(caller, prompt_id, context, key)
+            .get_prompt_status_after_start(caller, prompt_id, context, key, typed)
             .map_err(to_bus)
     }
 
