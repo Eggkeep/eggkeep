@@ -67,14 +67,6 @@ function withMethods(text, context, list) {
     return lines.join("\n");
 }
 
-// The new layer text for turning `method` on or off in `context`, or "" when the cell is managed.
-function toggled(userPolicy, policyJson, context, method, on) {
-    var row = table(policyJson).filter(function (r) { return r.context === context; })[0];
-    if (!row || row.managed) return "";
-    var list = METHODS.filter(function (m) { return m === method ? on : row.methods[m]; });
-    return withMethods(userPolicy, context, list);
-}
-
 // The words for policyResult: how the last save of the person's own layer ended.
 function saveResultText(policyResult) {
     if (policyResult === "") return "";
@@ -88,4 +80,85 @@ function saveResultText(policyResult) {
     if (policyResult === "InvalidArgument") return "Set a PIN first: changing where each method works needs your PIN.";
     if (policyResult.indexOf("failure") === 0) return "Linux Hello did not save that change: it would leave a way of signing in with no method, or your administrator does not allow it.";
     return "The change was not saved (" + policyResult + ").";
+}
+
+// The changes that wait for Apply, `changes` = [{ context, method, on }, …], after one more switch was toggled. A switch
+// that is back at what the policy says is no change, and a managed row takes none.
+function withChange(changes, policyJson, context, method, on) {
+    var row = table(policyJson).filter(function (r) { return r.context === context; })[0];
+    if (!row || row.managed) return changes;
+    var rest = changes.filter(function (c) { return c.context !== context || c.method !== method; });
+    return row.methods[method] === on ? rest : rest.concat([{ context: context, method: method, on: on }]);
+}
+
+// The change of one switch among `changes`, or null.
+function changeOf(changes, context, method) {
+    return changes.filter(function (c) { return c.context === context && c.method === method; })[0] || null;
+}
+
+// The person's own layer with all `changes` made: one text for one PIN.
+function changedLayer(userPolicy, policyJson, changes) {
+    var text = userPolicy;
+    table(policyJson).forEach(function (row) {
+        if (row.managed || !changes.some(function (c) { return c.context === row.context; })) return;
+        text = withMethods(text, row.context, METHODS.filter(function (m) {
+            var change = changeOf(changes, row.context, m);
+            return change ? change.on : row.methods[m];
+        }));
+    });
+    return text;
+}
+
+// A change in words: "the fingerprint for sudo".
+function words(change) {
+    var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[change.method] || change.method;
+    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" }[change.context] || change.context;
+    return method + " for " + where;
+}
+
+// What waits, for the line above Apply: "Not applied yet: turn off the fingerprint for sudo."
+function waitingText(changes) {
+    if (changes.length === 0) return "";
+    return "Not applied yet: " + changes.map(function (c) { return "turn " + (c.on ? "on " : "off ") + words(c); }).join("; ") + ".";
+}
+
+// What to say when methods were turned on and the policy in force, read again after the save, still has them off:
+// a person's own layer only makes the rules stricter (ADR-0018). Empty when all changes are in force.
+function notInForce(changes, policyJson) {
+    var rows = table(policyJson);
+    var off = changes.filter(function (c) {
+        var row = rows.filter(function (r) { return r.context === c.context; })[0];
+        return c.on && row && !row.methods[c.method];
+    });
+    return off.length === 0 ? "" : "This stays off: only the administrator of this computer can turn on " + off.map(words).join(", or ") + ".";
+}
+
+// Whether to explain the face for sudo: this computer has the face, and sudo does not take it.
+function explainsFaceForSudo(policyJson, offered) {
+    var row = table(policyJson).filter(function (r) { return r.context === "sudo"; })[0];
+    return !!row && offered.indexOf("face") >= 0 && !row.methods.face;
+}
+
+// Why the face is off for sudo, and that an administrator can allow it (#774).
+function faceForSudoText() {
+    return "sudo does not take your face unless the administrator of this computer allows it, at their own risk: whoever gets a picture of you accepted by the camera could then control the whole computer. An infrared camera should make that harder, but nobody has tested how much, and Linux Hello cannot tell a living person from a picture.";
+}
+
+// How the administrator allows it. The administrator's file decides alone; the row then shows a padlock.
+function faceForSudoSteps() {
+    return "As administrator, run these two lines in a terminal:\n"
+        + "sudo mkdir -p /etc/linuxhello/policy.d\n"
+        + "printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml\n"
+        + "To undo it: sudo rm /etc/linuxhello/policy.d/50-sudo-face.toml";
+}
+
+// Where `method` may be used, for the overview: "Allowed for: logging in, unlocking the screen, sudo." from policyJson; empty
+// when the policy is not known. A passkey never accepts the face, whatever the policy says (ADR-0020).
+function worksFor(policyJson, method) {
+    var names = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" };
+    var rows = table(policyJson);
+    if (rows.length === 0) return "";
+    var places = rows.filter(function (row) { return row.methods[method] && !(method === "face" && row.context === "session"); })
+                     .map(function (row) { return names[row.context]; });
+    return places.length ? "Allowed for: " + places.join(", ") + "." : "Not allowed anywhere.";
 }

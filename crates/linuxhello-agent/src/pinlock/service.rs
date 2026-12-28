@@ -25,7 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use super::store::PinLockFile;
-use super::{PinLock, PinLockError};
+use super::{EarlyEnd, PinLock, PinLockError};
 use crate::policy::Policy;
 
 /// The longest a lockout can be: 24 hours. The policy has no key for it.
@@ -409,6 +409,34 @@ impl PinLockService {
         lock.record_pin_success(uid);
         self.save(lock);
         Ok(())
+    }
+
+    /// Whether the lockout of `uid` can be ended before its time ([`PinLock::early_end`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PinLockError::BadRecords`] when the lockout file cannot be trusted.
+    pub fn early_end(&self, uid: u32, now: u64, limited: bool) -> Result<EarlyEnd, PinLockError> {
+        match &*self.state() {
+            State::Trusted(lock) => Ok(lock.early_end(uid, now, limited)),
+            State::Untrusted => Err(PinLockError::BadRecords),
+        }
+    }
+
+    /// Ends the lockout of `uid` before its time when that is possible ([`PinLock::end_early`]). The counter is saved in
+    /// the background. The TPM's own count is not touched.
+    ///
+    /// # Errors
+    ///
+    /// [`PinLockError::BadRecords`] when the lockout file cannot be trusted; nothing changes.
+    pub fn end_early(&self, uid: u32, now: u64, limited: bool) -> Result<EarlyEnd, PinLockError> {
+        let mut state = self.state();
+        let State::Trusted(lock) = &mut *state else {
+            return Err(PinLockError::BadRecords);
+        };
+        let found = lock.end_early(uid, now, limited);
+        self.save(lock);
+        Ok(found)
     }
 
     /// What the lock says about `uid` at time `now`.

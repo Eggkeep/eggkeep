@@ -212,6 +212,12 @@ pub enum Request {
         /// A's password.
         agent_auth: Auth,
     },
+    /// Whether the unlock window is open: whether U holds 1. [`STATUS_OK`] when it is,
+    /// [`STATUS_WRONG`] when not. It opens no key, so it says quickly what a match could do now.
+    WindowIsOpen {
+        /// The unlock index.
+        unlock: Unlock,
+    },
     /// Change the PIN of a user enrolled with an unlock index: the password of the root key and of
     /// K, from `old` to `new`. The answer is [`encode_enrolled`]'s, with the new root key and the
     /// `Unlock` holding K's new blob.
@@ -415,6 +421,8 @@ const OP_SIGN_WITH_CREDENTIAL: u8 = 17;
 const OP_MAKE_CREDENTIAL_BY_MATCH: u8 = 18;
 /// The operation byte of [`Request::SignWithCredentialByMatch`].
 const OP_SIGN_WITH_CREDENTIAL_BY_MATCH: u8 = 19;
+/// The operation byte of [`Request::WindowIsOpen`].
+const OP_WINDOW_IS_OPEN: u8 = 23;
 /// The operation byte of [`Request::SealPassword`].
 const OP_SEAL_PASSWORD: u8 = 20;
 /// The operation byte of [`Request::UnsealPassword`].
@@ -724,6 +732,7 @@ fn request_length(request: &Request) -> usize {
                 + field(&agent.private)
                 + field(&[0; AUTH_BYTES])
         }
+        Request::WindowIsOpen { unlock } => unlock_length(unlock),
     }
 }
 
@@ -864,6 +873,10 @@ pub fn encode_request(request: &Request) -> Option<Zeroizing<Vec<u8>>> {
             put(&mut body, &agent.public)?;
             put(&mut body, &agent.private)?;
             put(&mut body, &**agent_auth)?;
+        }
+        Request::WindowIsOpen { unlock } => {
+            body.push(OP_WINDOW_IS_OPEN);
+            put_unlock(&mut body, unlock)?;
         }
         Request::MakeCredential {
             root,
@@ -1055,6 +1068,9 @@ pub fn decode_request(body: &[u8]) -> Option<Request> {
             unlock: reader.unlock()?,
             agent: reader.blobs()?,
             agent_auth: reader.auth()?,
+        },
+        OP_WINDOW_IS_OPEN => Request::WindowIsOpen {
+            unlock: reader.unlock()?,
         },
         OP_OPEN_BY_MATCH => Request::OpenByMatch {
             root: reader.blobs()?,

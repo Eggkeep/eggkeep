@@ -345,7 +345,7 @@ min_length = 8
         assert_eq!(pin.digits, Some("required".to_string()));
         assert_eq!(pin.max_length, Some(127));
         assert_eq!(pin.lockout_attempts, Some(5));
-        assert_eq!(pin.lockout_minutes, Some(15));
+        assert_eq!(pin.lockout_minutes, Some(3));
         assert_eq!(res.managed, BTreeSet::from(["pin.min_length".to_string()]));
     }
 

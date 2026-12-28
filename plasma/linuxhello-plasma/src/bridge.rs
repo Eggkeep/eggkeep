@@ -58,6 +58,7 @@ pub mod qobject {
         #[qproperty(QString, finger_result)]
         #[qproperty(QString, finger_progress)]
         #[qproperty(QString, reset_result)]
+        #[qproperty(QString, lock_result)]
         #[qproperty(QString, policy_result)]
         #[qproperty(QString, passkey_file_json)]
         #[qproperty(QString, passkey_file_result)]
@@ -75,6 +76,9 @@ pub mod qobject {
         fn set_pin(self: Pin<&mut AgentSettings>, new_pin: &QString);
 
         #[qinvokable]
+        fn test_pin(self: Pin<&mut AgentSettings>, pin: &QString);
+
+        #[qinvokable]
         fn change_pin(self: Pin<&mut AgentSettings>, current_pin: &QString, new_pin: &QString);
 
         #[qinvokable]
@@ -87,13 +91,13 @@ pub mod qobject {
         fn test_face(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn delete_face(self: Pin<&mut AgentSettings>);
+        fn delete_face(self: Pin<&mut AgentSettings>, pin: &QString);
 
         #[qinvokable]
         fn enrol_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
 
         #[qinvokable]
-        fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString);
+        fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
 
         #[qinvokable]
         fn show_passkeys(self: Pin<&mut AgentSettings>, pin: &QString);
@@ -106,6 +110,12 @@ pub mod qobject {
 
         #[qinvokable]
         fn reset(self: Pin<&mut AgentSettings>);
+
+        #[qinvokable]
+        fn end_pin_lock(self: Pin<&mut AgentSettings>);
+
+        #[qinvokable]
+        fn cancel(self: Pin<&mut AgentSettings>);
     }
 
     impl cxx_qt::Threading for AgentSettings {}
@@ -117,10 +127,13 @@ pub mod qobject {
         #[qproperty(QString, website)]
         #[qproperty(QString, phase)]
         #[qproperty(bool, fingerprint)]
+        #[qproperty(bool, fingerprint_starting)]
         #[qproperty(bool, pin)]
         #[qproperty(QString, accounts_json)]
         #[qproperty(i32, chosen)]
         #[qproperty(bool, second_passkey)]
+        #[qproperty(bool, new_passkey)]
+        #[qproperty(QString, colours_json)]
         type PasskeyRequest = super::PasskeyRequestRust;
 
         #[qinvokable]

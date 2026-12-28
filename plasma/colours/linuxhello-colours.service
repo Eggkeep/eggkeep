@@ -1,0 +1,8 @@
+# Gives the passkey window the colours of the person's desktop (ADR-0034, amendment of 2026-12-28).
+[Unit]
+Description=Linux Hello: the desktop's colours for the passkey window
+Documentation=https://github.com/LinuxHello/linux-hello
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/linuxhello/linuxhello-colours

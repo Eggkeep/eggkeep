@@ -21,6 +21,7 @@ use crate::methods::pin::KeyProbe;
 use crate::orchestrator::Cancel;
 use crate::passkeylist::{Locks, Numbered, OpenList};
 use crate::pinlock::service::{wall_clock_seconds, LockStatus, PinLockService};
+use crate::pinlock::EarlyEnd;
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::load::Policy;
 use crate::policy::schema::parse_layer;
@@ -1031,15 +1032,34 @@ impl Api {
     /// text for all); [`ApiError::InvalidArgument`] for a malformed id;
     /// [`ApiError::LimitReached`] while a job of this prompt runs.
     pub fn begin_reset(&mut self, caller: Caller, prompt_id: &str) -> Result<ResetStart, ApiError> {
-        let result = self.begin_reset_unaudited(&caller, prompt_id);
+        let result = self.begin_confirmed(&caller, prompt_id, Action::Reset);
         self.audited(&caller, result)
     }
 
-    /// The work of [`Api::begin_reset`], without the audit record.
-    fn begin_reset_unaudited(
+    /// Starts ending the PIN lock of the prompt's user before its time, on a prompt as for [`Api::begin_reset`]
+    /// (ADR-0027, amendment of 2026-12-27, second part; `ending_a_pin_lock_needs_the_account_password`). What makes it
+    /// impossible is said before anybody is asked for a password.
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::begin_reset`]; besides, [`ApiError::InvalidArgument`] when the PIN is not locked,
+    /// [`ApiError::LimitReached`] when a lock was ended early before and no right PIN came since (not for root), and
+    /// [`ApiError::Unavailable`] without a counter of wrong PINs that can be trusted.
+    pub fn begin_end_pin_lock(
+        &mut self,
+        caller: Caller,
+        prompt_id: &str,
+    ) -> Result<ResetStart, ApiError> {
+        let result = self.begin_confirmed(&caller, prompt_id, Action::PinLockEnd);
+        self.audited(&caller, result)
+    }
+
+    /// The work of [`Api::begin_reset`] and [`Api::begin_end_pin_lock`], without the audit record.
+    fn begin_confirmed(
         &mut self,
         caller: &Caller,
         prompt_id: &str,
+        action: Action,
     ) -> Result<ResetStart, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
@@ -1054,9 +1074,18 @@ impl Api {
         if self.running.contains_key(&(uid, prompt.clone())) {
             return Err(ApiError::LimitReached);
         }
+        if action == Action::PinLockEnd {
+            let lock = self.pin_lock.as_ref().ok_or(ApiError::Unavailable)?;
+            match lock.early_end(subject, (self.clock)(), uid != 0) {
+                Ok(EarlyEnd::Possible) => {}
+                Ok(EarlyEnd::NotLocked) => return Err(ApiError::InvalidArgument),
+                Ok(EarlyEnd::UsedUp) => return Err(ApiError::LimitReached),
+                Err(_) => return Err(ApiError::Unavailable),
+            }
+        }
         self.require_room_for_a_job(uid, subject)?;
         let stop = Cancel::default();
-        let generation = self.register_job(uid, &prompt, subject, &stop, Action::Reset);
+        let generation = self.register_job(uid, &prompt, subject, &stop, action);
         Ok(ResetStart {
             opener_uid: uid,
             prompt,
@@ -1480,7 +1509,7 @@ impl Api {
     /// the program that opened the prompt (`GetPromptStatus`, ADR-0024 amendment of 2026-11-21).
     /// Before the prompt's result is a success, only what explains why Linux Hello may fail to
     /// sign the person in: `policy-pin-only`, `context-unsatisfiable` for `context` alone,
-    /// `pin-lock-damaged` and `tpm-cleared`; after a success also `pin-expires-soon` and
+    /// `pin-locked`, `pin-lock-damaged` and `tpm-cleared`; after a success also `pin-expires-soon` and
     /// `pin-expired` (`prompt_status_before_sign_in_says_only_why_it_may_fail`,
     /// `prompt_status_tells_the_expiry_only_after_success`).
     ///
@@ -1541,7 +1570,7 @@ impl Api {
     ) -> Result<Vec<(String, String, String)>, ApiError> {
         use linuxhello_dbus::status::{
             context_unsatisfiable_on_the_bus, split_code, PIN_EXPIRED, PIN_EXPIRES_SOON,
-            PIN_LOCK_DAMAGED, POLICY_PIN_ONLY, TPM_CLEARED,
+            PIN_LOCKED, PIN_LOCK_DAMAGED, POLICY_PIN_ONLY, TPM_CLEARED,
         };
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
@@ -1558,7 +1587,7 @@ impl Api {
         });
         let this_context = context_unsatisfiable_on_the_bus(context).0;
         let shown = |code: &str| {
-            [POLICY_PIN_ONLY, PIN_LOCK_DAMAGED, TPM_CLEARED].contains(&code)
+            [POLICY_PIN_ONLY, PIN_LOCKED, PIN_LOCK_DAMAGED, TPM_CLEARED].contains(&code)
                 || code == this_context
                 || (signed_in && [PIN_EXPIRES_SOON, PIN_EXPIRED].contains(&split_code(code).0))
         };
@@ -2437,8 +2466,17 @@ mod tests {
             vec![(
                 "pin-locked".to_string(),
                 "warning".to_string(),
-                "Your PIN is locked for 8 more minutes.".to_string()
+                "Your PIN is locked for 8 minutes.".to_string()
             )]
+        );
+        // The program that asks this user to sign in learns it before it asks for a PIN (#805).
+        let id = prompt("p1");
+        let mut api = api;
+        api.open_prompt_from(on_peer(0, ":1.1"), ":1.1", &id, Some(1000))
+            .unwrap();
+        assert_eq!(
+            prompt_codes(&api, on_peer(0, ":1.1"), &id, "unlock"),
+            vec!["pin-locked"]
         );
         // Another user sees nothing of it, and no number of seconds or user appears.
         assert_eq!(api.get_status(status_caller(1001)).unwrap(), vec![]);

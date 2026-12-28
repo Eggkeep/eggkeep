@@ -15,7 +15,7 @@ TestCase {
             verify(rows[0].text.indexOf("no words for") < 0, code + " has words of its own");
             verify(rows[0].text.indexOf("linuxhello-ctl") < 0, code + " does not send the person to a command");
         });
-        compare(Status.rows('[["pin-expires-soon:5","warning",""]]')[0].text, "Your PIN expires in 5 days. Change it below.");
+        compare(Status.rows('[["pin-expires-soon:5","warning",""]]')[0].text, "Your PIN expires in 5 days. Change it on the page PIN.");
         compare(Status.rows('[["context-unsatisfiable:sudo","severe",""]]')[0].text.indexOf("sudo") > 0, true);
     }
 
@@ -35,5 +35,40 @@ TestCase {
     function test_severe_conditions_come_first() {
         var rows = Status.rows('[["pin-expired","warning",""],["tpm-cleared","severe",""]]');
         compare(rows[0].severity, "severe");
+    }
+
+    function test_no_sentence_points_below_on_the_overview() {
+        for (var code of ["pin-expires-soon:5", "pin-expired", "pin-locked:600", "tpm-cleared"])
+            verify(!/below|above/.test(Status.rows(JSON.stringify([[code, "warning", ""]]))[0].text), code);
+    }
+
+    function facts(changes) {
+        var all = { hasPin: true, locked: "", codes: [], fingers: ["left-thumb"], noReader: false, hasFace: true, noCamera: false, websites: ["bank.example"] };
+        for (var name in changes) all[name] = changes[name];
+        return all;
+    }
+
+    function test_green_is_what_works_amber_what_is_not_set_up_and_red_what_does_not_work() {
+        for (var good of [Status.pinState(facts({})), Status.fingerState(facts({})), Status.faceState(facts({})), Status.passkeyState(facts({})), Status.overallState(facts({}), [])])
+            compare(good.mood, "good", good.headline);
+        for (var todo of [Status.pinState(facts({ hasPin: false })), Status.fingerState(facts({ fingers: [] })), Status.faceState(facts({ hasFace: false })),
+                          Status.passkeyState(facts({ websites: [] })), Status.passkeyState(facts({ hasPin: false })), Status.overallState(facts({ hasPin: false }), [])])
+            compare(todo.mood, "todo", todo.headline);
+        for (var bad of [Status.pinState(facts({ locked: "Your PIN is locked for 3 minutes." })), Status.pinState(facts({ codes: ["pin-expired"] })),
+                         Status.pinState(facts({ codes: ["tpm-cleared"] })), Status.fingerState(facts({ noReader: true })), Status.fingerState(facts({ codes: ["policy-pin-only"] })),
+                         Status.faceState(facts({ noCamera: true })), Status.overallState(facts({}), [{ severity: "severe", text: "" }])])
+            compare(bad.mood, "bad", bad.headline);
+    }
+
+    function test_nothing_is_claimed_before_it_is_known() {
+        for (var unknown of [Status.pinState(facts({ hasPin: null })), Status.fingerState(facts({ fingers: null })), Status.faceState(facts({ hasFace: null })),
+                             Status.passkeyState(facts({ websites: null })), Status.overallState(facts({ hasPin: null }), [])])
+            compare(unknown, null);
+    }
+
+    function test_the_headlines_count() {
+        compare(Status.fingerState(facts({ fingers: ["left-thumb", "right-thumb"] })).headline, "2 fingers can sign you in");
+        compare(Status.passkeyState(facts({ websites: ["a.example", "b.example", "c.example"] })).headline, "You can sign in to 3 websites without a password");
+        compare(Status.codes('[["pin-expires-soon:5","warning",""]]'), ["pin-expires-soon"]);
     }
 }

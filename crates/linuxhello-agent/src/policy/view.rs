@@ -85,7 +85,7 @@ impl Policy {
                 .and_then(|p| p.expiry_days)
                 .or_else(|| defaults.as_ref().and_then(|p| p.expiry_days)),
             lockout_attempts: pick(|p| p.lockout_attempts, 5),
-            lockout_minutes: pick(|p| p.lockout_minutes, 15),
+            lockout_minutes: pick(|p| p.lockout_minutes, 3),
         }
     }
 
@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(rules.history, 0);
         assert_eq!(rules.expiry_days, None);
         assert_eq!(rules.lockout_attempts, 5);
-        assert_eq!(rules.lockout_minutes, 15);
+        assert_eq!(rules.lockout_minutes, 3);
     }
 
     #[test]

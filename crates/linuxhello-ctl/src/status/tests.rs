@@ -554,7 +554,7 @@ fn status_for_a_user_whose_pin_is_locked_says_for_how_long() {
     let (code, out, _) = go(&tree, &tree.users, &["status", "--user", "anna"]);
     assert_eq!(code, 0);
     assert_eq!(
-        out, "pin-locked  warning  Your PIN is locked for 9 more minutes.\n",
+        out, "pin-locked  warning  Your PIN is locked for 9 minutes.\n",
         "only anna's own lock, in whole minutes"
     );
 }
@@ -574,11 +574,11 @@ fn doctor_names_each_locked_user() {
     let (code, out, _) = go_on(&FakeHost::all_ok(), &tree, &tree.users, &["doctor"]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("[uid 1000] pin-locked  warning  Your PIN is locked for 2 more minutes."),
+        out.contains("[uid 1000] pin-locked  warning  Your PIN is locked for 2 minutes."),
         "{out}"
     );
     assert!(
-        out.contains("[uid 1002] pin-locked  warning  Your PIN is locked for 1 more minute."),
+        out.contains("[uid 1002] pin-locked  warning  Your PIN is locked for 1 minute."),
         "{out}"
     );
 }

@@ -64,7 +64,7 @@ TestCase {
     function test_an_error_line_stays_a_red_card_with_the_question() {
         compare(cardTexts(3), ["severe: Wrong PIN."]);
         compare(cardTexts(4), ["severe: Not recognised."]);
-        compare(cardTexts(5), ["severe: Too many wrong PINs. Linux Hello is locked for 12 more minutes."]);
+        compare(cardTexts(5), ["severe: Too many wrong PINs. Your PIN is locked for 12 minutes. Use your account password."]);
         for (var i = 3; i <= 5; i++) {
             compare(G.ring(view(i)), "error");
             verify(G.asking(view(i)));

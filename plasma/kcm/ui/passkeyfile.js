@@ -24,23 +24,36 @@ function problem(password, again, fileJson) {
     return "";
 }
 
-// What the section says about the file before anything is typed.
+// Where the database is, as people type it (docs/passkey-file.md).
+var PLACE = "~/.local/share/linuxhello/passkeys.kdbx";
+
+// What the section says before anything is typed: what this is, and that it is encrypted.
 function introduction(fileJson) {
-    var what = "Some passkeys can be copied to another computer. Linux Hello keeps them in a file of their own, which the password manager KeePassXC can open too. ";
-    var next = exists(fileJson) === true
-        ? "You have such a file. Type its password once, and your computer's TPM keeps it for Linux Hello."
-        : "Choose a password for the file and keep it somewhere safe: without it nobody can open the file, not even with your PIN.";
-    return what + next + " Linux Hello uses it for the websites that your policy sends to KeePassXC.";
+    return "Most passkeys stay in this computer's security chip and can never leave it. Those that you also want on another computer go into an encrypted KeePassXC database, which you protect with a password.";
+}
+// Which websites use it. There is no switch for this on the page.
+function websites() {
+    return "It stays empty until a website is set to use it. That is a setting of the administrator for now; this page has no switch for it.";
+}
+// What the password is for: a new database, or one that is there.
+function passwordWords(fileJson) {
+    return exists(fileJson) === true
+        ? "If Linux Hello cannot open the database any more, for example after you started over or copied it from another computer, type its password here once."
+        : "Choose a password for the database and keep it somewhere safe: without it nobody can open the database elsewhere, not even with your PIN.";
+}
+// What the person can do with the database that is there.
+function nextSteps() {
+    return "To look inside, install the password manager KeePassXC, choose Open Database there and use the password of the database. To use the passkeys on another computer, copy the file to the same place there. Keep passwords out of this database: Linux Hello only opens it while it holds nothing but passkeys.";
 }
 
 // The words for passkeyFileResult: how the last set-up ended.
 function resultText(result) {
     if (result === "") return "";
-    if (result === "running") return "Setting up the file…";
-    if (result === "ready") return "Done. Linux Hello can open the file with your PIN.";
+    if (result === "running") return "Setting up the database…";
+    if (result === "ready") return "Your passkey database is ready. Linux Hello opens it with your PIN.";
     if (result.indexOf("failure: not-recognised") === 0) return "The PIN is not right. Nothing was changed.";
     if (result.indexOf("locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
     if (result === "failure: timeout" || result === "NoAnswer" || result === "Unavailable") return "Linux Hello did not answer. Nothing was changed.";
-    if (result.indexOf("failure") === 0) return "The file was not set up. Your PIN was right, so either the password does not open the file, the file holds something besides passkeys, or the program that opens it did not run.";
-    return "The file was not set up (" + result + ").";
+    if (result.indexOf("failure") === 0) return "The database was not set up. Your PIN was right, so either the password does not open the database, it holds something besides passkeys, or the program that opens it did not run.";
+    return "The database was not set up (" + result + ").";
 }

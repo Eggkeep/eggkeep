@@ -127,7 +127,9 @@ EOF
   for script in preinst postinst prerm postrm; do
     if [[ -f "$here/$pkg/$script" ]]; then install -m755 "$here/$pkg/$script" "$dir/DEBIAN/$script"; fi
   done
-  if [[ -f "$here/$pkg/triggers" ]]; then install -m644 "$here/$pkg/triggers" "$dir/DEBIAN/triggers"; fi
+  for file in triggers templates; do
+    if [[ -f "$here/$pkg/$file" ]]; then install -m644 "$here/$pkg/$file" "$dir/DEBIAN/$file"; fi
+  done
   # Every file under /etc is a conffile: dpkg keeps the administrator's changes on an upgrade.
   if [[ -d "$dir/etc" ]]; then
     (cd "$dir" && find etc -type f | sort | sed 's#^#/#') > "$dir/DEBIAN/conffiles"
@@ -181,6 +183,13 @@ put $p 755 "$plasma/linuxhello-prompt" /usr/libexec/linuxhello/linuxhello-prompt
 put $p 755 "$here/linuxhello-chrome" /usr/sbin/linuxhello-chrome
 for f in "$window"/qml/*.qml; do put $p 644 "$f" "/usr/share/linuxhello/prompt/$(basename "$f")"; done
 put $p 644 "$window/linuxhello-prompt.desktop" /usr/share/applications/linuxhello-prompt.desktop
+# The desktop's colours for that window: run when a desktop starts and when its colours change.
+put $p 755 "$root/plasma/colours/linuxhello-colours" /usr/libexec/linuxhello/linuxhello-colours
+mkdir -p "$work/$p/usr/lib/systemd/user/graphical-session.target.wants"
+for f in service path; do
+  put $p 644 "$root/plasma/colours/linuxhello-colours.$f" "/usr/lib/systemd/user/linuxhello-colours.$f"
+  ln -s "../linuxhello-colours.$f" "$work/$p/usr/lib/systemd/user/graphical-session.target.wants/linuxhello-colours.$f"
+done
 put $p 644 "$sec/dbus/io.github.LinuxHello.Ctap1.conf" /usr/share/dbus-1/system.d/io.github.LinuxHello.Ctap1.conf
 put $p 644 "$rules/51-linuxhello-prompt.rules" $polkit/rules.d/51-linuxhello-prompt.rules
 for f in ctap prompt; do put $p 644 "$sec/apparmor/linuxhello-$f" "/etc/apparmor.d/linuxhello-$f"; done
@@ -213,8 +222,12 @@ finish $p
 
 if [[ $settings == yes ]]; then
   p=linuxhello-settings
-  page=plasma/kcms/systemsettings/kcm_linuxhello.so
-  put $p 644 "$root/plasma/target/kcm/$page" "/usr/lib/x86_64-linux-gnu/qt6/plugins/$page"
+  pages=plasma/kcms/systemsettings
+  for f in "$root"/plasma/kcm/kcm_linuxhello*.json; do
+    page=$(basename "$f" .json).so
+    put $p 644 "$root/plasma/target/kcm/$pages/$page" "/usr/lib/x86_64-linux-gnu/qt6/plugins/$pages/$page"
+  done
+  put $p 644 "$root/plasma/kcm/settings-linuxhello.desktop" /usr/share/systemsettings/categories/settings-linuxhello.desktop
   finish $p
 fi
 

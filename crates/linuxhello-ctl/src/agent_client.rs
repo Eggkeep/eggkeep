@@ -30,7 +30,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use futures_lite::StreamExt;
-use linuxhello_dbus::{PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH};
+use linuxhello_dbus::{
+    is_password_word, PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH,
+};
 use zbus::message::Type;
 use zbus::{Connection, MatchRule, MessageStream};
 use zeroize::Zeroizing;
@@ -246,6 +248,12 @@ fn rules_sentence(rules: &Rules) -> String {
 /// Agent (`the_rule_check_agrees_with_the_agent`).
 fn broken_rule(pin: &[u8], rules: &Rules) -> Option<String> {
     let text = std::str::from_utf8(pin).ok()?;
+    if is_password_word(text) {
+        return Some(
+            "The new PIN cannot be the word \"password\": at a sign-in it asks for your account password."
+                .to_string(),
+        );
+    }
     let length = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
     if length < rules.min_length {
         return Some(format!(

@@ -68,11 +68,13 @@ fn the_unlock_window_opens_closes_and_gates_the_match_through_the_socket() {
 
     // Open after enrolment; closed by the Agent's key; only the PIN opens it again.
     assert_eq!(by_match(), Ok(true));
+    assert_eq!(client.window_is_open(unlock.clone()), Ok(true));
     assert_eq!(
         client.close_window(root.clone(), unlock.clone(), agent.clone(), auth(7)),
         Ok(())
     );
     assert_eq!(by_match(), Ok(false));
+    assert_eq!(client.window_is_open(unlock.clone()), Ok(false));
     assert_eq!(
         client.open_window(root.clone(), unlock.clone(), auth(2)),
         Ok(false)

@@ -30,8 +30,8 @@ function busy(faceResult) {
 function stateText(faceJson) {
     var has = hasFace(faceJson);
     if (has === null) return "";
-    return has ? "Your face is set up. You can sign in by looking at the camera."
-               : "Your face is not set up. Type your PIN and press Record; then look straight at the camera until it is done.";
+    return has ? "Your face is set up. You can sign in by looking at the camera. Does it not always recognise you? Press Improve recognition: it adds another picture and keeps the ones you have. Take one with your glasses and one without, one from a slightly different angle, one in the evening light. Three or four are enough; more make it slower."
+               : "Press Record and type your PIN; then look straight at the camera until it is done.";
 }
 
 // The words for faceResult: what is happening, or how the last action ended.
@@ -39,6 +39,7 @@ function resultText(faceResult) {
     switch (faceResult) {
     case "": return "";
     case "recording": return "Look straight at the camera…";
+    case "cancelled: ": return "Stopped. Nothing was changed.";
     case "testing": return "Look at the camera…";
     case "deleting": return "Deleting…";
     case "recorded": return "Done. Your face is recorded. Press Test to check that it is recognised.";
@@ -52,6 +53,7 @@ function resultText(faceResult) {
     case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the camera or Howdy. Nothing was changed.";
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
     case "Denied": return "Linux Hello refused that.";
+    case "failure: ": case "failure": return "Howdy, the program that recognises faces, could not do that. Try again. If it stays so, \"journalctl -u 'linuxhello-face*'\" in a terminal says why.";
     default: return "That did not work (" + faceResult + ").";
     }
 }
@@ -60,4 +62,16 @@ function resultText(faceResult) {
 function recordingResultText(faceResult) {
     if (faceResult === "failure: not-recognised") return "The PIN is not right. No face was recorded.";
     return resultText(faceResult);
+}
+
+// The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).
+function deletingText(faceResult) {
+    if (faceResult === "failure: not-recognised") return "The PIN is not right. Your face was not deleted.";
+    return resultText(faceResult);
+}
+
+// What to think of just before a picture is taken: `again` when there is one already.
+function pictureHint(again) {
+    return again ? "Do you wear glasses? Then take one picture with them and one without. Look straight at the camera, or turn your head a little."
+                 : "Look straight at the camera. If you wear glasses, start with the way you usually sit here; you can add a picture without them afterwards.";
 }

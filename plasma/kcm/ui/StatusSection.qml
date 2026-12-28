@@ -8,12 +8,13 @@ import "status.js" as Status
 ColumnLayout {
     id: section
     property string statusJson: "null"
+    property string without: "" // a code that the page shows in another way
     spacing: Kirigami.Units.smallSpacing
     visible: repeater.count > 0
 
     Repeater {
         id: repeater
-        model: Status.rows(section.statusJson)
+        model: Status.rows(section.statusJson, section.without)
         delegate: Kirigami.InlineMessage {
             required property var modelData
             Layout.fillWidth: true

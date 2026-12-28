@@ -33,12 +33,14 @@ use std::path::Path;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use linuxhello_dbus::{passkey_notice, AuthMethod};
+use linuxhello_dbus::{passkey_notice, AuthMethod, FINGERPRINT_STARTING};
 use zbus::Connection;
 use zeroize::Zeroizing;
 
 use crate::bridge::qobject::PasskeyRequest;
 use crate::settings::{call, error_name, send_pin, PIN_SOCKET};
+
+mod colours;
 
 /// The Rust side of `PasskeyRequest`.
 pub struct PasskeyRequestRust {
@@ -46,8 +48,10 @@ pub struct PasskeyRequestRust {
     pub(crate) website: QString,
     /// How far the request is; see the module's documentation.
     pub(crate) phase: QString,
-    /// Whether the fingerprint reader runs for the shown request, as last answered.
+    /// Whether the fingerprint reader waits for a finger for the shown request, as last answered.
     pub(crate) fingerprint: bool,
+    /// Whether the reader is being started for it, so that a touch is still lost.
+    pub(crate) fingerprint_starting: bool,
     /// Whether the shown request takes a PIN, as last answered.
     pub(crate) pin: bool,
     /// The accounts the person must pick one of, as a JSON list of objects with `name`,
@@ -57,6 +61,11 @@ pub struct PasskeyRequestRust {
     pub(crate) chosen: i32,
     /// Whether to remind the person to make a second passkey for this website elsewhere.
     pub(crate) second_passkey: bool,
+    /// Whether the website wants to make a new passkey, and not to use one.
+    pub(crate) new_passkey: bool,
+    /// The colours of the person's desktop, as a JSON object by the names of Qt's `SystemPalette`; empty when
+    /// the window must use its own (ADR-0034, amendment of 2026-12-28).
+    pub(crate) colours_json: QString,
     /// The number of the shown request, which every answer names.
     request: Option<u64>,
 }
@@ -68,10 +77,13 @@ impl Default for PasskeyRequestRust {
             website: QString::default(),
             phase: QString::default(),
             fingerprint: false,
+            fingerprint_starting: false,
             pin: false,
             accounts_json: QString::default(),
             chosen: -1,
             second_passkey: false,
+            new_passkey: false,
+            colours_json: QString::default(),
             request: None,
         }
     }
@@ -131,17 +143,20 @@ pub(crate) async fn accounts(connection: &Connection, request: u64) -> Result<St
     Ok(serde_json::Value::Array(list).to_string())
 }
 
-/// Whether request `request` comes with the reminder to make a second passkey elsewhere. A question
+/// What the Agent wants said with request `request`: whether it makes a new passkey, and whether to remind
+/// the person to make a second one elsewhere. A question
 /// the Agent refuses, and a code this window does not know, show nothing: a notice never stops a
 /// passkey (`without_the_notices_the_window_asks_as_usual`; ADR-0018, amendment of 2026-12-23).
-pub(crate) async fn reminds_of_a_second_passkey(connection: &Connection, request: u64) -> bool {
+pub(crate) async fn notices(connection: &Connection, request: u64) -> (bool, bool) {
     let codes: Vec<String> = match call(connection, "GetPasskeyNotices", &(request,)).await {
         Ok(reply) => reply.body().deserialize().unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    codes
-        .iter()
-        .any(|code| code == passkey_notice::SECOND_PASSKEY)
+    let says = |notice: &str| codes.iter().any(|code| code == notice);
+    (
+        says(passkey_notice::NEW_PASSKEY),
+        says(passkey_notice::SECOND_PASSKEY),
+    )
 }
 
 /// Tells the Agent that the person picked account `account` for request `request`.
@@ -160,16 +175,31 @@ pub(crate) async fn choose_account(
         .map_err(|e| error_name(&e))
 }
 
+/// What the window may offer for a request now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Offered {
+    /// The reader waits for a finger.
+    pub(crate) fingerprint: bool,
+    /// The reader is being started.
+    pub(crate) fingerprint_starting: bool,
+    /// The request takes a PIN.
+    pub(crate) pin: bool,
+}
+
 /// Whether a touch and whether a PIN can answer request `request` now. A question the Agent refuses
 /// offers neither (`an_agent_that_refuses_the_question_offers_nothing`), and a method this window
 /// does not know is left out.
-pub(crate) async fn methods(connection: &Connection, request: u64) -> (bool, bool) {
+pub(crate) async fn methods(connection: &Connection, request: u64) -> Offered {
     let named: Vec<String> = match call(connection, "GetPasskeyMethods", &(request,)).await {
         Ok(reply) => reply.body().deserialize().unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    let has = |method: AuthMethod| named.iter().any(|name| name == method.as_wire());
-    (has(AuthMethod::Fingerprint), has(AuthMethod::Pin))
+    let has = |method: &str| named.iter().any(|name| name == method);
+    Offered {
+        fingerprint: has(AuthMethod::Fingerprint.as_wire()),
+        fingerprint_starting: has(FINGERPRINT_STARTING),
+        pin: has(AuthMethod::Pin.as_wire()),
+    }
 }
 
 /// Tells the Agent that the person refused request `request`.
@@ -222,20 +252,23 @@ impl PasskeyRequest {
             let found = on_system_bus(async |connection| {
                 let (request, website) = waiting(connection).await?;
                 let accounts = accounts(connection, request).await?;
-                let second = reminds_of_a_second_passkey(connection, request).await;
-                Ok((request, website, accounts, second))
+                let notices = notices(connection, request).await;
+                Ok((request, website, accounts, notices))
             });
+            let desktop = colours::desktop();
             let _ = qt.queue(move |mut object| {
-                let (request, website, accounts, second, phase) = match found {
-                    Ok((request, website, accounts, second)) => {
-                        (Some(request), website, accounts, second, "waiting")
+                let (request, website, accounts, (new, second), phase) = match found {
+                    Ok((request, website, accounts, notices)) => {
+                        (Some(request), website, accounts, notices, "waiting")
                     }
-                    Err(_) => (None, String::new(), String::new(), false, "failed"),
+                    Err(_) => (None, String::new(), String::new(), (false, false), "failed"),
                 };
                 object.as_mut().rust_mut().get_mut().request = request;
                 object.as_mut().set_website(QString::from(&website));
                 object.as_mut().set_accounts_json(QString::from(&accounts));
                 object.as_mut().set_second_passkey(second);
+                object.as_mut().set_new_passkey(new);
+                object.as_mut().set_colours_json(QString::from(&desktop));
                 object.as_mut().set_phase(QString::from(phase));
             });
         });
@@ -258,19 +291,21 @@ impl PasskeyRequest {
         });
     }
 
-    /// Asks which methods can answer the shown request now, for `fingerprint` and `pin`.
+    /// Asks which methods can answer the shown request now, for `fingerprint`, `fingerprint_starting` and `pin`.
     pub fn ask_methods(self: Pin<&mut Self>) {
         let Some(request) = self.rust().request else {
             return;
         };
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let (fingerprint, pin) =
-                on_system_bus(async |connection| Ok(methods(connection, request).await))
-                    .unwrap_or_default();
+            let offered = on_system_bus(async |connection| Ok(methods(connection, request).await))
+                .unwrap_or_default();
             let _ = qt.queue(move |mut object| {
-                object.as_mut().set_fingerprint(fingerprint);
-                object.as_mut().set_pin(pin);
+                object.as_mut().set_fingerprint(offered.fingerprint);
+                object
+                    .as_mut()
+                    .set_fingerprint_starting(offered.fingerprint_starting);
+                object.as_mut().set_pin(offered.pin);
             });
         });
     }

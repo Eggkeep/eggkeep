@@ -8,8 +8,8 @@ import "../qml/setup.js" as Steps
 TestCase {
     id: test
     name: "Setup"
-    width: 560
-    height: 480
+    width: 780
+    height: 640
     when: windowShown
     visible: true
 
@@ -28,12 +28,13 @@ TestCase {
             property string faceResult: ""
             property var calls: []
             function setPin(pin) { calls.push("setPin " + pin); pinResult = "running"; }
+            function testPin(pin) { calls.push("testPin " + pin); pinResult = "testing"; }
             function enrolFinger(finger, pin) { calls.push("enrolFinger " + finger + " " + pin); fingerResult = "recording"; }
             function enrolFace(pin) { calls.push("enrolFace " + pin); faceResult = "recording"; }
             function testFace() { calls.push("testFace"); faceResult = "testing"; }
         }
     }
-    Component { id: setupItem; Setup { width: 560; height: 480 } }
+    Component { id: setupItem; Setup { width: 780; height: 640 } }
     Component { id: finishedSpy; SignalSpy { signalName: "finished" } }
 
     function show(properties, step) {
@@ -42,8 +43,41 @@ TestCase {
         if (step) setup.step = step;
         return setup;
     }
+    // Records the face and lets the countdown run out.
+    function picture(setup) {
+        var countdown = part(setup, "countdown");
+        countdown.second = 1;
+        setup.recordFace();
+        tryVerify(function () { return !countdown.counting; });
+    }
     function part(setup, name) { var found = findChild(setup, name); verify(found, name); return found; }
     function type(text) { for (var c of text) keyClick(c); }
+
+    // Plasma's Breeze, light and dark, and a high-contrast scheme.
+    readonly property var schemes: [
+        { window: "#eff0f1", windowText: "#232629", base: "#ffffff", text: "#232629", button: "#fcfcfc", buttonText: "#232629", highlight: "#3daee9", highlightedText: "#ffffff" },
+        { window: "#202326", windowText: "#fcfcfc", base: "#141618", text: "#fcfcfc", button: "#292c30", buttonText: "#fcfcfc", highlight: "#3daee9", highlightedText: "#fcfcfc" },
+        { window: "#000000", windowText: "#ffffff", base: "#000000", text: "#ffffff", button: "#000000", buttonText: "#ffffff", highlight: "#ffff00", highlightedText: "#000000" }
+    ]
+    function colour(text) { return Qt.color(text); }
+
+    function test_the_window_takes_the_colours_of_the_desktop() {
+        var setup = show({}, "pin");
+        for (var scheme of schemes) {
+            var system = {};
+            for (var name in scheme) system[name] = colour(scheme[name]);
+            setup.colours.system = system;
+            compare(setup.color, system.window);
+            compare(part(setup, "heading").color, system.windowText);
+            compare(part(setup, "new-pin").color, system.text);
+            compare(part(setup, "set-pin").background.color, system.highlight);
+            // Everything can be read in all of them.
+            var c = setup.colours;
+            for (var pair of [[c.text, c.window], [c.text, c.raised], [c.text, c.hover], [c.fieldText, c.field], [c.quiet, c.field], [c.buttonText, c.button],
+                              [c.accentText, c.accent], [c.text, c.goodField], [c.goodText, c.good], [c.wait, c.window], [c.warning, c.window]])
+                verify(c.contrast(pair[0], pair[1]) >= 4.5, schemes.indexOf(scheme) + ": " + pair[0] + " on " + pair[1]);
+        }
+    }
 
     function test_the_pin_comes_first_and_only_what_works_here_is_offered() {
         compare(Steps.steps(null, null), ["welcome", "pin", "done"]);
@@ -65,6 +99,144 @@ TestCase {
         compare(setup.step, "done");
     }
 
+    function test_every_step_goes_back_as_far_as_the_welcome() {
+        var setup = show({ pinJson: '{"set":true}', fingersJson: "[]", faceJson: '{"has":false}' }, "done");
+        for (var step of ["face", "finger", "pin", "welcome"]) {
+            part(setup, "back").clicked();
+            compare(setup.step, step);
+        }
+        verify(!part(setup, "back").visible);
+    }
+
+    function test_the_list_at_the_side_goes_to_a_step_but_not_past_a_missing_pin() {
+        var setup = show({ fingersJson: "[]" });
+        mouseClick(part(setup, "go-finger"));
+        compare(setup.step, "welcome");
+        mouseClick(part(setup, "go-pin"));
+        compare(setup.step, "pin");
+        setup.settings.pinJson = '{"set":true}';
+        mouseClick(part(setup, "go-finger"));
+        compare(setup.step, "finger");
+        mouseClick(part(setup, "go-welcome"));
+        compare(setup.step, "welcome");
+        setup.settings.fingerResult = "recording";
+        mouseClick(part(setup, "go-pin"));
+        compare(setup.step, "welcome", "nobody leaves while something is recorded");
+    }
+
+    function test_leaving_a_step_empties_its_fields() {
+        var setup = show({}, "pin");
+        part(setup, "new-pin").text = "246810";
+        setup.goBack();
+        compare(part(setup, "new-pin").text, "");
+    }
+
+    function test_setting_the_pin_says_to_wait_in_red_and_then_that_it_worked() {
+        var setup = show({ pinResult: "running" }, "pin");
+        compare(part(setup, "pin-said").text, "Please wait: this can take up to 40 seconds.");
+        compare(part(setup, "pin-said").color, setup.colours.wait);
+        verify(!part(setup, "pin-set").visible);
+        setup.settings.pinResult = "success"; setup.settings.pinJson = '{"set":true}';
+        verify(part(setup, "pin-set").visible);
+        compare(part(setup, "pin-set").head, "Success! Your PIN is set. Well done!");
+        verify(part(setup, "pin-forgotten").visible);
+    }
+
+    function test_a_finger_is_chosen_on_the_picture_of_the_hands() {
+        var setup = show({ pinJson: '{"set":true}', fingersJson: '["left-thumb"]' }, "finger");
+        compare(part(setup, "hands").chosen, "right-index-finger");
+        waitForRendering(setup); // the step was laid out a moment ago
+        mouseClick(part(setup, "left-ring-finger"), 12, 10);
+        compare(part(setup, "hands").chosen, "left-ring-finger");
+        compare(part(setup, "finger-name").text, "Left ring finger");
+        mouseClick(part(setup, "left-thumb"));
+        compare(part(setup, "hands").chosen, "left-ring-finger", "a recorded finger cannot be chosen");
+        part(setup, "finger-pin").text = "246810";
+        part(setup, "record-finger").clicked();
+        compare(setup.settings.calls, ["enrolFinger left-ring-finger 246810"]);
+    }
+
+    function test_the_print_fills_with_every_touch() {
+        var setup = show({ pinJson: '{"set":true}', fingersJson: "[]", fingerResult: "recording", fingerProgress: '{"step":"lift","done":2,"needed":8}' }, "finger");
+        var print = part(setup, "print");
+        verify(print.visible && !part(setup, "finger-form").visible);
+        compare(print.share, 0.25);
+        setup.settings.fingerProgress = '{"step":"too-short","done":2,"needed":8}';
+        verify(print.missed);
+        setup.settings.fingerProgress = '{"step":"passed","done":8,"needed":8}';
+        compare(print.share, 1); verify(!print.missed && !print.complete, "not before the Agent says so");
+        setup.settings.fingerResult = "recorded";
+        verify(print.complete);
+        compare(part(setup, "finger-said").text, "Done. The finger is recorded.");
+    }
+
+    function test_the_arrow_keys_go_through_the_fingers_and_skip_a_recorded_one() {
+        var setup = show({ pinJson: '{"set":true}', fingersJson: '["right-thumb"]' }, "finger");
+        part(setup, "hands").forceActiveFocus();
+        keyClick(Qt.Key_Left);
+        compare(part(setup, "hands").chosen, "left-thumb");
+        keyClick(Qt.Key_Right); keyClick(Qt.Key_Right);
+        compare(part(setup, "hands").chosen, "right-middle-finger");
+    }
+
+    function test_every_finger_of_the_agent_is_on_the_picture() {
+        var setup = show({ pinJson: '{"set":true}', fingersJson: "[]" }, "finger");
+        var hands = part(setup, "hands");
+        compare(hands.addable.length, 10);
+        for (var name of hands.addable) verify(hands.order.indexOf(name) >= 0 && part(setup, name).enabled, name);
+    }
+
+    function proven(extra) {
+        var setup = show(Object.assign({ pinJson: '{"set":true}', fingersJson: "[]", faceJson: '{"has":false}' }, extra || {}), "pin");
+        part(setup, "test-field").text = "246810"; setup.testPin();
+        compare(part(setup, "test-field").text, "");
+        compare(setup.provenPin, "", "not before the Agent said so");
+        setup.settings.pinResult = "right";
+        return setup;
+    }
+
+    function test_the_pin_that_was_tried_out_serves_the_first_finger_only() {
+        var setup = proven();
+        verify(part(setup, "pin-works").head.indexOf("It works") === 0);
+        setup.goOn(); setup.recordFinger();
+        compare(setup.settings.calls[1], "enrolFinger right-index-finger 246810");
+        setup.settings.fingerResult = "failure: too-short";
+        setup.recordFinger();
+        compare(setup.settings.calls.length, 3, "after a bad reading the PIN is still there");
+        setup.settings.fingerResult = "recorded";
+        compare(setup.provenPin, "");
+        verify(!part(setup, "finger-form").visible, "first the finished print");
+        compare(part(setup, "print").complete, true);
+        part(setup, "another-finger").clicked();
+        verify(part(setup, "finger-pin").visible);
+        setup.recordFinger(); setup.recordFace();
+        compare(setup.settings.calls.length, 3, "nothing more is recorded without the PIN");
+    }
+
+    function test_the_pin_that_was_tried_out_is_forgotten() {
+        var closed = proven(); closed.finished();
+        compare(closed.provenPin, "");
+        var late = proven(); compare(part(late, "proof-ends").interval, 300000); verify(part(late, "proof-ends").running);
+        part(late, "proof-ends").triggered();
+        compare(late.provenPin, "");
+        var refused = proven(); refused.recordFinger(); refused.settings.fingerResult = "failure: not-recognised";
+        compare(refused.provenPin, "");
+    }
+
+    function test_a_wrong_pin_at_the_test_is_said_and_not_kept() {
+        var setup = show({ pinJson: '{"set":true}' }, "pin");
+        part(setup, "test-field").text = "999999"; setup.testPin();
+        setup.settings.pinResult = "failure: not-recognised";
+        compare(setup.provenPin + setup.tryingPin, "");
+        compare(part(setup, "test-said").text, "That is not your PIN. Try again.");
+        compare(part(setup, "pin-said").text, "");
+        verify(part(setup, "next").enabled, "the test can be left out");
+    }
+
+    function test_the_penguin_is_there() {
+        tryCompare(part(show({}), "penguin"), "status", Image.Ready);
+    }
+
     function test_the_whole_way_works_with_the_keyboard() {
         var setup = show({ fingersJson: "[]", faceJson: '{"has":false}' });
         keyClick(Qt.Key_Return);
@@ -72,15 +244,21 @@ TestCase {
         type("246810"); keyClick(Qt.Key_Return);
         compare(setup.settings.calls, ["setPin 246810"]);
         setup.settings.pinResult = "success"; setup.settings.pinJson = '{"set":true}';
+        type("246810"); keyClick(Qt.Key_Return);
+        compare(setup.settings.calls[1], "testPin 246810");
+        setup.settings.pinResult = "right";
         keyClick(Qt.Key_Return);
         compare(setup.step, "finger");
-        type("246810"); keyClick(Qt.Key_Return);
-        compare(setup.settings.calls[1], "enrolFinger right-index-finger 246810");
+        verify(!part(setup, "finger-pin").visible, "the PIN is not asked for twice in a row");
+        part(setup, "record-finger").forceActiveFocus(); keyClick(Qt.Key_Return);
+        compare(setup.settings.calls[2], "enrolFinger right-index-finger 246810");
         setup.settings.fingerResult = "recorded"; setup.settings.fingersJson = '["right-index-finger"]';
         setup.goOn();
         compare(setup.step, "face");
+        part(setup, "countdown").second = 1;
         type("246810"); keyClick(Qt.Key_Return);
-        compare(setup.settings.calls[2], "enrolFace 246810");
+        tryVerify(function () { return setup.settings.calls.length === 4; });
+        compare(setup.settings.calls[3], "enrolFace 246810", "after the first finger the PIN is typed again");
     }
 
     function test_two_different_pins_or_a_broken_rule_never_reach_the_agent() {
@@ -112,7 +290,7 @@ TestCase {
         compare(part(setup, "finger-pin").text, "");
         setup.settings.fingerResult = "recorded";
         setup.step = "face";
-        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        part(setup, "face-pin").text = "246810"; picture(setup);
         compare(part(setup, "face-pin").text, "");
         for (var name of ["new-pin", "again", "finger-pin", "face-pin"])
             compare(part(setup, name).echoMode, TextInput.Password, name);
@@ -143,7 +321,7 @@ TestCase {
         verify(!part(setup, "later").enabled);
         setup.goOn();
         compare(setup.step, "finger");
-        compare(part(setup, "finger-said").text, "Lift your finger and touch again (2 of 5 done).");
+        compare(part(setup, "finger-said").text, "Good. Lift your finger and touch again.");
         setup.settings.fingerResult = "failure: duplicate";
         verify(part(setup, "next").enabled);
         compare(part(setup, "finger-said").text, "That finger is already recorded, for you or for someone else.");
@@ -151,7 +329,7 @@ TestCase {
 
     function test_a_wrong_pin_and_a_face_that_does_not_match_are_told_apart() {
         var setup = show({ pinJson: '{"set":true}', faceJson: '{"has":true}' }, "face");
-        part(setup, "face-pin").text = "999999"; setup.recordFace();
+        part(setup, "face-pin").text = "999999"; picture(setup);
         setup.settings.faceResult = "failure: not-recognised";
         compare(part(setup, "face-said").text, "The PIN is not right. No face was recorded.");
         part(setup, "test-face").clicked();
@@ -162,6 +340,8 @@ TestCase {
     function test_the_end_says_what_is_set_up() {
         var both = show({ pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}' }, "done");
         compare(part(both, "summary").text, "Your PIN, a finger and your face are set up.");
+        verify(part(both, "login-order").words.indexOf("press Enter in the empty field first, then touch the sensor or look at the camera") > 0);
+        verify(!part(show({ pinJson: '{"set":true}' }, "done"), "login-order").visible, "nothing to say with a PIN alone");
         var spy = createTemporaryObject(finishedSpy, test, { target: both });
         part(both, "next").clicked();
         compare(spy.count, 1);
@@ -231,5 +411,28 @@ TestCase {
         verify(run.window.visible);
         compare(run.ends, []);
         run.window.destroy();
+    }
+
+    function test_three_seconds_to_get_ready_before_the_camera_starts() {
+        var setup = show({ pinJson: '{"set":true}', faceJson: '{"has":false}' }, "face");
+        var countdown = part(setup, "countdown");
+        countdown.second = 200;
+        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        compare(countdown.text, "3");
+        compare(setup.settings.calls, [], "the camera waits");
+        verify(setup.busy, "and nothing else starts meanwhile");
+        tryCompare(countdown, "text", "2");
+        tryCompare(countdown, "text", "1");
+        tryVerify(function () { return setup.settings.calls.length === 1; });
+        compare(setup.settings.calls, ["enrolFace 246810"]);
+        compare(countdown.pin, "", "the PIN is not kept");
+        // Leaving the step ends it.
+        setup.settings.faceResult = "failure: no-face";
+        setup.settings.calls = [];
+        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        setup.step = "pin";
+        compare(countdown.pin, "");
+        wait(700);
+        compare(setup.settings.calls, []);
     }
 }

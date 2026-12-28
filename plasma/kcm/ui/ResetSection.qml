@@ -56,11 +56,10 @@ ColumnLayout {
         enabled: understood.checked && section.settings.resetResult !== "resetting"
         onClicked: { section.lost = section.settings.websitesJson; section.settings.reset(); understood.checked = false; }
     }
-    QQC2.Label {
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
+    Feedback {
+        objectName: "reset-feedback"
+        result: section.settings.resetResult
         text: Reset.resultText(section.settings.resetResult)
-        visible: text !== ""
     }
     QQC2.Label {
         Layout.fillWidth: true

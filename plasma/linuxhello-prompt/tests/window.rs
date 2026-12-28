@@ -14,10 +14,13 @@ QtObject {
     property string website: ""
     property string phase: ""
     property bool fingerprint: false
+    property bool fingerprintStarting: false
     property bool pin: false
     property string accountsJson: ""
     property int chosen: -1
     property bool secondPasskey: false
+    property bool newPasskey: false
+    property string coloursJson: ""
     property var calls: []
     function load() { calls.push("load"); website = "stand-in.example"; phase = "waiting"; }
     function choose(number) { calls.push("choose " + number); }
@@ -84,4 +87,27 @@ fn the_window_starts_no_program() {
         }
     }
     assert!(files >= 2, "the window's files were not found");
+}
+
+/// The script that writes the desktop's colours for the window (ADR-0034, amendment of 2026-12-28).
+#[test]
+fn the_script_writes_eight_colours_and_nothing_else() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../colours/test-colours.sh");
+    let ran = Command::new("bash").arg(script).output().unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+}
+
+/// The passkey window and the setup wizard follow the desktop in the same way.
+#[test]
+fn both_windows_have_the_same_colours() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path| std::fs::read_to_string(here.join(path)).unwrap();
+    assert_eq!(
+        read("qml/Colours.qml"),
+        read("../linuxhello-setup/qml/Colours.qml")
+    );
 }

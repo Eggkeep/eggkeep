@@ -44,8 +44,10 @@ TestCase {
 
     function test_before_the_pin_the_websites_are_there_and_no_account() {
         var section = make();
-        var words = all(section, "websites")[0];
-        verify(words.visible && words.text.indexOf("• mail.example") > 0);
+        verify(all(section, "locked")[0].visible);
+        verify(all(section, "locked-title")[0].text.indexOf("PIN") > 0, "it says what to do");
+        compare(all(section, "website").map(function (w) { return w.text; }), ["bank.example", "mail.example"]);
+        compare(all(section, "website")[0].textFormat, Text.PlainText);
         compare(all(section, "account").length, 0);
         verify(!all(section, "show-accounts")[0].enabled, "without a PIN");
         all(section, "passkeys-pin")[0].text = "246810";
@@ -60,6 +62,7 @@ TestCase {
         var accounts = all(section, "account");
         compare(accounts.length, 2);
         verify(accounts[1].text.indexOf("<b>bob</b> (Bob)") === 0, "markup is shown as text");
+        verify(!all(section, "locked")[0].visible);
         compare(accounts[1].textFormat, Text.PlainText);
         verify(!all(section, "really-delete")[1].visible);
         all(section, "delete")[1].clicked();
@@ -70,6 +73,32 @@ TestCase {
         compare(section.settings.asked, ["delete 2"]);
     }
 
+    function test_each_website_is_named_once_above_its_accounts() {
+        var section = make();
+        section.settings.passkeysJson = JSON.stringify([
+            { number: 1, website: "mail.example", name: "bob", displayName: "", createdAt: 1766700000 },
+            { number: 2, website: "bank.example", name: "alice", displayName: "", createdAt: 1766700000 },
+            { number: 3, website: "mail.example", name: "carol", displayName: "", createdAt: 1766700000 },
+        ]);
+        compare(all(section, "account").map(function (a) { return a.text; }), ["alice", "bob", "carol"]);
+        var names = all(section, "website-heading").filter(function (h) { return h.visible; });
+        compare(names.map(function (h) { return h.text; }), ["bank.example", "mail.example"]);
+        // Delete goes by the passkey's number, not by its place on the page.
+        all(section, "delete")[2].clicked();
+        verify(all(section, "question")[2].text.indexOf("carol at mail.example") > 0);
+        all(section, "really-delete")[2].clicked();
+        compare(section.settings.asked, ["delete 3"]);
+    }
+
+    function test_an_empty_page_is_not_shown_as_a_locked_one() {
+        var section = make();
+        for (var none of ["[]", "null"]) {
+            section.settings.websitesJson = none;
+            verify(!all(section, "locked")[0].visible, none);
+            verify(all(section, "introduction")[0].visible && all(section, "introduction")[0].text !== "", none);
+        }
+    }
+
     function test_the_accounts_and_the_question_go_when_the_list_closes() {
         var section = make();
         section.settings.passkeysJson = two;
@@ -78,7 +107,7 @@ TestCase {
         section.settings.passkeysResult = "closed";
         compare(all(section, "account").filter(function (a) { return a.visible; }).length, 0);
         compare(section.asked, null);
-        verify(all(section, "passkeys-result")[0].text.indexOf("hidden again") > 0);
+        verify(all(section, "passkeys-feedback")[0].text.indexOf("hidden again") > 0);
         section.settings.passkeysJson = two;
         verify(!all(section, "really-delete")[0].visible, "a new list asks anew");
     }

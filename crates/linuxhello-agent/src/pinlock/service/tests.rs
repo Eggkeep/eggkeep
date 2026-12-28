@@ -226,7 +226,7 @@ fn limits_come_from_the_admin_layers() {
 fn limits_are_the_defaults_without_an_admin_file_and_in_the_pin_only_state() {
     let defaults = Limits {
         max_attempts: 5,
-        lockout_secs: 900,
+        lockout_secs: 180,
         max_lockout_secs: 86_400,
     };
     assert_eq!(

@@ -28,7 +28,7 @@ TestCase {
     }
 
     function test_without_a_face_the_page_says_how_to_record_one() {
-        verify(Face.stateText('{"has":false}').indexOf("Type your PIN and press Record") >= 0);
+        verify(Face.stateText('{"has":false}').indexOf("Press Record and type your PIN") >= 0);
         verify(Face.stateText('{"has":true}').indexOf("Your face is set up") === 0);
     }
 
@@ -56,5 +56,10 @@ TestCase {
     function test_a_wrong_pin_while_recording_is_named_as_the_pin() {
         compare(Face.recordingResultText("failure: not-recognised"), "The PIN is not right. No face was recorded.");
         compare(Face.recordingResultText("recorded"), Face.resultText("recorded"));
+    }
+
+    function test_a_wrong_pin_at_a_deletion_is_named_as_the_pin() {
+        compare(Face.deletingText("failure: not-recognised"), "The PIN is not right. Your face was not deleted.");
+        compare(Face.deletingText("deleted"), Face.resultText("deleted"));
     }
 }

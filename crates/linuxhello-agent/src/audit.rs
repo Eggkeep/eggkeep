@@ -98,6 +98,13 @@ pub enum Action {
     Enrolment,
     /// A face model was recorded (ADR-0027, point 3; #315).
     FaceEnrolment,
+    /// A finger was deleted, after the user's PIN (ADR-0027, amendment of 2026-12-27; #787).
+    FingerDeletion,
+    /// The user's face models were deleted, after the user's PIN (the same).
+    FaceDeletion,
+    /// A PIN lock was ended before its time, with the account password or by root (ADR-0027, amendment of
+    /// 2026-12-27, second part; #792).
+    PinLockEnd,
     /// The settings page's face test: one recognition attempt that signs nobody in.
     FaceTest,
     /// The person's passkey file was set up (ADR-0035; #675).
@@ -119,6 +126,9 @@ impl Action {
             Self::Reset => "reset",
             Self::Enrolment => "enrolment",
             Self::FaceEnrolment => "face_enrolment",
+            Self::FingerDeletion => "finger_deletion",
+            Self::FaceDeletion => "face_deletion",
+            Self::PinLockEnd => "pin_lock_ended",
             Self::FaceTest => "face_test",
             Self::PasskeyFile => "passkey_file",
             Self::PolicyChange => "policy_change",
@@ -135,6 +145,9 @@ impl Action {
             Self::Reset => "reset ended",
             Self::Enrolment => "fingerprint enrolment ended",
             Self::FaceEnrolment => "face enrolment ended",
+            Self::FingerDeletion => "finger deletion ended",
+            Self::FaceDeletion => "face deletion ended",
+            Self::PinLockEnd => "early end of a PIN lock ended",
             Self::FaceTest => "face test ended",
             Self::PasskeyFile => "passkey file set-up ended",
             Self::PolicyChange => "policy change ended",
@@ -892,5 +905,20 @@ mod tests {
             !fields.iter().any(|(_, value)| value == "pin_change"),
             "{fields:?}"
         );
+    }
+
+    #[test]
+    fn a_deletion_is_recorded_with_its_own_word() {
+        for (action, word) in [
+            (Action::FingerDeletion, "finger_deletion"),
+            (Action::FaceDeletion, "face_deletion"),
+        ] {
+            let fields = Event::job_ended(1000, action, PromptResult::Success).fields();
+            assert!(fields.iter().any(|(_, value)| value == word), "{fields:?}");
+            assert!(
+                !fields.iter().any(|(_, value)| value.contains("enrolment")),
+                "{fields:?}"
+            );
+        }
     }
 }

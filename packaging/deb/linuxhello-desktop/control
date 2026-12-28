@@ -4,7 +4,8 @@ Architecture: amd64
 Maintainer: Linux Hello maintainers <https://github.com/LinuxHello/linux-hello/issues>
 Section: metapackages
 Priority: optional
-Depends: linuxhello (= @VERSION@), libpam-linuxhello (= @VERSION@), linuxhello-passkeys (= @VERSION@), linuxhello-setup (= @VERSION@), linuxhello-settings (= @VERSION@)
+Depends: debconf (>= 0.5) | debconf-2.0, linuxhello (= @VERSION@), libpam-linuxhello (= @VERSION@), linuxhello-passkeys (= @VERSION@), linuxhello-setup (= @VERSION@), linuxhello-settings (= @VERSION@)
+Recommends: fprintd
 Suggests: linuxhello-greeter
 Homepage: https://linuxhello.github.io/
 Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (all of it)
@@ -12,10 +13,10 @@ Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (all o
  instead of the account password.
  .
  This package installs what a Plasma desktop needs and, unlike the packages it
- consists of, turns Linux Hello on for sudo, the lock screen and the login
- screen SDDM when it is first installed. The setup wizard then opens at your
+ consists of, turns Linux Hello on: it asks whether to use it for sudo, the lock
+ screen and the login screen SDDM when it is first installed. The setup wizard then opens at your
  next login. Your account password keeps working: type it at SDDM as before,
- elsewhere press Enter at the PIN first. Removing the package turns Linux Hello
+ elsewhere type the word "password" first. Removing the package turns Linux Hello
  off again.
  .
  Pre-alpha software that has not been audited.

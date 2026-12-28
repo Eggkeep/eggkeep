@@ -33,6 +33,7 @@ session    required   pam_limits.so
 @include common-auth
 @include common-account
 PAM
+  sed 's/pam_limits/pam_env/' "$dir/sudo" > "$dir/sudo-i"
   cat > "$dir/sddm" <<'PAM'
 #%PAM-1.0
 auth    requisite       pam_nologin.so
@@ -48,6 +49,7 @@ reset
 "$cmd" enable sudo login >/dev/null
 check "enable puts the line directly before common-auth in login" '[ "$(line_of "$dir/login" pam_linuxhello.so)" = 4 ] && [ "$(line_of "$dir/login" common-auth)" = 5 ]'
 check "enable gives sudo the sudo context" 'grep -q "pam_linuxhello.so context=sudo # linux-hello$" "$dir/sudo"'
+check "enable gives sudo -i the same" 'grep -q "pam_linuxhello.so context=sudo # linux-hello$" "$dir/sudo-i" && grep -q pam_env "$dir/sudo-i"'
 check "enable keeps the original next to the file" 'cmp -s "$dir/login.linuxhello-orig" <(sed "/pam_linuxhello/d" "$dir/login")'
 check "the line lets the password work when Linux Hello fails or is missing" 'grep -q "authinfo_unavail=ignore module_unknown=ignore" "$dir/login"'
 "$cmd" enable login >/dev/null
@@ -68,7 +70,14 @@ check "disable removes the copy when the file equals it again" '[ ! -e "$dir/log
 reset
 "$cmd" enable sudo login >/dev/null
 "$cmd" disable --all >/dev/null
-check "disable --all removes every line" '[ "$(count "$dir/login")" = 0 ] && [ "$(count "$dir/sudo")" = 0 ]'
+check "disable --all removes every line" '[ "$(count "$dir/login")" = 0 ] && [ "$(count "$dir/sudo")" = 0 ] && [ "$(count "$dir/sudo-i")" = 0 ]'
+
+reset; cp "$dir/sudo-i" "$dir/before"
+"$cmd" enable sudo >/dev/null
+"$cmd" disable sudo >/dev/null
+check "disable sudo gives back the file of sudo -i too" 'cmp -s "$dir/sudo-i" "$dir/before" && [ ! -e "$dir/sudo-i.linuxhello-orig" ]'
+rm "$dir/sudo-i"
+check "a computer without a file for sudo -i is no failure" '"$cmd" enable sudo >/dev/null && [ ! -e "$dir/sudo-i" ] && "$cmd" disable sudo >/dev/null'
 
 reset
 check "an unknown context is refused" '! "$cmd" enable ssh 2>/dev/null'
@@ -82,6 +91,16 @@ reset
 "$cmd" enable sudo >/dev/null
 "$cmd" status > "$dir/status"
 check "status names what is enabled" 'grep -qx "sudo    enabled" "$dir/status" && grep -qx "login   disabled" "$dir/status"'
+
+# A version that did not know /etc/pam.d/sudo-i turned Linux Hello on.
+reset; cp "$dir/sudo-i" "$dir/before"
+"$cmd" enable sudo >/dev/null; cp "$dir/before" "$dir/sudo-i"; rm "$dir/sudo-i.linuxhello-orig"
+"$cmd" status > "$dir/status"
+check "status says that sudo -i is left out" 'grep -q "^sudo    enabled (not for .sudo -i.;" "$dir/status"'
+"$cmd" complete >/dev/null; "$cmd" complete >/dev/null; "$cmd" status > "$dir/status"
+check "complete adds sudo -i once where sudo is on" '[ "$(count "$dir/sudo-i")" = 1 ] && [ "$(count "$dir/sudo")" = 1 ] && grep -qx "sudo    enabled" "$dir/status"'
+reset; "$cmd" complete >/dev/null
+check "complete turns nothing on where sudo is off" '[ "$(count "$dir/sudo-i")" = 0 ] && [ "$(count "$dir/sudo")" = 0 ]'
 
 reset; rm -f "$dir"/kde*
 cat > "$dir/vendor/kde" <<'PAM'

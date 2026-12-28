@@ -18,10 +18,13 @@ TestCase {
             property string website: "bank.example"
             property string phase: "waiting"
             property bool fingerprint: false
+            property bool fingerprintStarting: false
             property bool pin: false
             property string accountsJson: ""
             property int chosen: -1
             property bool secondPasskey: false
+            property bool newPasskey: false
+            property string coloursJson: ""
             property var calls: []
             property int asked: 0
             function choose(number) { calls.push("choose " + number); }
@@ -30,7 +33,7 @@ TestCase {
             function sendPin(pin) { calls.push("pin " + pin); phase = "sending"; }
         }
     }
-    Component { id: promptItem; Prompt { width: 440 } }
+    Component { id: promptItem; Prompt { width: 480 } }
     Component { id: finishedSpy; SignalSpy { signalName: "finished" } }
 
     function show(properties) {
@@ -82,6 +85,41 @@ TestCase {
         // A second press sends nothing more.
         prompt.submit();
         compare(prompt.request.calls.length, 1);
+    }
+
+    function test_each_way_to_answer_has_its_picture_and_only_while_it_can_answer() {
+        var ways = [[true, true], [true, false], [false, true], [false, false]];
+        for (var way of ways) {
+            var prompt = show({ fingerprint: way[0], pin: way[1] });
+            compare(findChild(prompt, "fingerPicture").visible, way[0]);
+            compare(findChild(prompt, "pinPicture").visible, way[1]);
+            compare(findChild(prompt, "busy").visible, !way[0] && !way[1]);
+        }
+        var sent = show({ fingerprint: true, pin: true, phase: "sent" });
+        verify(!findChild(sent, "fingerPicture").visible, "nothing asks for a finger while the PIN is checked");
+        verify(!findChild(sent, "pinPicture").visible);
+        verify(findChild(sent, "busy").visible);
+    }
+
+    function test_a_reader_that_starts_shows_a_turning_ring_and_asks_for_no_touch() {
+        var prompt = show({ fingerprintStarting: true, pin: true });
+        verify(findChild(prompt, "fingerCard").visible);
+        verify(findChild(prompt, "readerStarts").visible);
+        compare(findChild(prompt, "hint").text.indexOf("Touch"), -1, "a touch would be lost");
+        verify(findChild(prompt, "field").visible, "the PIN does not wait for the reader");
+        prompt.request.fingerprintStarting = false;
+        prompt.request.fingerprint = true;
+        verify(!findChild(prompt, "readerStarts").visible);
+        verify(findChild(prompt, "hint").text.indexOf("Touch") === 0);
+    }
+
+    function test_the_pin_and_its_button_are_together_and_refusing_is_apart() {
+        var prompt = show({ fingerprint: true, pin: true });
+        wait(50);
+        var card = findChild(prompt, "pinCard"), send = findChild(prompt, "send"), refuse = findChild(prompt, "refuse");
+        verify(send.mapToItem(card, 0, 0).y > findChild(prompt, "field").mapToItem(card, 0, 0).y);
+        verify(send.mapToItem(card, 0, send.height).y <= card.height);
+        verify(refuse.mapToItem(prompt, 0, 0).y >= card.mapToItem(prompt, 0, card.height).y);
     }
 
     // Made on 3 and 4 December 2026, at noon UTC.
@@ -146,13 +184,46 @@ TestCase {
         wait(50);
         var list = findChild(prompt, "accounts");
         verify(list.contentHeight > list.height);
-        verify(prompt.implicitHeight < 500);
+        verify(prompt.implicitHeight < 560);
     }
 
     function test_refusing_is_possible_before_the_choice() {
         var prompt = show({ accountsJson: JSON.stringify(two) });
         prompt.refuse();
         compare(prompt.request.calls, ["refuse"]);
+    }
+
+    function test_the_window_takes_the_colours_of_the_desktop_or_its_own() {
+        var prompt = show({ pin: true, fingerprint: true });
+        compare(prompt.color, "#1f2e45");
+        compare(findChild(prompt, "website").color, "#ffffff");
+        // Plasma's Breeze, light and dark, and a high-contrast scheme.
+        for (var scheme of [["#eff0f1", "#232629", "#ffffff", "#232629", "#fcfcfc", "#232629", "#3daee9", "#ffffff"],
+                            ["#202326", "#fcfcfc", "#141618", "#fcfcfc", "#292c30", "#fcfcfc", "#3daee9", "#fcfcfc"],
+                            ["#000000", "#ffffff", "#000000", "#ffffff", "#000000", "#ffffff", "#ffff00", "#000000"], null]) {
+            if (scheme) {
+                var names = ["window", "windowText", "base", "text", "button", "buttonText", "highlight", "highlightedText"], colours = {};
+                names.forEach(function (name, i) { colours[name] = scheme[i]; });
+                prompt.request.coloursJson = JSON.stringify(colours);
+                compare(prompt.color, scheme[0]);
+                compare(findChild(prompt, "website").color, scheme[1]);
+                compare(findChild(prompt, "field").color, scheme[3]);
+                compare(findChild(prompt, "send").background.color, scheme[6]);
+            } else {
+                prompt.request.coloursJson = "";
+                compare(prompt.color, "#1f2e45");
+            }
+            var c = prompt.colours;
+            for (var pair of [[c.text, c.window], [c.text, c.raised], [c.text, c.hover], [c.fieldText, c.field], [c.quiet, c.field], [c.accentText, c.accent]])
+                verify(c.contrast(pair[0], pair[1]) >= 4.5, scheme + ": " + pair[0] + " on " + pair[1]);
+        }
+    }
+
+    function test_a_new_passkey_is_not_called_one_the_person_has() {
+        compare(findChild(show({ pin: true }), "what").text, "A website asks for your passkey");
+        var what = findChild(show({ pin: true, newPasskey: true }), "what");
+        compare(what.text, "A website wants to make a new passkey for you");
+        verify(what.x + what.implicitWidth <= what.parent.width);
     }
 
     function test_the_reminder_of_a_second_passkey_is_shown_and_stops_nothing() {
@@ -269,11 +340,23 @@ TestCase {
         wait(50);
         var room = prompt.implicitHeight;
         verify(room > 100);
-        for (var change of [["pin", true], ["fingerprint", true], ["phase", "sent"]]) {
+        for (var change of [["pin", true], ["fingerprintStarting", true], ["fingerprint", true], ["phase", "sent"]]) {
             prompt.request[change[0]] = change[1];
             wait(50);
             compare(prompt.implicitHeight, room, change[0]);
         }
+    }
+
+    function test_what_to_do_is_one_whole_line_in_a_wide_font() {
+        var prompt = show({ pin: true, fingerprint: true });
+        var hint = findChild(prompt, "hint");
+        var before = hint.height;
+        verify(hint.contentWidth + 2 * hint.text.length > hint.width, "too wide without smaller letters");
+        hint.font.letterSpacing = 2;
+        wait(50);
+        compare(hint.lineCount, 1);
+        verify(hint.contentWidth <= hint.width, hint.contentWidth);
+        compare(hint.height, before);
     }
 
     function test_the_real_window_loads_its_request_and_closing_it_refuses() {

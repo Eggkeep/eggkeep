@@ -2,6 +2,8 @@
 //! small wrappers around calls and signals. Needs the `dbus-daemon` binary (package `dbus-daemon`).
 #![allow(dead_code)]
 
+pub mod pin;
+
 use std::future::Future;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::MetadataExt;

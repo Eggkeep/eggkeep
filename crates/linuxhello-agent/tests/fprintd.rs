@@ -4,14 +4,17 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use common::{call, connect, is_error, my_uid, pid, run, Daemon};
+use common::pin::{pin_extras, private_dir, send_pin};
+use common::{call, connect, is_error, my_uid, next_within, pid, run, signals, Daemon};
 use linuxhello_agent::bus::{serve_with_extras, Extras, Fingerprints};
 use linuxhello_agent::methods::fingerprint::{FingerprintMethod, Fprintd};
 use linuxhello_agent::methods::pin::{PinVerifier, VerifyError};
 use linuxhello_agent::orchestrator::{Cancel, Method, MethodEnd};
+use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::Config;
 use linuxhello_dbus::{EnrolStep, PromptReason, PromptResult};
 use zbus::connection::Builder;
@@ -493,19 +496,25 @@ fn deleting_claims_for_the_user_deletes_and_releases() {
     });
 }
 
-/// Serves the Agent with the finger calls on `daemon`, where uid `n` has the account `user<n>`.
+/// Serves the Agent with the finger calls on `daemon`, where uid `n` has the account `user<n>`. Without the PIN
+/// service, so no call that asks for a PIN starts.
 async fn agent_with_fingerprints(daemon: &Daemon) -> zbus::Connection {
+    agent_with(daemon, None, Extras::default()).await
+}
+
+/// As [`agent_with_fingerprints`], with `extras` besides and the users' files in `dir`.
+async fn agent_with(daemon: &Daemon, dir: Option<&Path>, extras: Extras) -> zbus::Connection {
     serve_with_extras(
         Builder::address(daemon.address.as_str()),
         Config::new(vec![]),
-        None,
+        dir.map(|dir| UserPolicyStore::new(dir.join("users"))),
         Extras {
             fingerprints: Some(Fingerprints {
                 fprintd: Fprintd::on_bus(daemon.address.clone()),
                 username_of: Arc::new(|uid| Some(format!("user{uid}"))),
                 verifier: Arc::new(NoPin),
             }),
-            ..Extras::default()
+            ..extras
         },
     )
     .await
@@ -517,7 +526,9 @@ fn a_caller_lists_and_deletes_only_its_own_fingers() {
     let daemon = Daemon::start();
     run(async {
         let (_fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![])).await;
-        let _agent = agent_with_fingerprints(&daemon).await;
+        let dir = private_dir();
+        let (extras, socket) = pin_extras(dir.path());
+        let _agent = agent_with(&daemon, Some(dir.path()), extras).await;
         let client = connect(&daemon).await;
         let me = format!("user{}", my_uid());
         let reply = call(&client, "ListFingerprints", &())
@@ -525,9 +536,10 @@ fn a_caller_lists_and_deletes_only_its_own_fingers() {
             .expect("the list");
         let fingers: Vec<String> = reply.body().deserialize().unwrap();
         assert_eq!(fingers, ["right-index-finger"]);
-        call(&client, "DeleteFingerprint", &("right-index-finger",))
-            .await
-            .expect("deleted");
+        assert_eq!(
+            delete(&client, &socket, "right-index-finger", b"1234").await,
+            "success"
+        );
         // There is no argument that names a user: fprintd is only ever asked for the caller.
         assert_eq!(
             log.lines(),
@@ -587,7 +599,7 @@ fn an_unknown_finger_name_is_invalid() {
         let _agent = agent_with_fingerprints(&daemon).await;
         let client = connect(&daemon).await;
         for finger in ["any", "", "right-index-finger ", "../anna"] {
-            let result = call(&client, "DeleteFingerprint", &(finger,)).await;
+            let result = call(&client, "DeleteFingerprint", &("p", finger)).await;
             assert!(
                 is_error(&result, "io.github.LinuxHello.Error.InvalidArgument"),
                 "{finger:?}: {result:?}"
@@ -601,18 +613,101 @@ fn an_unknown_finger_name_is_invalid() {
 fn the_finger_calls_without_fprintd_are_unavailable() {
     let daemon = Daemon::start();
     run(async {
-        let _agent = agent_with_fingerprints(&daemon).await;
+        let dir = private_dir();
+        let (extras, socket) = pin_extras(dir.path());
+        let _agent = agent_with(&daemon, Some(dir.path()), extras).await;
         let client = connect(&daemon).await;
         let listed = call(&client, "ListFingerprints", &()).await;
         assert!(
             is_error(&listed, "io.github.LinuxHello.Error.Unavailable"),
             "{listed:?}"
         );
-        let deleted = call(&client, "DeleteFingerprint", &("left-thumb",)).await;
-        assert!(
-            is_error(&deleted, "io.github.LinuxHello.Error.Unavailable"),
-            "{deleted:?}"
+        assert_eq!(
+            delete(&client, &socket, "left-thumb", b"1234").await,
+            "failure"
         );
+    });
+}
+
+/// Calls `DeleteFingerprint` on a new prompt, sends `pin` and returns the word of the `Result`.
+async fn delete(client: &zbus::Connection, socket: &Path, finger: &str, pin: &[u8]) -> String {
+    let id = pid(&format!("delete-{finger}-{}", String::from_utf8_lossy(pin)));
+    call(client, "OpenPrompt", &(id.as_str(), i64::from(my_uid())))
+        .await
+        .expect("open");
+    call(client, "Subscribe", &(id.as_str(),))
+        .await
+        .expect("subscribe");
+    let mut results = signals(client, "Result").await;
+    call(client, "DeleteFingerprint", &(id.as_str(), finger))
+        .await
+        .expect("the call starts");
+    call(client, "ExpectPin", &(id.as_str(),))
+        .await
+        .expect("expect a PIN");
+    send_pin(socket, pin);
+    let signal = next_within(&mut results, 5_000).await.expect("a Result");
+    let (_p, result, _r, _s): (String, String, String, u32) = signal.body().deserialize().unwrap();
+    call(client, "ClosePrompt", &(id.as_str(),))
+        .await
+        .expect("close");
+    result
+}
+
+#[test]
+fn deleting_a_finger_asks_for_the_pin_first() {
+    let daemon = Daemon::start();
+    run(async {
+        let (_fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![])).await;
+        let dir = private_dir();
+        let (extras, _socket) = pin_extras(dir.path());
+        let _agent = agent_with(&daemon, Some(dir.path()), extras).await;
+        let client = connect(&daemon).await;
+        let id = pid("delete");
+        call(&client, "OpenPrompt", &(id.as_str(), i64::from(my_uid())))
+            .await
+            .expect("open");
+        call(&client, "Subscribe", &(id.as_str(),))
+            .await
+            .expect("subscribe");
+        let mut results = signals(&client, "Result").await;
+        call(
+            &client,
+            "DeleteFingerprint",
+            &(id.as_str(), "right-index-finger"),
+        )
+        .await
+        .expect("the call starts");
+        assert!(next_within(&mut results, 300).await.is_none(), "it waits");
+        // The form of an older settings page, without a prompt, deletes nothing.
+        let old = call(&client, "DeleteFingerprint", &("right-index-finger",)).await;
+        assert!(old.is_err(), "{old:?}");
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
+    });
+}
+
+#[test]
+fn a_wrong_pin_deletes_nothing_and_counts() {
+    let daemon = Daemon::start();
+    run(async {
+        let (_fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![])).await;
+        let dir = private_dir();
+        let (extras, socket) = pin_extras(dir.path());
+        let _agent = agent_with(&daemon, Some(dir.path()), extras).await;
+        let client = connect(&daemon).await;
+        // Three wrong PINs lock the PIN here, and then the right one deletes nothing either.
+        for (pin, result) in [
+            (b"0000", "failure"),
+            (b"0001", "failure"),
+            (b"0002", "locked-out"),
+            (b"1234", "locked-out"),
+        ] {
+            assert_eq!(
+                delete(&client, &socket, "right-index-finger", pin).await,
+                result
+            );
+        }
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
     });
 }
 
@@ -807,6 +902,31 @@ fn a_cancelled_scan_ends_when_fprintd_answers_nothing_after_the_claim() {
 }
 
 #[test]
+fn a_touch_is_asked_for_only_once_the_reader_scans() {
+    let daemon = Daemon::start();
+    run(async {
+        let (_fprintd, log) =
+            fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let mut method = FingerprintMethod::new("anna").on_bus(daemon.address.clone());
+        // On a thread of its own, as in `run_method`. What `fprintd` had been told when it was ready:
+        let (end, seen) = std::thread::spawn(move || {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let ready = || seen.borrow_mut().push(log.lines());
+            let end = method.run_ready(&Cancel::default(), &ready);
+            (end, seen.into_inner())
+        })
+        .join()
+        .unwrap();
+        assert_eq!(end, MethodEnd::Success);
+        assert_eq!(seen.len(), 1, "said once");
+        assert!(
+            seen[0].iter().any(|line| line.starts_with("VerifyStart")),
+            "{seen:?}"
+        );
+    });
+}
+
+#[test]
 fn a_finished_scan_is_stopped_before_the_reader_is_given_back() {
     for result in ["verify-match", "verify-no-match", "verify-disconnected"] {
         let daemon = Daemon::start();
@@ -845,4 +965,85 @@ fn the_reader_can_be_claimed_again_after_a_scan_that_did_not_match() {
         let claims = log.lines().iter().filter(|l| *l == "Claim anna").count();
         assert_eq!(claims, 2, "{:?}", log.lines());
     });
+}
+
+/// A wrong PIN at `sudo` starts the next attempt while the cancelled scan of the last one still holds
+/// the reader. The finger must work in that next attempt too.
+#[test]
+fn a_reader_that_is_just_being_given_back_is_waited_for() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let claimed = claimed_reader(&fprintd).await;
+        let giving_back = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            *claimed.lock().unwrap() = false;
+        });
+        assert_eq!(run_method(&daemon, &Cancel::default()), MethodEnd::Success);
+        giving_back.join().unwrap();
+        assert!(
+            log.lines().contains(&"Release".to_string()),
+            "{:?}",
+            log.lines()
+        );
+    });
+}
+
+/// Another program may keep the reader: the attempt then goes on without the finger.
+#[test]
+fn a_reader_that_stays_in_use_is_unavailable() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, log) = fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let _claimed = claimed_reader(&fprintd).await;
+        let start = Instant::now();
+        assert_eq!(
+            run_method(&daemon, &Cancel::default()),
+            MethodEnd::Unavailable
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(
+            !log.lines()
+                .iter()
+                .any(|l| l == "Release" || l.starts_with("VerifyStart")),
+            "the reader belongs to somebody else: {:?}",
+            log.lines()
+        );
+    });
+}
+
+/// Waiting for the reader ends at once when the attempt is cancelled.
+#[test]
+fn waiting_for_a_reader_in_use_can_be_cancelled() {
+    let daemon = Daemon::start();
+    run(async {
+        let (fprintd, _log) =
+            fake_fprintd(&daemon, Setup::with(vec![("verify-match", true)])).await;
+        let _claimed = claimed_reader(&fprintd).await;
+        let cancel = Cancel::default();
+        cancel.cancel();
+        let start = Instant::now();
+        assert_eq!(run_method(&daemon, &cancel), MethodEnd::Cancelled);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+    });
+}
+
+/// Marks the fake reader as claimed by somebody else and returns the mark.
+async fn claimed_reader(fprintd: &zbus::Connection) -> Arc<Mutex<bool>> {
+    let device = fprintd
+        .object_server()
+        .interface::<_, Device>("/net/reactivated/Fprint/Device/0")
+        .await
+        .unwrap();
+    let claimed = device.get().await.claimed.clone();
+    *claimed.lock().unwrap() = true;
+    claimed
 }

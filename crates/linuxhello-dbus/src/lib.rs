@@ -67,6 +67,7 @@ pub const CAPABILITIES: &[&str] = &[
     "DeleteFace",
     "DeleteFingerprint",
     "DeletePasskey",
+    "EndPinLock",
     "EnrolFace",
     "EnrolFingerprint",
     "EnrolProgress",
@@ -101,6 +102,11 @@ pub const CAPABILITIES: &[&str] = &[
     "WatchPrompts",
 ];
 
+/// What `GetPasskeyMethods` names instead of `fingerprint` while the reader is being started: a touch
+/// would be lost, and the prompt window shows that it is not ready yet. A window that does not know
+/// the word leaves it out.
+pub const FINGERPRINT_STARTING: &str = "fingerprint-starting";
+
 /// The codes that `GetPasskeyNotices` returns, for which the prompt window has a sentence each. A new
 /// notice is a new code; a window leaves out a code it does not know (ADR-0018, amendment of
 /// 2026-12-23).
@@ -108,6 +114,8 @@ pub mod passkey_notice {
     /// The person should make a second passkey for this website elsewhere: the policy sets
     /// `require_second_credential`. Nothing checks whether they do.
     pub const SECOND_PASSKEY: &str = "second-passkey";
+    /// The website wants to make a new passkey, and does not ask for one the person has.
+    pub const NEW_PASSKEY: &str = "new-passkey";
 }
 
 /// What `GetStatus` reports (ADR-0024): conditions with a code from a closed set, a severity and
@@ -178,9 +186,9 @@ pub mod status {
     pub fn pin_locked_sentence(seconds: u64) -> String {
         let minutes = seconds.div_ceil(60).max(1);
         if minutes == 1 {
-            "Your PIN is locked for 1 more minute.".to_string()
+            "Your PIN is locked for 1 minute.".to_string()
         } else {
-            format!("Your PIN is locked for {minutes} more minutes.")
+            format!("Your PIN is locked for {minutes} minutes.")
         }
     }
 
@@ -705,6 +713,15 @@ pub const SIGNALS: &[SignalSpec] = &[
         args: &["prompt_id", "context"],
     },
 ];
+
+/// The word a person types in place of the PIN to be asked for the account password (ADR-0023, #805).
+pub const PASSWORD_WORD: &str = "password";
+
+/// Whether `typed` is [`PASSWORD_WORD`], in any case and with spaces around it. As a PIN it is refused.
+#[must_use]
+pub fn is_password_word(typed: &str) -> bool {
+    typed.trim().eq_ignore_ascii_case(PASSWORD_WORD)
+}
 
 #[cfg(test)]
 mod tests {

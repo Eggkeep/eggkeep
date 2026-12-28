@@ -33,33 +33,46 @@ ColumnLayout {
             placeholderText: ""
             id: current
             Kirigami.FormData.label: "Current PIN:"
+            onAccepted: newPin.forceActiveFocus()
             visible: section.hasPin === true
         }
         Kirigami.PasswordField {
             placeholderText: ""
             id: newPin
             Kirigami.FormData.label: section.hasPin ? "New PIN:" : "PIN:"
+            onAccepted: again.forceActiveFocus()
         }
         Kirigami.PasswordField {
             placeholderText: ""
             id: again
             Kirigami.FormData.label: "Again:"
+            onAccepted: if (save.enabled) save.clicked()
         }
-        QQC2.Button {
-            text: section.hasPin ? "Change PIN" : "Set PIN"
-            enabled: newPin.text !== "" && section.problem === "" && section.settings.pinResult !== "running"
-                     && (section.hasPin !== true || current.text !== "")
-            onClicked: {
-                if (section.hasPin) section.settings.changePin(current.text, newPin.text);
-                else section.settings.setPin(newPin.text);
-                current.text = ""; newPin.text = ""; again.text = "";
+        RowLayout {
+            QQC2.Button {
+                id: save
+                text: section.hasPin ? "Change PIN" : "Set PIN"
+                enabled: newPin.text !== "" && section.problem === "" && section.settings.pinResult !== "running"
+                         && (section.hasPin !== true || current.text !== "")
+                onClicked: {
+                    if (section.hasPin) section.settings.changePin(current.text, newPin.text);
+                    else section.settings.setPin(newPin.text);
+                    current.text = ""; newPin.text = ""; again.text = "";
+                }
+            }
+            Feedback {
+                objectName: "pin-feedback"
+                result: section.settings.pinResult
+                text: Pin.resultText(section.settings.pinResult)
+                urgent: true
+                onAcknowledged: (section.hasPin ? current : newPin).forceActiveFocus()
             }
         }
     }
     QQC2.Label {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: section.problem !== "" ? section.problem : Pin.resultText(section.settings.pinResult)
+        text: section.problem
         visible: text !== ""
     }
 }

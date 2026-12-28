@@ -69,18 +69,31 @@ camera_set() {
 
 # 0 when the camera $1 delivers the greyscale pictures of an infrared camera, 1 when it does not, other
 # numbers when it cannot be asked. The face helper asks, so that this and a sign-in use the same rule.
-infrared() { "$HELPER" infrared "$1" 2>/dev/null; }
+infrared() { local answer=0; "$HELPER" infrared "$1" 2>/dev/null || answer=$?; [[ $answer -ne 4 ]] || answer=0; return $answer; }
+# The same for a camera that delivers nothing but greyscale; the helper says 4 when there is colour too.
+only_infrared() { "$HELPER" infrared "$1" 2>/dev/null; }
 
-# The first infrared camera, by a name that stays the same when another camera is plugged in, if it has one.
+# The name of the camera $1 that stays the same when another camera is plugged in, or $1 when it has none.
+lasting_name() {
+  local name
+  for name in "$ROOT"/dev/v4l/by-path/*; do
+    if [[ -e $name && $(readlink -f "$name") == "$(readlink -f "$1")" ]]; then echo "$name"; return 0; fi
+  done
+  echo "$1"
+}
+
+# The infrared camera: the first one with nothing but greyscale. Else the first one on USB that offers
+# greyscale among other formats. The camera chip of many laptops (Intel's IPU6) has dozens of raw entries
+# that offer both and give no picture to Howdy, so one of those is never chosen (#784).
 find_camera() {
   local camera name
   for camera in "$ROOT"/dev/video*; do
+    if [[ -e $camera ]] && only_infrared "$camera"; then lasting_name "$camera"; return 0; fi
+  done
+  for camera in "$ROOT"/dev/video*; do
     [[ -e $camera ]] || continue
-    infrared "$camera" || continue
-    for name in "$ROOT"/dev/v4l/by-path/*; do
-      if [[ -e $name && $(readlink -f "$name") == "$(readlink -f "$camera")" ]]; then echo "$name"; return 0; fi
-    done
-    echo "$camera"; return 0
+    name=$(lasting_name "$camera")
+    if [[ $name == *-usb-* ]] && infrared "$camera"; then echo "$name"; return 0; fi
   done
   return 1
 }

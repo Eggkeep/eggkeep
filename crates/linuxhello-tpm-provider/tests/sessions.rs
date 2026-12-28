@@ -235,6 +235,16 @@ const SIGN: u32 = 0x15D;
 const CONTEXT_LOAD: u32 = 0x161;
 const FLUSH_CONTEXT: u32 = 0x165;
 const START_AUTH_SESSION: u32 = 0x176;
+/// `TPM2_PolicyNV`.
+const POLICY_NV: u32 = 0x149;
+/// `TPM2_PolicySecret`.
+const POLICY_SECRET: u32 = 0x151;
+/// `TPM2_NV_Write`.
+const NV_WRITE: u32 = 0x137;
+/// `TPM2_NV_Read`.
+const NV_READ: u32 = 0x14e;
+/// `TPM2_PolicySigned`.
+const POLICY_SIGNED: u32 = 0x160;
 /// The handle that names no key.
 const TPM_RH_NULL: u32 = 0x4000_0007;
 
@@ -415,11 +425,11 @@ fn encrypting_session(command: &[u8]) -> Option<u32> {
     if command[..2] != [0x80, 0x02] {
         return None;
     }
-    // Of the commands these tests send, only this one names two handles.
-    let handles = if word(command, 6) == OBJECT_CHANGE_AUTH {
-        2
-    } else {
-        1
+    // How many handles a command names; one, for all that are not listed.
+    let handles = match word(command, 6) {
+        POLICY_NV => 3,
+        OBJECT_CHANGE_AUTH | POLICY_SECRET | POLICY_SIGNED | NV_READ | NV_WRITE => 2,
+        _ => 1,
     };
     let area = 10 + 4 * handles;
     let mut at = area + 4;
@@ -484,6 +494,101 @@ fn a_sign_in_sends_few_tpm_commands() {
         .map(|command| format!("{:#x}", command.code))
         .collect();
     assert_eq!(codes.len(), COMMANDS_PER_SIGN_IN, "{codes:?}");
+}
+
+/// The most TPM commands of one sign-in with a finger or the face. Each use of the root key needs a
+/// signature by the Agent's key of its own (P-06), which is why there are more than with the PIN.
+const COMMANDS_PER_MATCH: usize = 40;
+
+#[test]
+fn a_sign_in_with_a_finger_opens_one_salted_session() {
+    // Opening the salt is an RSA decryption, which takes a hardware TPM about a second (#774).
+    let Some(soft) = SoftTpm::start() else { return };
+    let dialogue = Dialogue::default();
+    let mut tpm = linuxhello_tpm_provider::testing::open_when_ready(&dialogue.start(&soft));
+    let agent_auth = [9; AUTH_BYTES];
+    let agent = tpm.make_agent_key(&agent_auth).unwrap();
+    let (root, unlock) = tpm.enrol_with_unlock(&OLD, &agent, &agent_auth).unwrap();
+    let passkey = tpm
+        .make_credential(&root, Some(&unlock), &OLD, None, &WEBSITE)
+        .unwrap()
+        .unwrap();
+    dialogue.clear();
+    let signed = tpm.sign_with_credential_by_match(
+        &root,
+        &unlock,
+        &agent,
+        &agent_auth,
+        &passkey.site_key,
+        &passkey.key,
+        &WEBSITE,
+        &[7; 32],
+    );
+    assert!(matches!(signed, Ok(Some(_))), "{signed:?}");
+    let salts = dialogue.salts();
+    assert_eq!(salts.to_the_loaded_key, 1, "{salts:?}");
+    assert_eq!(salts.to_the_primary, 0, "{salts:?}");
+    // A policy for each use of the root key, and the trial that shows that the index is the user's.
+    assert_eq!(salts.unsalted, 3, "{salts:?}");
+    let commands = dialogue.commands();
+    assert!(commands.len() <= COMMANDS_PER_MATCH, "{}", commands.len());
+    // The Agent's two signatures and the passkey's, the keyed hash, and the two keys under the root key.
+    let protected: Vec<&Command> = commands
+        .iter()
+        .filter(|command| match command.code {
+            HMAC | SIGN => true,
+            LOAD => !command.names_the_primary,
+            _ => false,
+        })
+        .collect();
+    assert_eq!(protected.len(), 6, "{protected:?}");
+    for command in protected {
+        assert_eq!(
+            command.encrypted_by,
+            Some(Salt::To(Key::UnderThePrimary)),
+            "not in a session salted to the root key: {command:?}"
+        );
+    }
+
+    // Before the reader starts, the window alone is asked for: no key is loaded or used.
+    dialogue.clear();
+    assert_eq!(tpm.window(&unlock), Ok(Some(1)));
+    let commands = dialogue.commands();
+    assert_eq!(dialogue.salts().to_the_loaded_key, 0);
+    assert!(
+        commands
+            .iter()
+            .all(|command| !matches!(command.code, LOAD | SIGN | CREATE)),
+        "{commands:?}"
+    );
+}
+
+/// The Agent waits for a close only as long as logind holds back a suspend, so it has to be quick.
+#[test]
+fn closing_the_window_opens_one_salted_session() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let dialogue = Dialogue::default();
+    let mut tpm = linuxhello_tpm_provider::testing::open_when_ready(&dialogue.start(&soft));
+    let agent_auth = [9; AUTH_BYTES];
+    let agent = tpm.make_agent_key(&agent_auth).unwrap();
+    let (root, unlock) = tpm.enrol_with_unlock(&OLD, &agent, &agent_auth).unwrap();
+    assert_eq!(tpm.window(&unlock), Ok(Some(1)));
+    dialogue.clear();
+    assert_eq!(
+        tpm.close_window(&root, &unlock, &agent, &agent_auth),
+        Ok(true)
+    );
+    let salts = dialogue.salts();
+    assert_eq!(salts.to_the_loaded_key, 1, "{salts:?}");
+    assert_eq!(salts.to_the_primary, 0, "{salts:?}");
+    for command in dialogue.commands().iter().filter(|c| c.code == SIGN) {
+        assert_eq!(
+            command.encrypted_by,
+            Some(Salt::To(Key::UnderThePrimary)),
+            "not in a session salted to the root key: {command:?}"
+        );
+    }
+    assert_eq!(tpm.window(&unlock), Ok(Some(0)));
 }
 
 #[test]

@@ -748,14 +748,20 @@ fn agent_profile_lets_the_agent_read_its_own_label_and_nothing_else_of_proc() {
 }
 
 #[test]
-fn the_reset_action_asks_for_the_persons_own_password_in_front_only() {
+fn both_polkit_actions_ask_for_the_persons_own_password_in_front_only() {
     let policy = read("polkit/io.github.LinuxHello.policy");
-    assert!(policy.contains(r#"<action id="io.github.LinuxHello.reset">"#));
-    assert!(policy.contains("<allow_any>no</allow_any>"));
-    assert!(policy.contains("<allow_inactive>no</allow_inactive>"));
-    assert!(policy.contains("<allow_active>auth_self</allow_active>"));
-    assert!(policy.contains(
-        r#"<annotate key="org.freedesktop.policykit.owner">unix-user:linuxhello</annotate>"#
-    ));
-    assert_eq!(policy.matches("<action ").count(), 1, "one action only");
+    let actions: Vec<&str> = policy.split("<action ").skip(1).collect();
+    let ids: Vec<&str> = actions.iter().filter_map(|a| a.split('"').nth(1)).collect();
+    let names = ["reset", "end-pin-lock"].map(|name| format!("io.github.LinuxHello.{name}"));
+    assert_eq!(ids, names);
+    for action in actions {
+        for line in [
+            "<allow_any>no</allow_any>",
+            "<allow_inactive>no</allow_inactive>",
+            "<allow_active>auth_self</allow_active>",
+            r#"<annotate key="org.freedesktop.policykit.owner">unix-user:linuxhello</annotate>"#,
+        ] {
+            assert!(action.contains(line), "{line}");
+        }
+    }
 }

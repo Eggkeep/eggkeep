@@ -95,7 +95,7 @@ enum Parts {
 }
 
 /// How many operations [`operation`] tells apart.
-const OPERATIONS: usize = 20;
+const OPERATIONS: usize = 21;
 
 /// The number of the operation `request` asks for, and what it may return. There is no wildcard, so
 /// a new operation does not compile until someone says here what it returns; raise [`OPERATIONS`]
@@ -122,6 +122,7 @@ fn operation(request: &Request) -> (usize, Parts) {
         Request::SealPassword { .. } => (17, Parts::Key),
         Request::UnsealPassword { .. } => (18, Parts::Password),
         Request::UnsealPasswordByMatch { .. } => (19, Parts::Password),
+        Request::WindowIsOpen { .. } => (20, Parts::Status),
     }
 }
 
@@ -290,6 +291,9 @@ fn no_interface_returns_private_key_material() {
         root: root.clone(),
         unlock: unlock.clone(),
         pin: auth(PIN),
+    });
+    done(Request::WindowIsOpen {
+        unlock: unlock.clone(),
     });
     done(Request::OpenByMatch {
         root: root.clone(),

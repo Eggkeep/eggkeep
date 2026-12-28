@@ -1,8 +1,8 @@
 //! The Agent as a client of polkit, the service that decides whether a program may do a
 //! privileged action for a user and asks the person for their password when the rule says so.
-//! The Agent asks it before the destructive reset (ADR-0027, point 5): the action
-//! `io.github.LinuxHello.reset` has the default `auth_self`, so polkit's agent in the person's
-//! session asks for the account password. The Agent never sees that password.
+//! The Agent asks it before the destructive reset (ADR-0027, point 5) and before it ends a PIN lock early: the
+//! actions `io.github.LinuxHello.reset` and `io.github.LinuxHello.end-pin-lock` have the default `auth_self`, so
+//! polkit's agent in the person's session asks for the account password. The Agent never sees that password.
 //!
 //! The subject is the caller's bus connection (polkit's `system-bus-name` subject), which a
 //! process cannot fake by reusing a process id. polkit lets the Agent's own user check the
@@ -34,6 +34,9 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(120);
 
 /// The action of the destructive reset.
 pub const RESET_ACTION: &str = "io.github.LinuxHello.reset";
+
+/// The action of ending a PIN lock early (ADR-0027, amendment of 2026-12-27, second part).
+pub const END_PIN_LOCK_ACTION: &str = "io.github.LinuxHello.end-pin-lock";
 
 /// What polkit answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

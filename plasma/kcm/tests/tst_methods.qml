@@ -15,14 +15,15 @@ TestCase {
         compare(sudo.managed, true);
         compare(sudo.methods.pin, true);
         compare(sudo.methods.face, false);
-        compare(Methods.toggled("", policy, "sudo", "face", true), "", "nothing is written for a managed cell");
+        compare(Methods.withChange([], policy, "sudo", "face", true), [], "a managed cell takes no change");
+        compare(Methods.changedLayer("", policy, [{ context: "sudo", method: "face", on: true }]), "", "and nothing is written for it");
     }
 
     function test_a_change_writes_only_the_users_layer() {
         var mine = "# my own\n[context.login]\nfactors = 1\n";
-        var out = Methods.toggled(mine, policy, "unlock", "face", false);
+        var out = Methods.changedLayer(mine, policy, [{ context: "unlock", method: "face", on: false }]);
         compare(out, '# my own\n[context.login]\nfactors = 1\n\n[context.unlock]\nmethods = ["pin"]\n');
-        var again = Methods.toggled(out, policy, "login", "face", false);
+        var again = Methods.changedLayer(out, policy, [{ context: "login", method: "face", on: false }]);
         verify(again.indexOf('[context.login]\nmethods = ["pin", "fingerprint"]\nfactors = 1') >= 0, again);
         verify(again.indexOf("# my own") === 0, "the rest of the layer is kept");
     }
@@ -30,7 +31,7 @@ TestCase {
     function test_an_invalid_policy_answer_is_shown_and_nothing_is_written() {
         compare(Methods.table("null").length, 0);
         compare(Methods.table("not json").length, 0);
-        compare(Methods.toggled("", "null", "login", "pin", false), "");
+        compare(Methods.changedLayer("", "null", Methods.withChange([], "null", "login", "pin", false)), "");
     }
 
     function test_the_table_lists_the_contexts_the_policy_names() {
@@ -51,7 +52,7 @@ TestCase {
 
     function test_a_method_that_is_not_offered_stays_as_it_was_in_the_policy() {
         compare(Methods.offered("[]", "null").indexOf("face"), -1);
-        var out = Methods.toggled("", policy, "login", "fingerprint", false);
+        var out = Methods.changedLayer("", policy, [{ context: "login", method: "fingerprint", on: false }]);
         compare(out, '[context.login]\nmethods = ["pin", "face"]\n');
     }
 
@@ -78,8 +79,50 @@ TestCase {
         compare(Methods.saveResultText("odd"), "The change was not saved (odd).");
     }
 
+    function test_several_changes_are_one_text_for_one_pin() {
+        var changes = Methods.withChange([], policy, "login", "face", false);
+        changes = Methods.withChange(changes, policy, "login", "fingerprint", false);
+        changes = Methods.withChange(changes, policy, "unlock", "fingerprint", true);
+        compare(changes.length, 3);
+        compare(Methods.changedLayer("", policy, changes), '[context.login]\nmethods = ["pin"]\n\n[context.unlock]\nmethods = ["pin", "fingerprint", "face"]\n');
+        compare(Methods.withChange(changes, policy, "login", "face", true).length, 2, "back to what it was is no change");
+    }
+
+    function test_what_waits_is_named() {
+        compare(Methods.waitingText([]), "");
+        compare(Methods.waitingText([{ context: "sudo", method: "fingerprint", on: false }, { context: "unlock", method: "face", on: true }]),
+            "Not applied yet: turn off the fingerprint for sudo; turn on the face for unlocking the screen.");
+    }
+
+    function test_a_method_that_stays_off_after_a_save_is_said() {
+        var face = { context: "sudo", method: "face", on: true };
+        compare(Methods.notInForce([face], policy), "This stays off: only the administrator of this computer can turn on the face for sudo.");
+        compare(Methods.notInForce([{ context: "unlock", method: "face", on: true }], policy), "", "it is on");
+        compare(Methods.notInForce([{ context: "sudo", method: "face", on: false }], policy), "", "it was turned off");
+        compare(Methods.notInForce([], policy), "");
+    }
+
+    function test_the_face_for_sudo_is_explained_only_where_it_is_off_and_there_is_a_face() {
+        var all = ["pin", "fingerprint", "face"];
+        var on = JSON.stringify({ toml: 'context.sudo.methods = ["pin", "face"]\n', managed: ["context.sudo.methods"] });
+        compare(Methods.explainsFaceForSudo(policy, all), true);
+        compare(Methods.explainsFaceForSudo(policy, ["pin", "fingerprint"]), false, "no camera, nothing to explain");
+        compare(Methods.explainsFaceForSudo(on, all), false, "it is allowed already");
+        compare(Methods.explainsFaceForSudo("null", all), false);
+        verify(Methods.faceForSudoText().indexOf("at their own risk") > 0);
+        // The line has to work when it is copied into a terminal.
+        verify(Methods.faceForSudoSteps().indexOf("printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml") > 0);
+    }
+
     function test_a_wrong_or_locked_pin_is_named_as_the_pin() {
         compare(Methods.saveResultText("failure: not-recognised"), "The PIN is not right. Nothing was changed.");
         verify(Methods.saveResultText("locked-out: ").indexOf("locked after too many wrong tries") >= 0);
+    }
+
+    function test_the_overview_never_says_that_a_passkey_takes_the_face() {
+        var all = JSON.stringify({ toml: "context.session.methods = [\"pin\", \"face\"]\ncontext.sudo.methods = [\"pin\"]", managed: [] });
+        compare(Methods.worksFor(all, "face"), "Not allowed anywhere.");
+        compare(Methods.worksFor(all, "pin"), "Allowed for: sudo, passkeys in apps.");
+        compare(Methods.worksFor("null", "pin"), "");
     }
 }

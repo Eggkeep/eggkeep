@@ -65,7 +65,7 @@ pub fn default_layer() -> Layer {
             history: Some(0),
             expiry_days: None,
             lockout_attempts: Some(5),
-            lockout_minutes: Some(15),
+            lockout_minutes: Some(3),
         }),
         methods: Some(MethodsPolicy {
             biometrics_allowed: Some(true),
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(pin.history, Some(0));
         assert_eq!(pin.expiry_days, None);
         assert_eq!(pin.lockout_attempts, Some(5));
-        assert_eq!(pin.lockout_minutes, Some(15));
+        assert_eq!(pin.lockout_minutes, Some(3));
 
         let methods = layer.methods.as_ref().unwrap();
         assert_eq!(methods.biometrics_allowed, Some(true));

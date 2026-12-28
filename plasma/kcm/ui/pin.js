@@ -42,6 +42,7 @@ function problem(newPin, again, rulesJson) {
     if (!r) return "";
     // Characters as the Agent counts them; Qt's Array.from would split an emoji in two.
     var length = [...newPin].length;
+    if (/^\s*password\s*$/i.test(newPin)) return "The new PIN cannot be the word \"password\": at a sign-in it asks for your account password.";
     if (length < r.min) return "The new PIN is too short: it needs at least " + r.min + " characters.";
     if (length > r.max) return "The new PIN is too long: it may have at most " + r.max + " characters.";
     for (var i = 0; i < (r.required || []).length; i++)
@@ -49,6 +50,11 @@ function problem(newPin, again, rulesJson) {
     for (var j = 0; j < (r.disallowed || []).length; j++)
         if (hasKind(newPin, r.disallowed[j])) return "The new PIN may not have " + kindWords(r.disallowed[j]) + ".";
     return "";
+}
+
+// Whether the words for pinResult ask the person to wait; they are then red, so that nobody misses them.
+function waiting(pinResult) {
+    return pinResult === "running";
 }
 
 // Whether the person has a PIN, from pinJson; null when it is not known.
@@ -59,11 +65,37 @@ function isSet(pinJson) {
 // The words for pinResult: how the last set or change ended.
 function resultText(pinResult) {
     if (pinResult === "" ) return "";
-    if (pinResult === "running") return "Checking…";
+    if (pinResult === "running") return "Please wait: this can take up to 40 seconds.";
     if (pinResult === "success") return "Done. Your PIN is saved.";
     if (pinResult.indexOf("failure: not-recognised") === 0) return "The current PIN is not right. Nothing was changed.";
     if (pinResult.indexOf("locked") === 0 || pinResult.indexOf("failure: locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
     if (pinResult === "Unavailable" || pinResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
     if (pinResult === "Refused" || pinResult === "InvalidArgument") return "Linux Hello refused the PIN. Nothing was changed.";
     return "The PIN was not changed (" + pinResult + ").";
+}
+
+// What the Agent says about a locked PIN, such as "Your PIN is locked for 3 minutes."; empty when it is not locked.
+function lockedSentence(statusJson) {
+    try {
+        var found = JSON.parse(statusJson).filter(function (item) { return item[0] === "pin-locked"; })[0];
+        return found ? String(found[2]) : "";
+    } catch (e) { return ""; }
+}
+
+// How many minutes the PIN stays locked, from that sentence; 0 when it is not locked or the sentence names none.
+function lockedMinutes(statusJson) {
+    var number = /(\d+) minute/.exec(lockedSentence(statusJson));
+    return number ? Number(number[1]) : 0;
+}
+
+// The words for lockResult: how ending the lock with the account password is going, or ended (#792).
+function lockText(lockResult) {
+    if (lockResult === "") return "";
+    if (lockResult === "unlocking") return "Type your account password in the window that opens.";
+    if (lockResult === "unlocked") return "Done. You can use your PIN again.";
+    if (lockResult.indexOf("cancelled") === 0) return "Your PIN is still locked.";
+    if (lockResult === "LimitReached") return "This works only once until you have used the right PIN. Please wait until the time is over; your account password works meanwhile.";
+    if (lockResult === "InvalidArgument") return "Your PIN is not locked any more.";
+    if (lockResult.indexOf("failure: not-recognised") === 0) return "The account password was not right. Your PIN is still locked.";
+    return "Linux Hello could not do that. Your PIN is still locked.";
 }

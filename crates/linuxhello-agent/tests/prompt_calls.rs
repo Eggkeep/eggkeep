@@ -582,11 +582,10 @@ fn the_window_learns_whether_the_reader_runs() {
             .with_sensor(sensor);
         let cancel = Cancel::default();
         let (request, asked) = wait_with(presence, &desk, my_uid(), "example.org", &cancel);
-        assert_eq!(
-            methods(&window, request).await.expect("the methods"),
-            ["pin"],
-            "the TPM has not answered yet"
-        );
+        // The TPM has not answered yet: the reader is announced, but no touch is asked for.
+        methods_become(&window, request, &["fingerprint-starting", "pin"]).await;
+        async_io::Timer::after(Duration::from_millis(50)).await;
+        methods_become(&window, request, &["fingerprint-starting", "pin"]).await;
         tpm_says.send(true).unwrap();
         methods_become(&window, request, &["fingerprint", "pin"]).await;
         for _ in 0..3 {

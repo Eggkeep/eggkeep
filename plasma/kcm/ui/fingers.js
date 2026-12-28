@@ -44,19 +44,33 @@ function busy(fingerResult) {
     return fingerResult === "recording" || fingerResult === "deleting";
 }
 
-// The words for the last step of a recording, from fingerProgress.
+// How much of a recording is done, 0 to 1, from fingerProgress. Some sensors do not say how many touches they need:
+// then it grows with every touch, in smaller and smaller steps, and is full only when the finger is recorded.
+function share(fingerProgress) {
+    var p;
+    try { p = JSON.parse(fingerProgress); } catch (e) { return 0; }
+    if (!p || !(p.done > 0)) return 0;
+    return p.needed > 0 ? Math.min(1, p.done / p.needed) : p.done / (p.done + 4);
+}
+
+// Whether the last touch did not count.
+function missed(fingerProgress) {
+    try { return ["retry", "too-short", "not-centred"].indexOf(JSON.parse(fingerProgress).step) >= 0; } catch (e) { return false; }
+}
+
+// The words for the last step of a recording, from fingerProgress. They count no touches: the print that fills shows
+// how far it is (#774).
 function stepText(fingerProgress) {
     var p;
     try { p = JSON.parse(fingerProgress); } catch (e) { return ""; }
     if (!p) return "";
-    var count = p.done > 0 ? " (" + p.done + (p.needed > 0 ? " of " + p.needed : "") + " done)" : "";
     switch (p.step) {
-    case "waiting": return "Touch the sensor" + count + ".";
-    case "passed": return "Good" + count + ".";
-    case "retry": return "That did not read well. Touch the sensor again" + count + ".";
-    case "too-short": return "Too short. Touch the sensor a little longer" + count + ".";
-    case "not-centred": return "Put your finger in the middle of the sensor" + count + ".";
-    case "lift": return "Lift your finger and touch again" + count + ".";
+    case "waiting": return p.done > 0 ? "Touch the sensor again." : "Touch the sensor.";
+    case "passed": return "Good.";
+    case "retry": return "That did not read well. Touch the sensor again.";
+    case "too-short": return "Too short. Touch the sensor a little longer.";
+    case "not-centred": return "Put your finger in the middle of the sensor.";
+    case "lift": return "Good. Lift your finger and touch again.";
     default: return "";
     }
 }
@@ -66,6 +80,7 @@ function resultText(fingerResult) {
     switch (fingerResult) {
     case "": return "";
     case "recording": return "Recording…";
+    case "cancelled: ": return "Stopped. No finger was added.";
     case "deleting": return "Deleting…";
     case "recorded": return "Done. The finger is recorded.";
     case "deleted": return "The finger is deleted.";
@@ -75,7 +90,19 @@ function resultText(fingerResult) {
     case "failure: device-gone": return "The fingerprint sensor went away. Nothing was recorded.";
     case "locked-out": case "failure: locked-out": return "The PIN is locked after too many wrong tries. Try again later.";
     case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the fingerprint sensor. Nothing was changed.";
+    case "failure: ": case "failure": return "The fingerprint reader could not do that. Try again; if it stays so, restart the computer.";
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
     default: return "That did not work (" + fingerResult + ").";
     }
+}
+
+// The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).
+function deletingText(fingerResult) {
+    if (fingerResult === "failure: not-recognised") return "The PIN is not right. The finger was not deleted.";
+    return resultText(fingerResult);
+}
+
+// Said while a recording waits and no touch gets through: the sensor tells nothing about a finger it cannot read at all.
+function quietText() {
+    return "No touch is getting through. Dry your finger, lay it flat on the sensor and hold it for a second. If that does not help, press Cancel and use another finger.";
 }

@@ -1,6 +1,7 @@
 //! Tests of the lockout file on temporary directories.
 
 use super::*;
+use crate::pinlock::EarlyEnd;
 use tempfile::TempDir;
 
 /// A directory with a file name in it and the uid that owns the directory.
@@ -43,6 +44,34 @@ fn saved_records_are_read_back_after_a_restart() {
     assert_eq!(restarted.check(1000, 10_061), Ok(()));
     // The other user's single failure was kept, and does not lock.
     assert_eq!(restarted.check(1001, 10_030), Ok(()));
+}
+
+#[test]
+fn a_restart_does_not_give_the_early_end_back() {
+    let (_tmp, file) = setup();
+    let mut lock = counter();
+    for _ in 0..3 {
+        lock.record_failure(1000, 10_000);
+    }
+    assert_eq!(lock.end_early(1000, 10_010, true), EarlyEnd::Possible);
+    for _ in 0..3 {
+        lock.record_failure(1000, 10_020);
+    }
+    file.save(&lock).unwrap();
+    let mut restarted = load(&file).unwrap();
+    assert_eq!(restarted.end_early(1000, 10_030, true), EarlyEnd::UsedUp);
+}
+
+#[test]
+fn a_lockout_file_from_before_the_early_end_is_trusted() {
+    let (_tmp, file) = setup();
+    let old = "[[record]]\nuid = 1000\nfailures = 0\nlockouts = 1\nlocked_until = 10060\n";
+    write_new_file(&file.path, old.as_bytes()).unwrap();
+    let lock = load(&file).unwrap();
+    assert_eq!(lock.early_end(1000, 10_000, true), EarlyEnd::Possible);
+    // And a person who never used the early end has a file that an older Agent reads.
+    file.save(&lock).unwrap();
+    assert_eq!(fs::read_to_string(&file.path).unwrap(), old);
 }
 
 #[test]

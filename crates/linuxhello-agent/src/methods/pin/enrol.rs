@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use linuxhello_dbus::{PromptReason, PromptResult};
+use linuxhello_dbus::{is_password_word, PromptReason, PromptResult};
 use linuxhello_kpxc_bridge::wire::Named;
 use linuxhello_tpm_provider::wire::Password;
 use zeroize::Zeroizing;
@@ -161,7 +161,9 @@ pub fn rules_ok(pin: &[u8], rules: &PinRules) -> bool {
         return true;
     };
     let length = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
-    (rules.min_length..=rules.max_length).contains(&length)
+    // The word that asks for the account password at a sign-in would never be taken for a PIN.
+    !is_password_word(text)
+        && (rules.min_length..=rules.max_length).contains(&length)
         && kind_ok(&rules.digits, text.chars().any(|c| c.is_ascii_digit()))
         && kind_ok(&rules.lowercase, text.chars().any(char::is_lowercase))
         && kind_ok(&rules.uppercase, text.chars().any(char::is_uppercase))

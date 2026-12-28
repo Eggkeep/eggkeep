@@ -356,11 +356,13 @@ fi
 # --settings: the page's plugin where System Settings looks for pages, and the Agent Link in Qt's
 # own QML folder: System Settings sets no QML import path of its own (spike 0450).
 if [[ $settings == yes ]]; then
-  step "installing Linux Hello's page in System Settings"
-  page=$root/plasma/target/kcm/plasma/kcms/systemsettings/kcm_linuxhello.so
+  step "installing Linux Hello's pages in System Settings"
+  pages=$root/plasma/target/kcm/plasma/kcms/systemsettings
   module=$plasma/qml/io/github/LinuxHello/AgentLink
-  [[ -f $page && -f "$module/qmldir" ]] || die "the page or the Agent Link is not built (run without --no-build)"
-  sudo install -D -m644 -t "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_PLUGINS)/plasma/kcms/systemsettings" "$page"
+  [[ -f $pages/kcm_linuxhello.so && -f "$module/qmldir" ]] || die "the pages or the Agent Link is not built (run without --no-build)"
+  sudo install -D -m644 -t "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_PLUGINS)/plasma/kcms/systemsettings" "$pages"/kcm_linuxhello*.so
+  sudo install -D -m644 -t /usr/share/systemsettings/categories "$root/plasma/kcm/settings-linuxhello.desktop"
+  sudo install -D -m644 "$root/plasma/linuxhello-prompt/linuxhello.svg" /usr/share/icons/hicolor/scalable/apps/linuxhello.svg
   sudo install -D -m644 -t "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_QML)/io/github/LinuxHello/AgentLink" \
     "$module/libio_github_LinuxHello_AgentLink.so" "$module/qmldir" "$module/plugin.qmltypes"
   echo "   System Settings > System > Linux Hello (or: kcmshell6 kcm_linuxhello)"

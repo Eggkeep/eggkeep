@@ -16,14 +16,14 @@
 //! The face sheet (#323, ADR-0027 point 3) works the same way: `refresh()` also asks `HasFace`;
 //! `enrolFace(pin)` runs `EnrolFace` on a prompt with the PIN on the PIN socket
 //! (`recording_a_face_sends_the_pin_only_over_the_pin_socket`), `testFace()` runs `TestFace` on a
-//! prompt with no PIN, and `deleteFace()` calls `DeleteFace`. How each ended is `faceResult`.
+//! prompt with no PIN, and `deleteFace(pin)` calls `DeleteFace` with it. How each ended is `faceResult`.
 //!
 //! The fingers (#323): `refresh()` also asks `ListFingerprints`; `enrolFinger(finger, pin)` runs
 //! `EnrolFingerprint` on a prompt with the PIN on the PIN socket and shows each `EnrolProgress` step
 //! in `fingerProgress` (`each_touch_of_a_finger_recording_reaches_the_page`);
-//! `deleteFinger(finger)` calls `DeleteFingerprint`. "I forgot my PIN" is `reset()`: `Reset` on a
+//! `deleteFinger(finger, pin)` calls `DeleteFingerprint` with it. "I forgot my PIN" is `reset()`: `Reset` on a
 //! prompt, which makes polkit ask the person for the account password (ADR-0003, ADR-0027 point 5);
-//! no PIN is sent (`a_reset_sends_no_pin`). So that the page can name what a reset takes away,
+//! no PIN is sent (`a_reset_and_the_end_of_a_pin_lock_send_no_pin`). So that the page can name what a reset takes away,
 //! `refresh()` also asks `ListPasskeyWebsites` (ADR-0027, amendment of 2026-12-22); a list that
 //! cannot be read is `null`, never empty (`a_website_list_that_cannot_be_read_is_null_never_empty`).
 //!
@@ -43,7 +43,8 @@ use core::pin::Pin;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use cxx_qt::{CxxQtType, Threading};
@@ -89,7 +90,8 @@ pub struct AgentSettingsRust {
     pub(crate) user_policy: QString,
     /// The name of the last error (`Denied`, `Unavailable`, `InvalidPolicy`, …), or empty.
     pub(crate) error: QString,
-    /// The last PIN change: empty, `running`, `success`, or why it failed.
+    /// The last PIN change: empty, `running`, `success`, or why it failed; for a test of the PIN
+    /// `testing`, `right`, or why not.
     pub(crate) pin_result: QString,
     /// `{"has": bool}`: whether the person has a face model; `null` when the Agent cannot say
     /// (no face helper, or Howdy not installed); the page then says what is missing.
@@ -110,6 +112,8 @@ pub struct AgentSettingsRust {
     pub(crate) finger_progress: QString,
     /// The last reset: empty, `resetting`, `reset`, or why not (`cancelled: `, `failure: …`).
     pub(crate) reset_result: QString,
+    /// How ending the PIN lock early is going or ended: empty, `unlocking`, `unlocked`, or why not (#792).
+    pub(crate) lock_result: QString,
     /// The last save of the user's layer: empty, `saving`, `saved`, or why not
     /// (`failure: not-recognised` for a wrong PIN, `InvalidPolicy`, …).
     pub(crate) policy_result: QString,
@@ -129,6 +133,8 @@ pub struct AgentSettingsRust {
     pub(crate) passkeys: Option<mpsc::Sender<ListOrder>>,
     /// Which opening of the list the page shows: what an earlier one still says is not for it.
     pub(crate) passkeys_opening: u64,
+    /// Set when the person presses Cancel; each action that starts brings one of its own.
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 /// What the page asks of its open list of passkeys. Dropping the sender closes it.
@@ -356,6 +362,31 @@ pub(crate) async fn pin_flow(
     .await
 }
 
+/// Tests the caller's PIN by a sign-in as the lock screen does it: `Authenticate` for `unlock` on a prompt,
+/// with the PIN on the PIN socket. `Ok(())` when it signs in; otherwise as for [`pin_flow`]. A wrong PIN
+/// counts like one at the lock screen.
+///
+/// # Errors
+///
+/// As described; never the PIN.
+pub(crate) async fn test_pin_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    pin: Zeroizing<Vec<u8>>,
+) -> Result<(), String> {
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "test-pin",
+        ("Authenticate", Some("unlock")),
+        &[pin],
+        &mut |_, _, _| {},
+    )
+    .await
+}
+
 /// Sets up the caller's passkey file: `SetPasskeyFile` on a prompt, with the PIN and then the file's
 /// `password` on the PIN socket. `Ok(())` for `success`; otherwise as for [`pin_flow`], and
 /// `failure: ` without a reason when the PIN was right but the file was not set up.
@@ -440,16 +471,31 @@ pub(crate) async fn test_face_flow(
     .await
 }
 
-/// Deletes every face model of the caller.
+/// Deletes every face model of the caller: `DeleteFace` on a prompt, after the caller's PIN on the PIN socket, which
+/// the Agent checks (ADR-0027, amendment of 2026-12-27). `Ok(())` for `success`; otherwise as for [`pin_flow`]
+/// (`failure: not-recognised` for a wrong PIN; nothing is deleted then).
 ///
 /// # Errors
 ///
-/// The Agent's error name, such as `Unavailable`.
-pub(crate) async fn delete_face(connection: &Connection) -> Result<(), String> {
-    call(connection, "DeleteFace", &())
-        .await
-        .map(|_| ())
-        .map_err(|e| error_name(&e))
+/// As described; never the PIN.
+pub(crate) async fn delete_face_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    pin: Zeroizing<Vec<u8>>,
+) -> Result<(), String> {
+    let member = ("DeleteFace", None);
+    let pins = [pin];
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "face",
+        member,
+        &pins,
+        &mut |_, _, _| {},
+    )
+    .await
 }
 
 /// Records one of the caller's fingers: `EnrolFingerprint` on a prompt, with the caller's PIN on
@@ -480,16 +526,30 @@ pub(crate) async fn enrol_finger_flow(
     .await
 }
 
-/// Deletes one of the caller's fingers.
+/// Deletes one of the caller's fingers: `DeleteFingerprint` on a prompt, as [`delete_face_flow`].
 ///
 /// # Errors
 ///
-/// The Agent's error name, such as `InvalidArgument` or `Unavailable`.
-pub(crate) async fn delete_finger(connection: &Connection, finger: &str) -> Result<(), String> {
-    call(connection, "DeleteFingerprint", &(finger,))
-        .await
-        .map(|_| ())
-        .map_err(|e| error_name(&e))
+/// As described there, or `InvalidArgument` for a finger the Agent does not know.
+pub(crate) async fn delete_finger_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+    finger: &str,
+    pin: Zeroizing<Vec<u8>>,
+) -> Result<(), String> {
+    let member = ("DeleteFingerprint", Some(finger));
+    let pins = [pin];
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "finger",
+        member,
+        &pins,
+        &mut |_, _, _| {},
+    )
+    .await
 }
 
 /// The reset after a forgotten PIN (ADR-0003, ADR-0027 point 5): `Reset` on a prompt; polkit asks
@@ -511,6 +571,31 @@ pub(crate) async fn reset_flow(
         uid,
         "reset",
         ("Reset", None),
+        &[],
+        &mut |_, _, _| {},
+    )
+    .await
+}
+
+/// Ends the caller's PIN lock before its time: `EndPinLock` on a prompt; polkit asks the person for the account password
+/// in its own dialog, and the page sends no PIN (ADR-0027, amendment of 2026-12-27, second part).
+///
+/// # Errors
+///
+/// As for [`reset_flow`]; besides, `InvalidArgument` when the PIN is not locked any more and `LimitReached` when a lock
+/// was ended early before and the right PIN was not used since.
+pub(crate) async fn end_pin_lock_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+) -> Result<(), String> {
+    let member = ("EndPinLock", None);
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "lock",
+        member,
         &[],
         &mut |_, _, _| {},
     )
@@ -767,6 +852,24 @@ async fn run_flow(
     .await
 }
 
+/// How often a running action looks whether the person pressed Cancel.
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+/// Waits for `action`, or gives up with `cancelled: ` once `stop` is set. The caller then drops its connection to the bus,
+/// and the Agent ends what ran on the prompts of a connection that left.
+async fn unless_stopped(
+    stop: &AtomicBool,
+    action: impl core::future::Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    let stopped = async {
+        while !stop.load(Ordering::Relaxed) {
+            async_io::Timer::after(STOP_POLL).await;
+        }
+        Err("cancelled: ".to_string())
+    };
+    futures_lite::future::or(action, stopped).await
+}
+
 /// The uid of this process, the subject of a PIN change.
 fn my_uid() -> u32 {
     std::os::unix::fs::MetadataExt::uid(
@@ -847,6 +950,19 @@ impl AgentSettings {
         self.run_pin(None, Zeroizing::new(new_pin.to_string().into_bytes()));
     }
 
+    /// Tests the caller's PIN; `pinResult` becomes `testing`, then `right`, or why not.
+    pub fn test_pin(self: Pin<&mut Self>, pin: &QString) {
+        let pin = Zeroizing::new(pin.to_string().into_bytes());
+        self.run_action(
+            Self::set_pin_result,
+            "testing",
+            "right",
+            move |connection, socket| {
+                Box::pin(async move { test_pin_flow(connection, socket, my_uid(), pin).await })
+            },
+        );
+    }
+
     /// Changes the caller's PIN.
     pub fn change_pin(self: Pin<&mut Self>, current_pin: &QString, new_pin: &QString) {
         self.run_pin(
@@ -922,13 +1038,16 @@ impl AgentSettings {
         );
     }
 
-    /// Deletes the caller's face models; `faceResult` becomes `deleted`, or why not.
-    pub fn delete_face(self: Pin<&mut Self>) {
+    /// Deletes the caller's face models after the PIN; `faceResult` becomes `deleted`, or why not.
+    pub fn delete_face(self: Pin<&mut Self>, pin: &QString) {
+        let pin = Zeroizing::new(pin.to_string().into_bytes());
         self.run_action(
             Self::set_face_result,
             "deleting",
             "deleted",
-            |connection, _socket| Box::pin(async move { delete_face(connection).await }),
+            move |connection, socket| {
+                Box::pin(async move { delete_face_flow(connection, socket, my_uid(), pin).await })
+            },
         );
     }
 
@@ -961,15 +1080,18 @@ impl AgentSettings {
         );
     }
 
-    /// Deletes one of the caller's fingers; `fingerResult` becomes `deleted`, or why not.
-    pub fn delete_finger(self: Pin<&mut Self>, finger: &QString) {
+    /// Deletes one of the caller's fingers after the PIN; `fingerResult` becomes `deleted`, or why not.
+    pub fn delete_finger(self: Pin<&mut Self>, finger: &QString, pin: &QString) {
         let finger = finger.to_string();
+        let pin = Zeroizing::new(pin.to_string().into_bytes());
         self.run_action(
             Self::set_finger_result,
             "deleting",
             "deleted",
-            move |connection, _socket| {
-                Box::pin(async move { delete_finger(connection, &finger).await })
+            move |connection, socket| {
+                Box::pin(async move {
+                    delete_finger_flow(connection, socket, my_uid(), &finger, pin).await
+                })
             },
         );
     }
@@ -1069,6 +1191,23 @@ impl AgentSettings {
         );
     }
 
+    /// Ends the PIN lock early; `lockResult` becomes `unlocked`, or why not.
+    pub fn end_pin_lock(self: Pin<&mut Self>) {
+        self.run_action(
+            Self::set_lock_result,
+            "unlocking",
+            "unlocked",
+            |connection, socket| {
+                Box::pin(async move { end_pin_lock_flow(connection, socket, my_uid()).await })
+            },
+        );
+    }
+
+    /// Ends the recording, the test or whatever else runs now; its result becomes `cancelled: `.
+    pub fn cancel(self: Pin<&mut Self>) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
     /// Runs one action on a thread of its own: the result property that `set_result` sets is
     /// `running` while it runs, then `done` or why it failed, and the page reads everything again.
     fn run_action<F>(
@@ -1087,12 +1226,14 @@ impl AgentSettings {
             + 'static,
     {
         set_result(self.as_mut(), QString::from(running));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.as_mut().rust_mut().get_mut().stop = Arc::clone(&stop);
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let socket = PathBuf::from(PIN_SOCKET);
             let result = futures_lite::future::block_on(async {
                 let connection = Connection::system().await.map_err(|e| error_name(&e))?;
-                action(&connection, &socket).await
+                unless_stopped(&stop, action(&connection, &socket)).await
             });
             let text = match result {
                 Ok(()) => done.to_string(),

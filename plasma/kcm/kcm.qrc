@@ -1,10 +1,24 @@
-<RCC><qresource prefix="/kcm/kcm_linuxhello">
-<file alias="main.qml">ui/main.qml</file>
+<RCC><!-- build-kcm.sh puts a page's name for PAGE. Every page has all the sections: one list is easier to keep right. -->
+<qresource prefix="/kcm/PAGE">
+<file alias="main.qml">ui/PAGE.qml</file>
+<file alias="Page.qml">ui/Page.qml</file>
+<file alias="WhenBack.qml">ui/WhenBack.qml</file>
+<file alias="StateBox.qml">ui/StateBox.qml</file>
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
+<file alias="LockBanner.qml">ui/LockBanner.qml</file>
+<file alias="LockSection.qml">ui/LockSection.qml</file>
 <file alias="PinSection.qml">ui/PinSection.qml</file>
 <file alias="MethodsSection.qml">ui/MethodsSection.qml</file>
+<file alias="PolicySwitch.qml">ui/PolicySwitch.qml</file>
+<file alias="Countdown.qml">ui/Countdown.qml</file>
 <file alias="FaceSection.qml">ui/FaceSection.qml</file>
 <file alias="FingerprintSection.qml">ui/FingerprintSection.qml</file>
+<file alias="Hands.qml">ui/Hands.qml</file>
+<file alias="Feedback.qml">ui/Feedback.qml</file>
+<file alias="feedback.js">ui/feedback.js</file>
+<file alias="AskPin.qml">ui/AskPin.qml</file>
+<file alias="FingerPrint.qml">ui/FingerPrint.qml</file>
+<file alias="MethodPicture.qml">ui/MethodPicture.qml</file>
 <file alias="ResetSection.qml">ui/ResetSection.qml</file>
 <file alias="PasskeyFileSection.qml">ui/PasskeyFileSection.qml</file>
 <file alias="PasskeysSection.qml">ui/PasskeysSection.qml</file>

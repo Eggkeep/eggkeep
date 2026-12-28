@@ -418,24 +418,17 @@ impl TpmKeys {
         }
     }
 
-    /// Whether a match would open the root key of `uid` now, which only the TPM knows (ADR-0029).
-    /// It makes and uses no passkey key. `false` when the window is closed and for every failure
+    /// Whether a match would open the root key of `uid` now, which only the TPM knows (ADR-0029). It
+    /// asks for the unlock window alone and opens no key: that is quick, and the TPM checks everything
+    /// when the match is used. `false` when the window is closed and for every failure
     /// (`the_agent_asks_the_tpm_whether_a_match_would_open_the_root_key`). The window can close
     /// right after a `true`, so a match can still be refused.
     pub fn match_opens(&self, uid: u32) -> bool {
         let Ok(record) = self.record(uid) else {
             return false;
         };
-        self.openable(&record).is_some_and(|(unlock, agent)| {
-            self.client
-                .open_by_match(
-                    record.blobs.clone(),
-                    unlock.clone(),
-                    agent.blobs.clone(),
-                    agent.password(),
-                )
-                .unwrap_or(false)
-        })
+        self.openable(&record)
+            .is_some_and(|(unlock, _)| self.client.window_is_open(unlock.clone()).unwrap_or(false))
     }
 }
 
@@ -1051,7 +1044,7 @@ impl PasskeyBackend {
         let (mut answer, opened) = if excluded {
             (status(CREDENTIAL_EXCLUDED), None)
         } else {
-            self.use_key(command, uid, request, rp_hash, &gesture, candidates)
+            self.use_key(command, uid, request, rp_hash, &gesture, candidates, cancel)
         };
         if picks {
             say_picked(&mut answer);
@@ -1062,6 +1055,7 @@ impl PasskeyBackend {
     /// Makes the passkey `request` asks for, or signs with the first of `candidates` that can.
     /// Returns the answer, and whether the gesture opened the root key: `None` when no key
     /// operation told.
+    #[allow(clippy::too_many_arguments)]
     fn use_key(
         &self,
         command: Command,
@@ -1070,6 +1064,7 @@ impl PasskeyBackend {
         rp_hash: [u8; 32],
         gesture: &Gesture,
         candidates: Vec<Candidate>,
+        cancel: &Cancel,
     ) -> (Answer, Option<bool>) {
         // 5. `Gesture` has only verifying gestures, so `UV` follows the request.
         let flags = if request.uv {
@@ -1089,6 +1084,12 @@ impl PasskeyBackend {
                     Ok(None) => return (status(OPERATION_DENIED), Some(false)),
                     Err(_) => return (status(OPERATION_DENIED), None),
                 };
+                // The browser gave up while the key was made, so the website never hears of it. Kept,
+                // it would be a passkey that cannot sign in, in place of an earlier one that can
+                // (`a_creation_cancelled_while_the_key_is_made_keeps_the_earlier_passkey`).
+                if cancel.is_fired() {
+                    return (status(ctap_status::KEEPALIVE_CANCEL), Some(true));
+                }
                 let id = if request.rk {
                     match self.keep(uid, request, rp_hash, &made) {
                         Ok(id) => id,
@@ -1292,11 +1293,12 @@ impl CtapBackend for PasskeyBackend {
         }
         // Before the gesture, and also when the exclude list will end the creation: the window tells
         // nothing about what is known here.
-        let notices: &[&'static str] = if command == Command::MakeCredential && route.remind_second
-        {
-            &[passkey_notice::SECOND_PASSKEY]
-        } else {
-            &[]
+        let notices: &[&'static str] = match (command, route.remind_second) {
+            (Command::MakeCredential, true) => {
+                &[passkey_notice::NEW_PASSKEY, passkey_notice::SECOND_PASSKEY]
+            }
+            (Command::MakeCredential, false) => &[passkey_notice::NEW_PASSKEY],
+            _ => &[],
         };
         let answer = match route.provider {
             RpProvider::Keepassxc => {

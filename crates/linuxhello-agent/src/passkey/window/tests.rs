@@ -600,6 +600,95 @@ fn the_reader_stays_off_while_a_match_would_open_nothing() {
     assert_eq!(reader.scans(), 0);
 }
 
+/// A reader that needs time to start: it is ready only once the test says so.
+struct SlowScan {
+    /// Whether it can be used at all.
+    usable: bool,
+    /// Set by the test: the reader has started.
+    up: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Method for SlowScan {
+    fn kind(&self) -> AuthMethod {
+        AuthMethod::Fingerprint
+    }
+
+    fn available(&self) -> bool {
+        self.usable
+    }
+
+    fn run(&mut self, cancel: &Stop) -> MethodEnd {
+        self.run_ready(cancel, &|| ())
+    }
+
+    fn run_ready(&mut self, cancel: &Stop, ready: &dyn Fn()) -> MethodEnd {
+        let mut told = false;
+        while !cancel.is_cancelled() {
+            if !told && self.up.load(Ordering::SeqCst) {
+                ready();
+                told = true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        MethodEnd::Cancelled
+    }
+}
+
+/// A rig with a [`SlowScan`], and the switch that says that it has started.
+fn slow_rig(usable: bool) -> (PinRig, Arc<std::sync::atomic::AtomicBool>) {
+    let mut s = pin_rig(false, |_| {});
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started = Arc::clone(&up);
+    let sensor = SensorCheck::new(
+        Arc::new(|_| true),
+        Arc::new(|_| true),
+        Arc::new(move |_| {
+            let up = Arc::clone(&started);
+            Some(Box::new(SlowScan { usable, up }) as Box<dyn Method>)
+        }),
+    );
+    let presence = Arc::into_inner(std::mem::replace(
+        &mut s.rig.presence,
+        Rig::new(true).presence,
+    ));
+    s.rig.presence = Arc::new(presence.expect("the only holder").with_sensor(sensor));
+    (s, up)
+}
+
+/// Waits until the window of user 1000 would show `reader`.
+fn wait_for_reader(s: &PinRig, reader: crate::passkey::window::Reader) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while s.rig.desk.waiting(1000).map(|w| w.reader) != Some(reader) {
+        assert!(Instant::now() < until, "never {reader:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn the_window_learns_that_the_reader_is_starting() {
+    let (s, up) = slow_rig(true);
+    let (waiting, asked) = s.rig.ask(1000, "example.org", &Cancel::default());
+    wait_for_reader(&s, crate::passkey::window::Reader::Starting);
+    // It is not said to be ready before it is: a touch would be lost.
+    std::thread::sleep(Duration::from_millis(50));
+    wait_for_reader(&s, crate::passkey::window::Reader::Starting);
+    up.store(true, Ordering::SeqCst);
+    wait_for_reader(&s, crate::passkey::window::Reader::Ready);
+    the_pin_still_answers(&s, &waiting, asked);
+}
+
+#[test]
+fn without_a_usable_reader_nothing_is_announced() {
+    let (s, _up) = slow_rig(false);
+    let (waiting, asked) = s.rig.ask(1000, "example.org", &Cancel::default());
+    for _ in 0..50 {
+        let shown = s.rig.desk.waiting(1000).map(|w| w.reader);
+        assert_eq!(shown, Some(crate::passkey::window::Reader::Off));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    the_pin_still_answers(&s, &waiting, asked);
+}
+
 #[test]
 fn the_reader_stays_off_when_the_policy_forbids_it() {
     let (s, reader) = sensor_rig(false, true, &[MethodEnd::Success]);

@@ -23,7 +23,7 @@ This guide is for someone who wants to try Linux Hello on Ubuntu 24.04 or 26.04 
 | `libpam-linuxhello` | The part that `sudo`, the lock screen, SDDM and the text console ask, and the command `linuxhello-pam` that turns it on |
 | `linuxhello-passkeys` | The virtual security key that browsers see, the window that asks you to confirm a passkey, and the command `linuxhello-chrome`, [for people who use Google Chrome](#if-you-use-google-chrome) |
 | `linuxhello-greeter` | Linux Hello's own login screen, and the command `linuxhello-greetd` that turns it on |
-| `linuxhello-settings` | Linux Hello's page in KDE's System Settings. Ubuntu 26.04 only: it needs Plasma 6 |
+| `linuxhello-settings` | Linux Hello's pages in KDE's System Settings. Ubuntu 26.04 only: it needs Plasma 6 |
 | `linuxhello-setup` | A setup wizard: it opens once by itself at your next login, if you have no PIN, and leads you through the PIN, a finger and your face |
 | `linuxhello-qml` | A part that the four above share. It is installed with them |
 
@@ -31,7 +31,7 @@ This guide is for someone who wants to try Linux Hello on Ubuntu 24.04 or 26.04 
 
 - You need a TPM 2.0 (the chip that keeps your keys): `ls /dev/tpmrm0` must show it.
 - If you installed the prototype with `scripts/prototype/install.sh`, remove it first with `scripts/prototype/uninstall.sh`. Your PIN and your passkeys stay, as long as you do not add `--purge`.
-- Install the build tools and Rust as [the prototype guide](prototype.md#before-you-install) says, and `jq`, `dpkg-dev`, `qt6-base-dev`, `qt6-base-dev-tools` and `qt6-declarative-dev`. On Ubuntu 26.04 also install `libkf6kcmutils-dev` and `libkf6coreaddons-dev`, for the page in System Settings.
+- Install the build tools and Rust as [the prototype guide](prototype.md#before-you-install) says, and `jq`, `dpkg-dev`, `qt6-base-dev`, `qt6-base-dev-tools` and `qt6-declarative-dev`. On Ubuntu 26.04 also install `libkf6kcmutils-dev` and `libkf6coreaddons-dev`, for the pages in System Settings.
 
 ## Build and install
 
@@ -43,20 +43,23 @@ sudo apt install ./dist/deb/*.deb
 
 Build on the Ubuntu release you install on. The second line leaves out Linux Hello's own login screen; [below](#use-the-login-screen) is how to use it.
 
-That is all. The setup wizard opens at your next login and leads you through the PIN, a finger and your face; you can also open **Set up Linux Hello** from the application menu at once. From then on:
+At the end a box asks where to use Linux Hello: for `sudo`, the lock screen and the login screen. All are ticked. `sudo dpkg-reconfigure linuxhello-desktop` asks again. An installation without a person to ask turns all of them on.
 
-- `sudo` and the Plasma lock screen ask for your PIN. Both also take your finger, and the lock screen your face. **Your account password still works: press Enter at the PIN.**
-- The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 shows no other text. Type your PIN there. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, press Enter in the empty field, once more three seconds later if you have a finger enrolled, and then type it.
+The setup wizard opens at your next login and leads you through the PIN, a finger and your face; you can also open **Set up Linux Hello** from the application menu at once. From then on:
+
+- `sudo` and the Plasma lock screen ask for your PIN. Both also take your finger, and the lock screen your face. **Your account password still works: type the word `password`, press Enter, and then type your password.** While the PIN is locked, they ask for your password by themselves, and still take your finger, and the lock screen your face.
+- The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 has no other text there. Type your PIN in it; a message above or below it says what else it takes. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, type the word `password` and press Enter, clear the field, and type your password.
 - SDDM, the login screen of Kubuntu, takes your account password, your PIN or your finger in the one field it has. For the finger, press Enter in the empty field and then touch the reader. [What to know about SDDM](#what-to-know-about-sddm) has the details.
 - In a terminal that you open from Plasma's menu, `sudo` takes no finger while you are also signed in over the network (SSH), because Linux Hello cannot tell which of the two started it. The PIN works.
+- The setup wizard, the settings page and the passkey window have the colours of your desktop.
 - Passkeys work in your browser: [Try a passkey](prototype.md#try-a-passkey).
-- On Ubuntu 26.04 there is a page in System Settings under *System*, *Linux Hello*. There you can also see which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
+- On Ubuntu 26.04 System Settings has an entry *Linux Hello* under *System*, with a page each for the PIN, the fingerprint, the face, the passkeys and where each method works. The page *Passkeys* shows which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
 
 Keep a terminal open with `sudo -s` until you have seen `sudo -k; sudo true` work in another one.
 
 ## Turn parts on and off
 
-`linuxhello-pam status` shows where Linux Hello is on. `sudo linuxhello-pam disable sudo` turns it off for `sudo`; `unlock` is the lock screen, `sddm` the login screen SDDM and `login` the text console, and `enable` turns them on. An upgrade does not turn on again what you turned off. An upgrade from a version that did not know SDDM turns Linux Hello on there if it is on for `sudo` or the lock screen.
+`linuxhello-pam status` shows where Linux Hello is on. `sudo linuxhello-pam disable sudo` turns it off for `sudo` and `sudo -i`; `unlock` is the lock screen, `sddm` the login screen SDDM and `login` the text console, and `enable` turns them on. An upgrade does not turn on again what you turned off. An upgrade from a version of before 30 December 2026 adds `sudo -i` if Linux Hello is on for `sudo`, because the first versions left it out. If you remove Linux Hello and install it again, it asks again where to use it. An upgrade from a version that did not know SDDM turns Linux Hello on there if it is on for `sudo` or the lock screen.
 
 If you install the packages without `linuxhello-desktop`, nothing about how you sign in changes until you turn it on this way.
 
@@ -65,7 +68,7 @@ If you install the packages without `linuxhello-desktop`, nothing about how you 
 Linux Hello recognises a face with [Howdy](https://github.com/boltgolt/howdy), a separate program, and an infrared camera, the kind that laptops made for Windows Hello have. Howdy does not come with Ubuntu, and Linux Hello installs it only when you ask for it.
 
 1. Run `sudo linuxhello-face install`. It looks for an infrared camera first and stops if there is none. Then it downloads version 3.0.2 of Howdy, the one that Linux Hello was tested with, from [Howdy's releases](https://github.com/boltgolt/howdy/releases), compares the file's checksum (a number that changes when the file does) with the one it knows, and installs it. This takes several minutes, because Howdy downloads its face-recognition library and builds it on your computer.
-2. Open *Linux Hello* in System Settings, or **Set up Linux Hello**, and record your face.
+2. Open *Linux Hello*, *Face* in System Settings, or **Set up Linux Hello**, and record your face.
 
 **What you decide with it.** Howdy is another project's program. While it installs, its scripts run as root and download more, such as the library dlib, and Linux Hello checks only Howdy's own file, not those downloads. If you do not want that, leave the command out: the PIN and the finger work without Howdy.
 
@@ -79,6 +82,15 @@ Linux Hello does the rest. It chooses the infrared camera, unless Howdy's settin
 
 `linuxhello-face status` shows what is there and what is missing. `sudo linuxhello-face disable` switches the face off, and it stays off until `enable`.
 
+**The face for `sudo`** is off, and a person cannot turn it on for themselves: their own settings only make the rules stricter. An administrator can, with a file such as `/etc/linuxhello/policy.d/50-sudo-face.toml` that holds:
+
+```toml
+[context.sudo]
+methods = ["pin", "fingerprint", "face"]
+```
+
+Delete the file to undo it. Whoever holds a picture of you in front of the camera may then become root; the next paragraph says why.
+
 **What a face is worth.** Howdy does not check that it sees a living person. An infrared camera should be harder to fool with a photograph than an ordinary one, but nobody has tested that for Linux Hello. A passkey therefore never accepts a face alone.
 
 ## If you use Google Chrome
@@ -87,13 +99,13 @@ A passkey is a key that signs you in to a website instead of a password. Linux H
 
 When you are signed in to Chrome with a Google account and a website offers you a passkey, both ask at the same time: Chrome's window says that the passkey will be saved to Google Password Manager, and Linux Hello's window asks for your finger or PIN. It is then easy to end up with two passkeys for one account. If you cancel Chrome's window, Linux Hello can be left with a passkey that the website does not know and that never signs you in.
 
-To have only Linux Hello ask, run this and restart Chrome:
+If Google Chrome is installed, the installation of `linuxhello-desktop` asks whether only Linux Hello should save new passkeys. The answer is no unless you choose yes. To change it later, run this and restart Chrome:
 
 ```sh
 sudo linuxhello-chrome enable
 ```
 
-It sets one of Chrome's policies, the settings that Chrome takes from the administrator of a computer. The policy is called `PasswordManagerPasskeysEnabled`, and the file is `/etc/opt/chrome/policies/managed/linuxhello-passkeys.json`. Nothing sets it unless you run the command.
+It sets one of Chrome's policies, the settings that Chrome takes from the administrator of a computer. The policy is called `PasswordManagerPasskeysEnabled`, and the file is `/etc/opt/chrome/policies/managed/linuxhello-passkeys.json`. Nothing sets it unless you said yes or run the command.
 
 **What changes with it:**
 
@@ -110,6 +122,10 @@ It sets one of Chrome's policies, the settings that Chrome takes from the admini
 SDDM has one field and never shows what Linux Hello asks or answers. Linux Hello therefore first tries what you typed as your account password, and only then as your PIN.
 
 - **Your account password always works,** also when you have forgotten the PIN or it is locked.
+- **The PIN is locked. What now?** After five wrong PINs Linux Hello takes no PIN for 3 minutes, then for 5, 10 and 15, and longer after that. Nothing is lost, and it also happens when somebody else types wrong PINs.
+  - Your finger, your face and your account password work meanwhile. The lock screen and `sudo` ask for the password by themselves.
+  - To use the PIN at once, open *Linux Hello*, *PIN* in System Settings and press **Unlock the PIN now**. It asks for your account password and deletes nothing. It works once, until you have used the right PIN: the account password must not give somebody endless guesses at your PIN. This page exists on Ubuntu 26.04 only.
+  - Do not use **I forgot my PIN** for this. It deletes your passkeys.
 - **SDDM only ever says "Login Failed",** whatever the reason. A mistyped account password also counts as a wrong PIN; after several of them the PIN is locked for a while. The password still works then.
 - **After a sign-in with the PIN or a finger, KDE Wallet stays closed.** It opens with your account password, which nobody typed, so it asks for it when a program first needs the wallet.
 - An account that does not come from this computer's own user list, such as one from a company directory, signs in with its password only.
@@ -127,7 +143,7 @@ sudo linuxhello-greetd switch
 
 Nothing changes until you restart the computer.
 
-**Know another way in before you restart.** If the login screen does not work, press Ctrl+Alt+F3 for a text console and type your user name. It asks for your PIN; press Enter without one, and it asks for your account password. From there, or whenever you want your old login screen back:
+**Know another way in before you restart.** If the login screen does not work, press Ctrl+Alt+F3 for a text console and type your user name. It asks for your PIN; type the word `password` instead, and it asks for your account password. From there, or whenever you want your old login screen back:
 
 ```sh
 sudo linuxhello-greetd disable

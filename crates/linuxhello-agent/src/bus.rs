@@ -23,7 +23,7 @@
 use futures_lite::StreamExt;
 use linuxhello_dbus::{
     ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, AGENT_BUS_NAME, AGENT_INTERFACE,
-    AGENT_OBJECT_PATH, CAPABILITIES, INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
+    AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -39,7 +39,7 @@ use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
 use zbus::{connection, interface, Connection};
 
-use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName, PinStart};
+use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName, PinStart, ResetStart};
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::{CredentialIndex, IndexError};
 use crate::methods::face::FaceHelper;
@@ -49,10 +49,11 @@ use crate::methods::pin::enrol::{
 };
 use crate::methods::pin::{KeyProbe, PinInbox, PinVerifier};
 use crate::orchestrator::{Method, Orchestrator, Reporter};
-use crate::passkey::window::{pin_target, Desk, Waiting};
+use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
 use crate::passkey::NoGesture;
 use crate::passkeylist::{Listed, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
+use crate::pinlock::EarlyEnd;
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::schema::parse_layer;
 use crate::policy::user_store::{UserPolicyStore, MAX_POLICY_BYTES};
@@ -69,7 +70,7 @@ pub mod systemd;
 
 use credentials::{CallerCache, Credentials};
 use logind::{needs_local_seat, Locality, SessionProbe};
-use polkit::{Answer, Polkit, RESET_ACTION};
+use polkit::{Answer, Polkit, END_PIN_LOCK_ACTION, RESET_ACTION};
 
 /// How long an authentication may take before it fails with `timeout`.
 const AUTH_DEADLINE: Duration = Duration::from_secs(60);
@@ -830,6 +831,36 @@ pub async fn serve_with_extras(
     watch_departures(&connection, callers).await?;
     apply_updates(&connection, receiver)?;
     Ok(connection)
+}
+
+/// Whether the person confirmed `action` with the account password, asked by polkit about the connection `sender`; root
+/// needs no polkit. Otherwise how the job ends: `cancelled` for a closed dialog or prompt, `failure` for a wrong
+/// password and without polkit.
+fn confirmed(
+    polkit: Option<&Polkit>,
+    start: &ResetStart,
+    sender: &str,
+    action: &str,
+) -> Result<(), Outcome> {
+    let fail = |reason| Outcome {
+        reason,
+        ..Outcome::new(PromptResult::Failure)
+    };
+    if start.needs_polkit {
+        let answer = polkit.map_or(Answer::Unavailable, |polkit| {
+            futures_lite::future::block_on(polkit.check(sender, action))
+        });
+        match answer {
+            Answer::Yes => {}
+            Answer::Dismissed => return Err(Outcome::new(PromptResult::Cancelled)),
+            Answer::No => return Err(fail(PromptReason::NotRecognised)),
+            Answer::Unavailable => return Err(fail(PromptReason::None)),
+        }
+    }
+    if start.stop.is_cancelled() {
+        return Err(Outcome::new(PromptResult::Cancelled));
+    }
+    Ok(())
 }
 
 /// Applies the orchestrator's reports to the state store, one at a time, and sends the signals
@@ -1710,39 +1741,21 @@ impl AgentService {
         let index = self.credential_index.clone();
         std::thread::spawn(move || {
             let ran = catch_unwind(AssertUnwindSafe(|| {
-                let fail = |reason| Outcome {
-                    reason,
-                    ..Outcome::new(PromptResult::Failure)
-                };
-                if start.needs_polkit {
-                    let answer = match &polkit {
-                        Some(polkit) => {
-                            futures_lite::future::block_on(polkit.check(&sender, RESET_ACTION))
-                        }
-                        None => Answer::Unavailable,
-                    };
-                    match answer {
-                        Answer::Yes => {}
-                        Answer::Dismissed => return Outcome::new(PromptResult::Cancelled),
-                        Answer::No => return fail(PromptReason::NotRecognised),
-                        Answer::Unavailable => return fail(PromptReason::None),
-                    }
-                }
-                if start.stop.is_cancelled() {
-                    return Outcome::new(PromptResult::Cancelled);
+                if let Err(outcome) = confirmed(polkit.as_ref(), &start, &sender, RESET_ACTION) {
+                    return outcome;
                 }
                 // The passkeys first (ADR-0027, point 5, step 1): the index holds the only copy
                 // of their wrapped keys. The PIN is kept when that fails, so that a second reset
                 // starts from the same place.
                 if index.is_some_and(|index| index.delete(start.subject).is_err()) {
-                    return fail(PromptReason::None);
+                    return Outcome::new(PromptResult::Failure);
                 }
                 if pin_change.enrolment.forget(start.subject).is_err() {
-                    return fail(PromptReason::None);
+                    return Outcome::new(PromptResult::Failure);
                 }
                 match lock.record_pin_success(start.subject) {
                     Ok(()) => Outcome::new(PromptResult::Success),
-                    Err(_) => fail(PromptReason::None),
+                    Err(_) => Outcome::new(PromptResult::Failure),
                 }
             }));
             let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
@@ -1756,24 +1769,84 @@ impl AgentService {
         Ok(())
     }
 
-    /// Deletes one of the caller's fingers; a finger that is not enrolled changes nothing. No PIN
-    /// is needed: removing a way in lets nobody in (ADR-0027, point 2).
+    /// Starts ending the caller's PIN lock before its time (ADR-0027, amendment of 2026-12-27, second part; #792) on a
+    /// prompt the caller opened: polkit asks the person for the account password (action
+    /// `io.github.LinuxHello.end-pin-lock`), root needs no polkit. It is as if the time had run out, once until the
+    /// next right PIN. Returns at once; the end is the `Result` signal. `InvalidArgument` when the PIN is not locked
+    /// and `LimitReached` when it was ended early before; then nobody is asked for a password.
+    async fn end_pin_lock(
+        &self,
+        prompt_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let (Some(lock), Some(updates)) = (self.lock.clone(), self.updates.clone()) else {
+            return Err(to_bus(ApiError::Unavailable));
+        };
+        let sender = header
+            .sender()
+            .ok_or_else(|| to_bus(ApiError::Denied))?
+            .as_str()
+            .to_string();
+        let start = self
+            .api()
+            .begin_end_pin_lock(caller, prompt_id)
+            .map_err(to_bus)?;
+        let polkit = self.polkit.clone();
+        std::thread::spawn(move || {
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                if let Err(outcome) =
+                    confirmed(polkit.as_ref(), &start, &sender, END_PIN_LOCK_ACTION)
+                {
+                    return outcome;
+                }
+                // Asked again: another prompt may have used it up while this one waited for the password.
+                let now = wall_clock_seconds();
+                Outcome::new(
+                    match lock.end_early(start.subject, now, start.needs_polkit) {
+                        Ok(EarlyEnd::Possible | EarlyEnd::NotLocked) => PromptResult::Success,
+                        Ok(EarlyEnd::UsedUp) | Err(_) => PromptResult::Failure,
+                    },
+                )
+            }));
+            let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
+            let _ = updates.send(AgentUpdate {
+                uid: start.opener_uid,
+                prompt: start.prompt,
+                generation: start.generation,
+                update: Update::Result(outcome),
+            });
+        });
+        Ok(())
+    }
+
+    /// Starts deleting one of the caller's fingers on a prompt the caller opened for itself: the Agent first
+    /// waits for the caller's PIN on the PIN socket and checks it, counted like any other, so that nobody at an
+    /// unlocked computer removes the owner's fingers through the Agent (ADR-0027, amendment of 2026-12-27; #787,
+    /// `deleting_a_finger_asks_for_the_pin_first`). A finger that is not enrolled changes nothing. Returns at once;
+    /// the end is `Result`. Without a PIN set it is `InvalidArgument`.
     async fn delete_fingerprint(
         &self,
+        prompt_id: &str,
         finger: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(), AgentError> {
-        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        self.tick(connection).await;
         if !FINGERS.contains(&finger) {
             return Err(to_bus(ApiError::InvalidArgument));
         }
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (fingerprints, username) = self.fingerprints_of(&caller)?;
-        fingerprints
-            .fprintd
-            .delete(&username, finger)
-            .await
-            .map_err(|_| to_bus(ApiError::Unavailable))
+        let finger = finger.to_string();
+        self.start_after_pin(caller, prompt_id, Action::FingerDeletion, move |start| {
+            // Who closed the page after typing the PIN has changed their mind.
+            !start.stop.is_cancelled()
+                && futures_lite::future::block_on(fingerprints.fprintd.delete(&username, &finger))
+                    .is_ok()
+        })
     }
 
     /// Returns whether the caller has at least one face model; only ever the caller's own
@@ -1792,21 +1865,23 @@ impl AgentService {
             .map_err(|_| to_bus(ApiError::Unavailable))
     }
 
-    /// Deletes every face model of the caller; a caller without one changes nothing. No PIN is
-    /// needed: removing a way in lets nobody in (ADR-0027, point 3,
-    /// `a_caller_deletes_only_its_own_face`).
+    /// Starts deleting every face model of the caller on a prompt the caller opened for itself, after the caller's
+    /// PIN as for [`Self::delete_fingerprint`] (`deleting_the_face_asks_for_the_pin_first`,
+    /// `a_caller_deletes_only_its_own_face`). A caller without a model changes nothing. Returns at once; the end is
+    /// `Result`.
     async fn delete_face(
         &self,
+        prompt_id: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(), AgentError> {
+        self.tick(connection).await;
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (faces, username) = self.faces_of(&caller)?;
-        faces
-            .helper
-            .clear(&username)
-            .await
-            .map_err(|_| to_bus(ApiError::Unavailable))
+        self.start_after_pin(caller, prompt_id, Action::FaceDeletion, move |start| {
+            !start.stop.is_cancelled()
+                && futures_lite::future::block_on(faces.helper.clear(&username)).is_ok()
+        })
     }
 
     /// Starts one recognition attempt for the caller's own face on a prompt the caller opened for
@@ -2119,7 +2194,8 @@ impl AgentService {
     }
 
     /// Tells the prompt window which methods can answer request `request` now, by their names on the
-    /// bus: none before the account is picked, `fingerprint` only while the reader runs for it, and `pin` when it takes a PIN. Only the
+    /// bus: none before the account is picked, `fingerprint` only while the reader waits for a finger, `fingerprint-starting` while it is
+    /// being started, and `pin` when it takes a PIN. Only the
     /// window the Agent started for that request gets an answer
     /// (`the_window_learns_whether_the_reader_runs`).
     async fn get_passkey_methods(
@@ -2133,17 +2209,14 @@ impl AgentService {
             if waiting.request != request {
                 return Err(ApiError::Denied);
             }
-            Ok([
-                (waiting.scanning, AuthMethod::Fingerprint),
-                (
-                    waiting.takes_pin && waiting.takes_gesture(),
-                    AuthMethod::Pin,
-                ),
-            ]
-            .into_iter()
-            .filter(|(usable, _)| *usable)
-            .map(|(_, method)| method.as_wire().to_string())
-            .collect())
+            let reader = match waiting.reader {
+                Reader::Off => None,
+                Reader::Starting => Some(FINGERPRINT_STARTING),
+                Reader::Ready => Some(AuthMethod::Fingerprint.as_wire()),
+            };
+            let pin =
+                (waiting.takes_pin && waiting.takes_gesture()).then_some(AuthMethod::Pin.as_wire());
+            Ok(reader.into_iter().chain(pin).map(String::from).collect())
         });
         self.api().audited(&caller, methods).map_err(to_bus)
     }
