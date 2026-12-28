@@ -40,6 +40,8 @@ const PAM_TTY: c_int = 3;
 const PAM_RHOST: c_int = 4;
 /// The item `PAM_CONV`.
 const PAM_CONV: c_int = 5;
+/// The item `PAM_AUTHTOK`: the password a module gives to the modules after it.
+const PAM_AUTHTOK: c_int = 6;
 /// The item `PAM_XDISPLAY`.
 const PAM_XDISPLAY: c_int = 11;
 /// The message style of a question asked without echo.
@@ -92,6 +94,8 @@ extern "C" {
     fn pam_get_user(pamh: *mut c_void, user: *mut *const c_char, prompt: *const c_char) -> c_int;
     /// `pam_get_item`: one of the handle's items.
     fn pam_get_item(pamh: *const c_void, item_type: c_int, item: *mut *const c_void) -> c_int;
+    /// `pam_set_item`: sets one of the handle's items to a copy of the value.
+    fn pam_set_item(pamh: *mut c_void, item_type: c_int, item: *const c_void) -> c_int;
 }
 
 /// The text of a string item of `pamh`, empty when it is not set or not UTF-8.
@@ -134,6 +138,8 @@ fn uid_of(name: &CStr) -> Option<u32> {
 
 /// The application's conversation function, as PAM gave it.
 struct PamConversation {
+    /// PAM's handle.
+    pamh: *mut c_void,
     /// The function; `None` when the application gave none (then nothing can be asked).
     conv: Option<ConvFn>,
     /// The application's data.
@@ -193,6 +199,19 @@ impl Conversation for PamConversation {
         std::str::from_utf8(&bytes)
             .ok()
             .map(|text| Zeroizing::new(text.to_string()))
+    }
+
+    fn password(&mut self, text: &str) {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(text.len() + 1));
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.push(0);
+        let Ok(text) = CStr::from_bytes_with_nul(&bytes) else {
+            return;
+        };
+        // When it fails the next module asks for the password itself.
+        // SAFETY: `pamh` is PAM's handle; the text is NUL-terminated and PAM keeps a copy of its own,
+        // which it wipes at the end of the authentication.
+        let _ = unsafe { pam_set_item(self.pamh, PAM_AUTHTOK, text.as_ptr().cast::<c_void>()) };
     }
 
     fn info(&mut self, text: &str) {
@@ -266,6 +285,7 @@ unsafe fn authenticate(
         _ => (None, ptr::null_mut()),
     };
     let mut conversation = PamConversation {
+        pamh,
         conv: function,
         appdata,
         speak: client::speaks(flags & PAM_SILENT != 0, context.as_deref()),

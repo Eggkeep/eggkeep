@@ -12,6 +12,7 @@ fn pam_never_succeeds_when_agent_is_unreachable() {
 
     struct Nobody;
     impl Conversation for Nobody {
+        fn password(&mut self, _: &str) {}
         fn secret(&mut self, _: &str) -> Option<Zeroizing<String>> {
             Some(Zeroizing::new("1234".into()))
         }

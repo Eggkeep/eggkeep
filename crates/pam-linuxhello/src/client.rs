@@ -117,6 +117,8 @@ pub trait Conversation {
     /// Asks `question` without echo; `None` when the application gives no answer (it was
     /// cancelled, or it cannot ask).
     fn secret(&mut self, question: &str) -> Option<Zeroizing<String>>;
+    /// Gives `text` to the modules after this one as the account password.
+    fn password(&mut self, text: &str);
     /// Shows `text` as information.
     fn info(&mut self, text: &str);
     /// Shows `text` as an error.
@@ -563,10 +565,10 @@ pub fn run(
             conversation.info(UNAVAILABLE_LINE);
             return Code::Unavailable;
         }
-        if tell(agent, conversation, &prompt, context, &mut told) {
-            // (`a_locked_pin_leads_to_the_password_with_an_empty_field_at_the_lock_screen`, #805).
-            let _ = agent.call("ClosePrompt", &[Arg::Str(&prompt)]);
-            return Code::Unavailable;
+        let locked = tell(agent, conversation, &prompt, context, &mut told);
+        if locked.is_some() && matches!(answer, Some(Answer::Pin(_))) {
+            // Typed as a PIN for an earlier attempt: of no use now, and never tried as a password.
+            answer = None;
         }
         let attempt = Attempt {
             agent: &mut *agent,
@@ -577,6 +579,7 @@ pub fn run(
             limits,
             end: start + limits.total,
             came: VecDeque::new(),
+            locked,
         };
         let ended = attempt
             .steps(context, answer.take())
@@ -607,8 +610,9 @@ pub fn run(
 const MAX_CONDITIONS: usize = 8;
 
 /// Shows the Agent's conditions for the prompt's user as PAM messages, an error for `severe` and
-/// a text otherwise, each code once (`told` holds those already shown). A call that fails is
-/// ignored: the status never changes the answer and never asks anything
+/// a text otherwise, each code once (`told` holds those already shown). A locked PIN is not shown but
+/// returned, as its sentence: what the person can do instead depends on the methods that run. A call
+/// that fails is ignored: the status never changes the answer and never asks anything
 /// (`the_conditions_are_shown_as_pam_messages`, `a_failed_status_call_changes_nothing`).
 fn tell(
     agent: &mut dyn Agent,
@@ -616,18 +620,15 @@ fn tell(
     prompt: &str,
     context: &str,
     told: &mut Vec<String>,
-) -> bool {
-    let Ok(conditions) = agent.conditions(prompt, context) else {
-        return false;
-    };
-    let mut pin_locked = false;
+) -> Option<String> {
+    let conditions = agent.conditions(prompt, context).ok()?;
+    let mut pin_locked = None;
     for (code, severity, sentence) in conditions {
         if told.len() >= MAX_CONDITIONS {
             return pin_locked;
         }
         if code == PIN_LOCKED {
-            pin_locked = true;
-            conversation.info(&format!("{sentence} Use your account password."));
+            pin_locked = Some(sentence);
             continue;
         }
         if told.contains(&code) {
@@ -664,6 +665,32 @@ fn question(methods: &[String], empty: bool) -> &'static str {
             "PIN (or look at the camera and press Enter). To use your password, type \"password\": "
         },
         (false, false) => "PIN (to use your password, type \"password\"): ",
+    }
+}
+
+/// The question while the PIN is locked and `methods` can still sign the person in. What is typed is
+/// the account password (`a_locked_pin_still_takes_a_finger_and_what_is_typed_is_the_password`, #825).
+fn locked_question(methods: &[String]) -> &'static str {
+    let finger = methods.iter().any(|m| m == "fingerprint");
+    let face = methods.iter().any(|m| m == "face");
+    match (finger, face) {
+        (true, true) => {
+            "Account password (or use the fingerprint sensor or the camera, then press Enter): "
+        }
+        (true, false) => "Account password (or touch the fingerprint sensor and press Enter): ",
+        _ => "Account password (or look at the camera and press Enter): ",
+    }
+}
+
+/// What a person can do while the PIN is locked and `methods` run, after the sentence that says so.
+fn locked_line(methods: &[String]) -> &'static str {
+    let finger = methods.iter().any(|m| m == "fingerprint");
+    let face = methods.iter().any(|m| m == "face");
+    match (finger, face) {
+        (true, true) => "Type your account password, or use the fingerprint sensor or the camera, and press Enter.",
+        (true, false) => "Type your account password, or touch the fingerprint sensor, and press Enter.",
+        (false, true) => "Type your account password, or look at the camera, and press Enter.",
+        (false, false) => "Use your account password.",
     }
 }
 
@@ -740,6 +767,8 @@ struct Attempt<'a> {
     end: Instant,
     /// What the Agent said while a question was open, not looked at yet.
     came: VecDeque<Signal>,
+    /// The sentence that says the PIN is locked, when it is: then no PIN is asked for or sent.
+    locked: Option<String>,
 }
 
 impl Attempt<'_> {
@@ -800,7 +829,12 @@ impl Attempt<'_> {
     /// `empty` earlier ones) does not: it means the password (#758; ADR-0023, amendment of 2026-12-26,
     /// second part).
     fn ask(&mut self, methods: &[String], empty: u32) -> Result<Asked, Fault> {
-        let Some(pin) = self.conversation.secret(question(methods, empty > 0)) else {
+        let asked = if self.locked.is_some() {
+            locked_question(methods)
+        } else {
+            question(methods, empty > 0)
+        };
+        let Some(pin) = self.conversation.secret(asked) else {
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
         };
         // Never sent and never counted as a PIN
@@ -810,6 +844,9 @@ impl Attempt<'_> {
                 self.conversation.info(CLEAR_FIELD_LINE);
             }
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
+        }
+        if self.locked.is_some() && !pin.is_empty() {
+            return Ok(self.hand_over(&pin));
         }
         let ended = self.catch_up()?;
         if pin.is_empty() {
@@ -828,6 +865,27 @@ impl Attempt<'_> {
             return Ok(Asked::NoUse);
         }
         self.send(&pin)
+    }
+
+    /// Gives what was typed while the PIN is locked to the next module as the account password. The
+    /// Agent never sees it. A finger that matched meanwhile signs the person in instead.
+    fn hand_over(&mut self, typed: &str) -> Asked {
+        if matches!(self.catch_up(), Ok(false))
+            && matches!(self.came.back(), Some(Signal::Result(result, ..)) if result == "success")
+        {
+            return Asked::NoUse;
+        }
+        self.conversation.password(typed);
+        Asked::Over(Ended::With(Code::Unavailable))
+    }
+
+    /// Says that the PIN is locked and what is left, and leaves the rest to the password.
+    fn only_the_password(&mut self) -> Ended {
+        if let Some(sentence) = &self.locked {
+            self.conversation
+                .info(&format!("{sentence} {}", locked_line(&[])));
+        }
+        Ended::With(Code::Unavailable)
     }
 
     /// Sends `pin` to the Agent. It is called at most once for a PIN, and never again after a failure:
@@ -925,7 +983,7 @@ impl Attempt<'_> {
                 // unsatisfiable context): not a refusal of the person, so the password
                 // (`no_method_that_can_run_is_unavailable_not_denied`).
                 Signal::Result(result, _, _) if answered.is_none() && result != "success" => {
-                    return Ok(Ended::With(Code::Unavailable))
+                    return Ok(self.only_the_password())
                 }
                 Signal::Result(result, reason, _)
                     if pin_refused && result == "failure" && reason == "timeout" =>
@@ -978,8 +1036,19 @@ impl Attempt<'_> {
                     if methods.is_empty() || answered.as_ref() == Some(&methods) {
                         continue;
                     }
+                    let first = answered.is_none();
                     answered = Some(methods.clone());
                     let other = methods.iter().any(|m| m == "fingerprint" || m == "face");
+                    if let Some(sentence) = self.locked.clone() {
+                        // No PIN is of use, and nothing else can sign the person in (any more).
+                        if !other {
+                            return Ok(self.only_the_password());
+                        }
+                        if first && empty == 0 && answer.is_none() {
+                            self.conversation
+                                .info(&format!("{sentence} {}", locked_line(&methods)));
+                        }
+                    }
                     if empty > 0 && pin_runs && other && !pin_sent && answer.is_none() {
                         // The person pressed Enter and the camera or the reader has given up meanwhile, while
                         // the other one goes on. That is no reason for another question: it would take
@@ -1003,7 +1072,7 @@ impl Attempt<'_> {
                             Some(Answer::Pin(pin)) => self.send(&pin)?,
                             Some(Answer::Empty) => Asked::Empty,
                             None => {
-                                if context == LOCK_SCREEN && empty == 0 {
+                                if context == LOCK_SCREEN && empty == 0 && self.locked.is_none() {
                                     self.conversation.info(lock_screen_line(&methods));
                                 }
                                 self.ask(&methods, empty)?
