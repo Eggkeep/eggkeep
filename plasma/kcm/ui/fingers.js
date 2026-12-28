@@ -89,6 +89,7 @@ function resultText(fingerResult) {
     case "failure: device-gone": return "The fingerprint sensor went away. Nothing was recorded.";
     case "locked-out": case "failure: locked-out": return "The PIN is locked after too many wrong tries. Try again later.";
     case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the fingerprint sensor. Nothing was changed.";
+    case "failure: ": case "failure": return "The fingerprint reader could not do that. Try again; if it stays so, restart the computer.";
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
     default: return "That did not work (" + fingerResult + ").";
     }
