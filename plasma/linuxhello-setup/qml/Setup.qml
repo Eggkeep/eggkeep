@@ -29,7 +29,7 @@ Rectangle {
     readonly property var hasPin: Pin.isSet(settings.pinJson)
     readonly property var fingers: Fingers.enrolled(settings.fingersJson)
     readonly property var face: Face.hasFace(settings.faceJson)
-    readonly property bool busy: settings.pinResult === "running" || settings.pinResult === "testing" || Fingers.busy(settings.fingerResult) || Face.busy(settings.faceResult)
+    readonly property bool busy: settings.pinResult === "running" || settings.pinResult === "testing" || Fingers.busy(settings.fingerResult) || Face.busy(settings.faceResult) || countdown.counting
     readonly property bool mayGoOn: Steps.mayGoOn(step, hasPin, busy)
 
     readonly property string heading: ({
@@ -108,7 +108,7 @@ Rectangle {
         var pin = provenPin || facePin.text;
         if (busy || pin === "") return;
         faceTested = false;
-        settings.enrolFace(pin);
+        countdown.start(pin);
         facePin.text = "";
     }
     // The last face action was the test, so a miss is not called a wrong PIN.
@@ -393,7 +393,13 @@ Rectangle {
                     Push { id: faceButton; objectName: "record-face"; text: setup.face ? "Add a picture" : "Record"; main: true; enabled: !setup.busy && (setup.provenPin !== "" || facePin.text !== ""); onClicked: setup.recordFace() }
                     Push { objectName: "test-face"; text: "Test"; visible: setup.face === true; enabled: !setup.busy; onClicked: { setup.faceTested = true; setup.settings.testFace(); } }
                 }
-                Words { objectName: "face-said"; font.bold: true; text: setup.faceTested ? Face.resultText(setup.settings.faceResult) : Face.recordingResultText(setup.settings.faceResult) }
+                Words { visible: !countdown.counting; text: setup.busy ? "" : Face.pictureHint(setup.face === true) }
+                Row {
+                    spacing: 20; visible: countdown.counting
+                    Countdown { id: countdown; objectName: "countdown"; color: setup.colours.text; onReady: pin => setup.settings.enrolFace(pin) }
+                    Words { width: 300; anchors.verticalCenter: parent.verticalCenter; font.bold: true; text: "Get ready and look at the camera." }
+                }
+                Words { objectName: "face-said"; font.bold: true; text: countdown.counting ? "" : setup.faceTested ? Face.resultText(setup.settings.faceResult) : Face.recordingResultText(setup.settings.faceResult) }
             }
 
             Column { // done

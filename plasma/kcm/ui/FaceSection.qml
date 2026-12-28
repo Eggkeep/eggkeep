@@ -14,7 +14,7 @@ ColumnLayout {
     required property var settings
     readonly property var hasFace: Face.hasFace(settings.faceJson)
     readonly property bool unavailable: Face.unavailable(settings.faceJson)
-    readonly property bool busy: Face.busy(settings.faceResult)
+    readonly property bool busy: Face.busy(settings.faceResult) || countdown.counting
     // What the person pressed a button for and still has to type the PIN for: "record", "delete" or nothing.
     property string asked: ""
     // What ran last, "record", "delete" or "test", for the words about a wrong PIN.
@@ -26,6 +26,17 @@ ColumnLayout {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         text: section.unavailable ? Face.unavailableText() : Face.stateText(section.settings.faceJson)
+    }
+    RowLayout {
+        visible: countdown.counting
+        spacing: Kirigami.Units.gridUnit
+        Countdown {
+            id: countdown
+            objectName: "countdown"
+            color: Kirigami.Theme.textColor
+            onReady: pin => section.settings.enrolFace(pin)
+        }
+        QQC2.Label { text: "Get ready and look at the camera."; font.bold: true }
     }
     RowLayout {
         visible: !section.unavailable && section.asked === ""
@@ -50,7 +61,7 @@ ColumnLayout {
         }
         Feedback {
             objectName: "face-feedback"
-            result: section.settings.faceResult
+            result: countdown.counting ? "" : section.settings.faceResult
             text: section.last === "delete" ? Face.deletingText(section.settings.faceResult) : section.last === "record" ? Face.recordingResultText(section.settings.faceResult)
                 : Face.resultText(section.settings.faceResult)
             // After a wrong PIN the person can type it again at once.
@@ -59,8 +70,8 @@ ColumnLayout {
         QQC2.Button {
             objectName: "cancel-face"
             text: "Cancel"
-            visible: section.settings.faceResult === "recording" || section.settings.faceResult === "testing"
-            onClicked: section.settings.cancel()
+            visible: countdown.counting || section.settings.faceResult === "recording" || section.settings.faceResult === "testing"
+            onClicked: { if (countdown.counting) countdown.stop(); else section.settings.cancel(); }
         }
     }
     AskPin {
@@ -71,7 +82,7 @@ ColumnLayout {
         onConfirmed: pin => {
             section.last = section.asked;
             section.asked = "";
-            if (section.last === "delete") section.settings.deleteFace(pin); else section.settings.enrolFace(pin);
+            if (section.last === "delete") section.settings.deleteFace(pin); else countdown.start(pin);
         }
         onCancelled: section.asked = ""
     }

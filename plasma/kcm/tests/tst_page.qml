@@ -157,7 +157,9 @@ TestCase {
             compare(findChild(page, "hint").text.indexOf("glasses") > 0, way[0] === "record-face");
             verify(findChild(page, "ask-pin").visible && !findChild(page, way[0]).visible);
             findChild(page, "asked-pin").text = "246810";
+            findChild(page, "countdown").second = 1;
             findChild(page, "confirm").clicked();
+            tryVerify(function () { return page.settings.calls.length === 1; });
             compare(page.settings.calls, [way[1]]);
             compare(findChild(page, "asked-pin").text, "");
             verify(!findChild(page, "ask-pin").visible);
@@ -183,5 +185,21 @@ TestCase {
         page.settings.fingerResult = "failure: not-recognised";
         findChild(page, "finger-feedback").acknowledged();
         verify(findChild(page, "ask-pin").visible, "a wrong PIN can be typed again");
+    }
+
+    function test_the_countdown_before_a_picture_can_be_cancelled() {
+        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var countdown = findChild(page, "countdown");
+        countdown.second = 50;
+        findChild(page, "record-face").clicked();
+        findChild(page, "asked-pin").text = "246810";
+        findChild(page, "confirm").clicked();
+        compare(countdown.text, "3");
+        verify(countdown.visible && findChild(page, "cancel-face").visible);
+        findChild(page, "cancel-face").clicked();
+        verify(!countdown.counting && countdown.pin === "");
+        wait(250);
+        compare(page.settings.calls, [], "no picture was taken");
+        verify(findChild(page, "record-face").visible);
     }
 }

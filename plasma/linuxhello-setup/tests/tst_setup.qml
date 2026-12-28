@@ -43,6 +43,13 @@ TestCase {
         if (step) setup.step = step;
         return setup;
     }
+    // Records the face and lets the countdown run out.
+    function picture(setup) {
+        var countdown = part(setup, "countdown");
+        countdown.second = 1;
+        setup.recordFace();
+        tryVerify(function () { return !countdown.counting; });
+    }
     function part(setup, name) { var found = findChild(setup, name); verify(found, name); return found; }
     function type(text) { for (var c of text) keyClick(c); }
 
@@ -248,7 +255,9 @@ TestCase {
         setup.settings.fingerResult = "recorded"; setup.settings.fingersJson = '["right-index-finger"]';
         setup.goOn();
         compare(setup.step, "face");
+        part(setup, "countdown").second = 1;
         type("246810"); keyClick(Qt.Key_Return);
+        tryVerify(function () { return setup.settings.calls.length === 4; });
         compare(setup.settings.calls[3], "enrolFace 246810", "after the first finger the PIN is typed again");
     }
 
@@ -281,7 +290,7 @@ TestCase {
         compare(part(setup, "finger-pin").text, "");
         setup.settings.fingerResult = "recorded";
         setup.step = "face";
-        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        part(setup, "face-pin").text = "246810"; picture(setup);
         compare(part(setup, "face-pin").text, "");
         for (var name of ["new-pin", "again", "finger-pin", "face-pin"])
             compare(part(setup, name).echoMode, TextInput.Password, name);
@@ -320,7 +329,7 @@ TestCase {
 
     function test_a_wrong_pin_and_a_face_that_does_not_match_are_told_apart() {
         var setup = show({ pinJson: '{"set":true}', faceJson: '{"has":true}' }, "face");
-        part(setup, "face-pin").text = "999999"; setup.recordFace();
+        part(setup, "face-pin").text = "999999"; picture(setup);
         setup.settings.faceResult = "failure: not-recognised";
         compare(part(setup, "face-said").text, "The PIN is not right. No face was recorded.");
         part(setup, "test-face").clicked();
@@ -402,5 +411,28 @@ TestCase {
         verify(run.window.visible);
         compare(run.ends, []);
         run.window.destroy();
+    }
+
+    function test_three_seconds_to_get_ready_before_the_camera_starts() {
+        var setup = show({ pinJson: '{"set":true}', faceJson: '{"has":false}' }, "face");
+        var countdown = part(setup, "countdown");
+        countdown.second = 200;
+        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        compare(countdown.text, "3");
+        compare(setup.settings.calls, [], "the camera waits");
+        verify(setup.busy, "and nothing else starts meanwhile");
+        tryCompare(countdown, "text", "2");
+        tryCompare(countdown, "text", "1");
+        tryVerify(function () { return setup.settings.calls.length === 1; });
+        compare(setup.settings.calls, ["enrolFace 246810"]);
+        compare(countdown.pin, "", "the PIN is not kept");
+        // Leaving the step ends it.
+        setup.settings.faceResult = "failure: no-face";
+        setup.settings.calls = [];
+        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        setup.step = "pin";
+        compare(countdown.pin, "");
+        wait(700);
+        compare(setup.settings.calls, []);
     }
 }
