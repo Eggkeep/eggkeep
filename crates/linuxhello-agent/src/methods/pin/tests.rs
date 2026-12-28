@@ -675,3 +675,17 @@ fn a_provider_that_does_not_answer_is_not_a_held_back_pin() {
     let mut s = setup(true);
     assert_eq!(attempt(&mut s, b"1234"), MethodEnd::Unavailable);
 }
+
+#[test]
+fn the_verifier_of_the_running_agent_passes_on_how_long_a_pin_is_held_back() {
+    // The Agent wraps its verifier in a `KeyAwareVerifier`; an answer that stops there would leave
+    // the person with a failure without a reason (P-36, #835).
+    let inner = Arc::new(Scripted {
+        asked: AtomicU32::new(0),
+        opened: AtomicU32::new(0),
+        held_back: AtomicU32::new(7200),
+        broken: true,
+    });
+    let verifier = KeyAwareVerifier::new(inner, Arc::new(ProbeSays(Some(true))));
+    assert_eq!(verifier.held_back_for(), Some(7200));
+}
