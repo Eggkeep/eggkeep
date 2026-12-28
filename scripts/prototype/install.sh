@@ -362,6 +362,7 @@ if [[ $settings == yes ]]; then
   [[ -f $pages/kcm_linuxhello.so && -f "$module/qmldir" ]] || die "the pages or the Agent Link is not built (run without --no-build)"
   sudo install -D -m644 -t "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_PLUGINS)/plasma/kcms/systemsettings" "$pages"/kcm_linuxhello*.so
   sudo install -D -m644 -t /usr/share/systemsettings/categories "$root/plasma/kcm/settings-linuxhello.desktop"
+  sudo install -D -m644 "$root/plasma/linuxhello-prompt/linuxhello.svg" /usr/share/icons/hicolor/scalable/apps/linuxhello.svg
   sudo install -D -m644 -t "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_QML)/io/github/LinuxHello/AgentLink" \
     "$module/libio_github_LinuxHello_AgentLink.so" "$module/qmldir" "$module/plugin.qmltypes"
   echo "   System Settings > System > Linux Hello (or: kcmshell6 kcm_linuxhello)"

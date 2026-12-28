@@ -2,7 +2,7 @@
     "KPlugin": {
         "Name": "Overview",
         "Description": "Whether Linux Hello runs, and what is set up",
-        "Icon": "preferences-desktop-user-password",
+        "Icon": "linuxhello",
         "License": "LGPL-3.0-or-later"
     },
     "X-KDE-Keywords": "Linux Hello,sign in,unlock,TPM,status",
