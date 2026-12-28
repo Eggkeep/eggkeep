@@ -1,21 +1,32 @@
 // What every page of Linux Hello in System Settings has in common (#786): the way to the Agent, a picture that says at a
-// glance what the page is about, a line when Linux Hello is not running, and one when the Agent refused a change. What a
-// page adds shows only while the Agent answers. A page reaches the Agent only through the Agent Link (AgentLink,
+// glance what the page is about, a box that says in green, amber or red how things stand, also when Linux Hello is not
+// running, and one when the Agent refused a change. What a page adds shows only while the Agent answers. A page reaches the Agent only through the Agent Link (AgentLink,
 // AgentSettings) and starts no program (ADR-0026).
 //
 // C4 component: `kcm` (workspace.dsl, container plasma)
 import QtQuick
-import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 import io.github.LinuxHello.AgentLink
+import "face.js" as Face
+import "fingers.js" as Fingers
+import "passkeys.js" as Passkeys
 import "pin.js" as Pin
+import "status.js" as Status
 
 KCM.SimpleKCM {
     id: page
     property string picture: ""       // a kind of MethodPicture; empty for none
-    property bool saysRunning: false  // also say that Linux Hello runs, not only when it does not
+    // How things stand, for the box at the top: { mood, headline, detail } of status.js, or null for no box.
+    property var state: null
+    // What the pages say it with; the sections read the same.
+    readonly property var facts: ({
+        hasPin: Pin.isSet(agentSettings.pinJson), locked: Pin.lockedSentence(agentSettings.statusJson), codes: Status.codes(agentSettings.statusJson),
+        fingers: Fingers.enrolled(agentSettings.fingersJson), noReader: Fingers.unavailable(agentSettings.fingersJson),
+        hasFace: Face.hasFace(agentSettings.faceJson), noCamera: Face.unavailable(agentSettings.faceJson),
+        websites: Passkeys.websites(agentSettings.websitesJson)
+    })
     readonly property alias settings: agentSettings
     readonly property alias link: agentLink
     default property alias own: ownPart.data
@@ -50,12 +61,12 @@ KCM.SimpleKCM {
             kind: page.picture || "pin"
             ink: Kirigami.Theme.highlightColor
         }
-        QQC2.Label {
-            objectName: "agent-state"
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            visible: !agentLink.reachable || page.saysRunning
-            text: agentLink.reachable ? "Linux Hello is running." : "Linux Hello is not running. Sign-in with the face, a finger or the PIN is off; the account password still works."
+        StateBox {
+            objectName: "state"
+            readonly property var shown: agentLink.reachable ? page.state : Status.state("bad", "Linux Hello is not running", "Sign-in with the face, a finger or the PIN is off. Your account password still works.")
+            mood: shown ? shown.mood : "todo"
+            headline: shown ? shown.headline : ""
+            detail: shown ? shown.detail : ""
         }
         Kirigami.InlineMessage {
             objectName: "refused"

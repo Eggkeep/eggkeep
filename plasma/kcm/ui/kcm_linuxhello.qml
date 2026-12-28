@@ -1,50 +1,34 @@
-// The page Overview (#786): whether Linux Hello runs, a locked PIN, what else needs attention, what is set up and where
-// it may be used. The other pages are
-// listed beside it, so it has no links: a link would start a program, which ADR-0026 forbids.
+// The page Overview (#786): how things stand, a locked PIN, what else needs attention, and for each way to sign in whether
+// it works and where it may be used. The other pages are listed beside it, so it has no links: a link would start a
+// program, which ADR-0026 forbids.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "status.js" as Status
-import "pin.js" as Pin
-import "fingers.js" as Fingers
-import "face.js" as Face
 import "methods.js" as Methods
 
 Page {
     id: page
-    saysRunning: true
+    // A locked PIN has a box of its own, which says it large.
+    state: facts.locked ? null : Status.overallState(facts, Status.rows(settings.statusJson, ""))
 
     LockBanner { Layout.fillWidth: true; statusJson: page.settings.statusJson }
     StatusSection { Layout.fillWidth: true; statusJson: page.settings.statusJson; without: "pin-locked" }
     Repeater {
-        model: Status.summary(Pin.isSet(page.settings.pinJson), Fingers.enrolled(page.settings.fingersJson), Fingers.unavailable(page.settings.fingersJson),
-                              Face.hasFace(page.settings.faceJson), Face.unavailable(page.settings.faceJson))
-        delegate: RowLayout {
-            id: line
+        model: [{ kind: "pin", name: "PIN", now: Status.pinState(page.facts) }, { kind: "fingerprint", name: "Fingerprint", now: Status.fingerState(page.facts) },
+                { kind: "face", name: "Face", now: Status.faceState(page.facts) }].filter(function (way) { return way.now !== null; })
+        delegate: StateBox {
+            id: way
             required property var modelData
-            Layout.fillWidth: true
-            spacing: Kirigami.Units.largeSpacing
-            MethodPicture {
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 3
-                Layout.preferredHeight: Kirigami.Units.gridUnit * 3
-                kind: line.modelData.kind
-                ink: line.modelData.ready ? Kirigami.Theme.highlightColor : Kirigami.Theme.disabledTextColor
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                Kirigami.Heading { level: 3; text: line.modelData.name }
-                QQC2.Label { objectName: "summary-" + line.modelData.kind; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: line.modelData.text }
-                QQC2.Label {
-                    objectName: "where-" + line.modelData.kind
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    visible: line.modelData.ready && text !== ""
-                    text: Methods.worksFor(page.settings.policyJson, line.modelData.kind)
-                    color: Kirigami.Theme.disabledTextColor
-                }
-            }
+            readonly property string where: modelData.now.mood === "good" ? Methods.worksFor(page.settings.policyJson, modelData.kind) : ""
+            objectName: "way-" + modelData.kind
+            picture: modelData.kind
+            mood: modelData.now.mood
+            level: 3
+            headline: modelData.name
+            detail: modelData.now.headline + "." + (modelData.now.detail && !page.facts.locked ? " " + modelData.now.detail : "")
+            QQC2.Label { objectName: "where-" + way.modelData.kind; Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""; text: way.where; opacity: 0.75 }
         }
     }
 }

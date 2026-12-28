@@ -3,6 +3,7 @@
 <file alias="main.qml">ui/PAGE.qml</file>
 <file alias="Page.qml">ui/Page.qml</file>
 <file alias="WhenBack.qml">ui/WhenBack.qml</file>
+<file alias="StateBox.qml">ui/StateBox.qml</file>
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
 <file alias="LockBanner.qml">ui/LockBanner.qml</file>
 <file alias="LockSection.qml">ui/LockSection.qml</file>

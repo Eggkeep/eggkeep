@@ -1,9 +1,11 @@
 // The page PIN (#786): choose or change the PIN, and start over when it is forgotten.
 import QtQuick
 import QtQuick.Layouts
+import "status.js" as Status
 
 Page {
     id: page
+    state: Status.pinState(facts)
     picture: "pin"
 
     LockSection { Layout.fillWidth: true; settings: page.settings }

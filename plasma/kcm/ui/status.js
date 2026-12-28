@@ -37,17 +37,54 @@ function rows(statusJson, without) {
     return out;
 }
 
-// What the overview says about each way to sign in: [{kind, name, ready, text}]. `hasPin`, `fingers` and `hasFace` are null
-// while nothing is known; `noReader` and `noCamera` say that this computer cannot do it. An unknown one is left out.
-function summary(hasPin, fingers, noReader, hasFace, noCamera) {
-    var out = [];
-    function add(kind, name, ready, text) { out.push({ kind: kind, name: name, ready: ready, text: text }); }
-    if (hasPin !== null)
-        add("pin", "PIN", hasPin, hasPin ? "Your PIN is set." : "You have no PIN yet. Start here: a finger and your face work only once it is set.");
-    if (noReader) add("fingerprint", "Fingerprint", false, "This computer has no fingerprint reader that Linux Hello can use.");
-    else if (fingers !== null)
-        add("fingerprint", "Fingerprint", fingers.length > 0, fingers.length === 0 ? "No finger is recorded." : fingers.length === 1 ? "One finger is recorded." : fingers.length + " fingers are recorded.");
-    if (noCamera) add("face", "Face", false, "Your face cannot be used on this computer yet. The page Face says what is missing.");
-    else if (hasFace !== null) add("face", "Face", hasFace, hasFace ? "Your face is set up." : "Your face is not set up.");
-    return out;
+// How things stand, for the box at the top of each page and for each method on the overview: { mood, headline, detail }. The
+// mood is "good" for what works, "bad" for what does not and "todo" for what is not set up yet. `null` while nothing is known.
+// `facts` holds hasPin, fingers, noReader, hasFace, noCamera and websites as the sections read them, `locked` (the Agent's
+// sentence for a locked PIN, or empty) and `codes`, the conditions the Agent reports.
+function state(mood, headline, detail) { return { mood: mood, headline: headline, detail: detail || "" }; }
+
+function codes(statusJson) {
+    try { return JSON.parse(statusJson).map(function (item) { return String(item[0]).split(":")[0]; }); } catch (e) { return []; }
+}
+
+function pinState(facts) {
+    var has = function (code) { return facts.codes.indexOf(code) >= 0; };
+    if (facts.hasPin === null) return null;
+    if (!facts.hasPin) return state("todo", "You have no PIN yet", "Start here: a finger and your face work only once it is set.");
+    if (facts.locked) return state("bad", facts.locked.replace(/\.$/, ""), "Too many wrong PINs were typed.");
+    if (has("tpm-cleared") || has("pin-lock-damaged")) return state("bad", "Your PIN cannot be used");
+    if (has("pin-expired")) return state("bad", "Your PIN has expired", "Choose a new one to use it again.");
+    return state("good", "Your PIN is set and working");
+}
+
+function fingerState(facts) {
+    if (facts.noReader) return state("bad", "Fingerprints do not work on this computer");
+    if (facts.fingers === null) return null;
+    if (facts.fingers.length === 0) return state("todo", "No finger is recorded yet");
+    if (facts.codes.indexOf("policy-pin-only") >= 0) return state("bad", "Your fingers are switched off", "A policy file could not be loaded, so only the PIN works.");
+    return state("good", facts.fingers.length === 1 ? "One finger can sign you in" : facts.fingers.length + " fingers can sign you in");
+}
+
+function faceState(facts) {
+    if (facts.noCamera) return state("bad", "Your face cannot be used on this computer yet");
+    if (facts.hasFace === null) return null;
+    if (!facts.hasFace) return state("todo", "Your face is not set up");
+    if (facts.codes.indexOf("policy-pin-only") >= 0) return state("bad", "Your face is switched off", "A policy file could not be loaded, so only the PIN works.");
+    return state("good", "Your face can sign you in");
+}
+
+function passkeyState(facts) {
+    if (facts.hasPin === false) return state("todo", "Passkeys need a PIN first", "Choose one on the page PIN.");
+    if (facts.websites === null) return null;
+    var n = facts.websites.length;
+    if (n === 0) return state("todo", "You have no passkeys on this computer yet");
+    return state("good", "You can sign in to " + (n === 1 ? "one website" : n + " websites") + " without a password");
+}
+
+// The overview's own headline. A locked PIN has a box of its own there.
+function overallState(facts, rows) {
+    if (facts.hasPin === null) return null;
+    if (!facts.hasPin) return state("todo", "Linux Hello is not set up yet", "Choose a PIN first, on the page PIN.");
+    if (rows.some(function (row) { return row.severity === "severe"; })) return state("bad", "Linux Hello needs your attention", "What is wrong stands below.");
+    return state("good", "Linux Hello is working");
 }

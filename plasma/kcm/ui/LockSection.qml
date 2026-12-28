@@ -13,12 +13,11 @@ ColumnLayout {
     spacing: Kirigami.Units.smallSpacing
     visible: locked !== "" || settings.lockResult !== ""
 
-    Kirigami.Heading { objectName: "locked"; Layout.fillWidth: true; wrapMode: Text.WordWrap; level: 3; visible: text !== ""; text: section.locked }
     QQC2.Label {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         visible: section.locked !== ""
-        text: "Too many wrong PINs were typed. Your account password, your fingers and your face still work. You can also unlock the PIN now with your account password: nothing is deleted. That works once, until you have used the right PIN."
+        text: "Your account password, your fingers and your face still work. You can also unlock the PIN now with your account password: nothing is deleted. That works once, until you have used the right PIN."
     }
     RowLayout {
         spacing: Kirigami.Units.largeSpacing

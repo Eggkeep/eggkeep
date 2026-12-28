@@ -15,7 +15,7 @@ Rectangle {
     implicitHeight: line.implicitHeight + Kirigami.Units.gridUnit * 2
     radius: 10
     color: Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.negativeTextColor, 0.15))
-    border { width: 2; color: Kirigami.Theme.negativeTextColor }
+    border { width: 2; color: Kirigami.Theme.backgroundColor.hslLightness < 0.5 ? Kirigami.Theme.negativeTextColor : Qt.darker(Kirigami.Theme.negativeTextColor, 1.5) } // as in StateBox
 
     RowLayout {
         id: line

@@ -25,11 +25,12 @@ TestCase {
 
     function test_a_page_says_when_linux_hello_is_not_running() {
         var page = createTemporaryObject(framed, test);
-        var state = findChild(page, "agent-state");
+        var state = findChild(page, "state");
         verify(state.visible);
-        verify(state.text.indexOf("not running") > 0);
+        compare(state.mood, "bad");
+        verify(state.headline.indexOf("not running") > 0);
         page.link.reachable = true;
-        verify(!state.visible, "only the overview says that it runs");
+        verify(!state.visible, "this page has nothing to say about itself");
         compare(page.settings.refreshed, 1);
     }
 
@@ -63,10 +64,15 @@ TestCase {
 
     function test_the_overview_says_what_is_set_up() {
         var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null" });
-        compare(findChild(page, "agent-state").text, "Linux Hello is running.");
-        compare(findChild(page, "summary-pin").text, "Your PIN is set.");
-        compare(findChild(page, "summary-fingerprint").text, "One finger is recorded.");
-        verify(findChild(page, "summary-face").text.indexOf("cannot be used") > 0);
+        compare(findChild(page, "state").headline, "Linux Hello is working");
+        compare(findChild(page, "way-pin").detail, "Your PIN is set and working.");
+        compare(findChild(page, "way-fingerprint").mood, "good");
+        compare(findChild(page, "way-face").mood, "bad");
+        verify(findChild(page, "way-face").detail.indexOf("cannot be used") > 0);
+        // Each colour is another one, and the text keeps the colour of all text.
+        verify(!Qt.colorEqual(findChild(page, "way-pin").color, findChild(page, "way-face").color));
+        page.settings.fingersJson = "[]";
+        compare(findChild(page, "way-fingerprint").mood, "todo");
     }
 
     function test_a_page_for_something_missing_stays_and_says_what_is_missing() {
@@ -75,10 +81,9 @@ TestCase {
 
     function test_the_passkey_page_asks_for_a_pin_first() {
         var page = open("kcm_linuxhello_passkeys", { pinJson: '{"set":false}' });
-        verify(findChild(page, "pin-first").visible);
+        compare(findChild(page, "state").headline, "Passkeys need a PIN first");
         verify(!findChild(page, "on-this-computer").visible && !findChild(page, "to-copy").visible);
         page.settings.pinJson = '{"set":true}';
-        verify(!findChild(page, "pin-first").visible);
         verify(findChild(page, "on-this-computer").visible && findChild(page, "to-copy").visible);
     }
 
@@ -86,7 +91,8 @@ TestCase {
         var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}' });
         verify(!findChild(page, "unlock").visible);
         page.settings.statusJson = '[["pin-locked","warning","Your PIN is locked for 3 minutes."]]';
-        compare(findChild(page, "locked").text, "Your PIN is locked for 3 minutes.");
+        compare(findChild(page, "state").headline, "Your PIN is locked for 3 minutes");
+        compare(findChild(page, "state").mood, "bad");
         findChild(page, "unlock").clicked();
         compare(page.settings.lockResult, "unlocking");
         verify(!findChild(page, "unlock").enabled);
@@ -99,6 +105,7 @@ TestCase {
     function test_the_overview_says_large_that_the_pin_is_locked_and_counts_down() {
         var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."],["pin-expired","warning",""]]' });
         verify(findChild(page, "banner").visible);
+        verify(!findChild(page, "state").visible, "the large box says it");
         compare(findChild(page, "minutes").text, "3");
         var clock = findChild(page, "lock-clock");
         verify(clock.running);
