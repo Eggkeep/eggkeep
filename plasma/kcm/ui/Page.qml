@@ -40,13 +40,13 @@ KCM.SimpleKCM {
     AgentSettings { id: agentSettings }
     WhenBack { onBack: if (agentLink.reachable) agentSettings.refresh() }
 
-    // The Agent does not announce that time passes: while the PIN is locked the page asks again, so that what it says
+    // The Agent does not announce that time passes: while the PIN is locked or paused the page asks again, so that what it says
     // counts down (the maintainer's wish, #792).
     Timer {
         objectName: "lock-clock"
         interval: 10000
         repeat: true
-        running: agentLink.reachable && page.visible && Pin.lockedSentence(agentSettings.statusJson) !== ""
+        running: agentLink.reachable && page.visible && (Pin.lockedSentence(agentSettings.statusJson) !== "" || Status.pausedMinutes(agentSettings.statusJson) > 0)
         onTriggered: agentSettings.refresh()
     }
 

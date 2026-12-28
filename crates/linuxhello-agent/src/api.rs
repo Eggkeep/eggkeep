@@ -18,11 +18,11 @@ use linuxhello_tpm_provider::wire::TpmLimits;
 
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::CredentialIndex;
-use crate::methods::pin::KeyProbe;
+use crate::methods::pin::{pause_of, paused_for, KeyProbe};
 use crate::orchestrator::Cancel;
 use crate::passkeylist::{Locks, Numbered, OpenList};
 use crate::pinlock::service::{wall_clock_seconds, LockStatus, PinLockService};
-use crate::pinlock::EarlyEnd;
+use crate::pinlock::{EarlyEnd, Pause};
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::load::Policy;
 use crate::policy::schema::parse_layer;
@@ -48,6 +48,15 @@ pub enum KeyAnswer {
         /// The TPM's count and limits.
         limits: Option<TpmLimits>,
     },
+}
+
+/// What a person confirms with the account password, or root does without it.
+#[derive(Clone, Copy, Debug)]
+enum Confirmed {
+    /// The destructive reset.
+    Reset,
+    /// The end of a PIN lock and of the pause of every PIN, which the TPM's count says is this one.
+    PinLockEnd(Pause),
 }
 
 /// Who is calling, as the bus told us.
@@ -1039,7 +1048,7 @@ impl Api {
     /// text for all); [`ApiError::InvalidArgument`] for a malformed id;
     /// [`ApiError::LimitReached`] while a job of this prompt runs.
     pub fn begin_reset(&mut self, caller: Caller, prompt_id: &str) -> Result<ResetStart, ApiError> {
-        let result = self.begin_confirmed(&caller, prompt_id, Action::Reset);
+        let result = self.begin_confirmed(&caller, prompt_id, Confirmed::Reset);
         self.audited(&caller, result)
     }
 
@@ -1049,15 +1058,18 @@ impl Api {
     ///
     /// # Errors
     ///
-    /// As [`Api::begin_reset`]; besides, [`ApiError::InvalidArgument`] when the PIN is not locked,
-    /// [`ApiError::LimitReached`] when a lock was ended early before and no right PIN came since (not for root), and
-    /// [`ApiError::Unavailable`] without a counter of wrong PINs that can be trusted.
+    /// As [`Api::begin_reset`]; besides, [`ApiError::InvalidArgument`] when the PIN is neither locked nor paused,
+    /// [`ApiError::LimitReached`] when nothing is left that the password could end: a lock was ended early before and
+    /// no right PIN came since, or `pause` was and the TPM's count has not been below half since (neither for root), or
+    /// the TPM is one try before its limit; and [`ApiError::Unavailable`] without a counter of wrong PINs that can be
+    /// trusted.
     pub fn begin_end_pin_lock(
         &mut self,
         caller: Caller,
         prompt_id: &str,
+        pause: Pause,
     ) -> Result<ResetStart, ApiError> {
-        let result = self.begin_confirmed(&caller, prompt_id, Action::PinLockEnd);
+        let result = self.begin_confirmed(&caller, prompt_id, Confirmed::PinLockEnd(pause));
         self.audited(&caller, result)
     }
 
@@ -1066,7 +1078,7 @@ impl Api {
         &mut self,
         caller: &Caller,
         prompt_id: &str,
-        action: Action,
+        what: Confirmed,
     ) -> Result<ResetStart, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
@@ -1081,15 +1093,23 @@ impl Api {
         if self.running.contains_key(&(uid, prompt.clone())) {
             return Err(ApiError::LimitReached);
         }
-        if action == Action::PinLockEnd {
-            let lock = self.pin_lock.as_ref().ok_or(ApiError::Unavailable)?;
-            match lock.early_end(subject, (self.clock)(), uid != 0) {
-                Ok(EarlyEnd::Possible) => {}
-                Ok(EarlyEnd::NotLocked) => return Err(ApiError::InvalidArgument),
-                Ok(EarlyEnd::UsedUp) => return Err(ApiError::LimitReached),
-                Err(_) => return Err(ApiError::Unavailable),
+        let action = match what {
+            Confirmed::Reset => Action::Reset,
+            Confirmed::PinLockEnd(pause) => {
+                let lock = self.pin_lock.as_ref().ok_or(ApiError::Unavailable)?;
+                match lock.early_end(subject, (self.clock)(), pause, uid != 0) {
+                    Ok(EarlyEnd::Possible) => {}
+                    Ok(EarlyEnd::NotLocked) => return Err(ApiError::InvalidArgument),
+                    Ok(EarlyEnd::UsedUp) => return Err(ApiError::LimitReached),
+                    Err(_) => return Err(ApiError::Unavailable),
+                }
+                if lock.pause_can_be_ended(subject, pause, uid != 0) {
+                    Action::PinPauseEnd
+                } else {
+                    Action::PinLockEnd
+                }
             }
-        }
+        };
         self.require_room_for_a_job(uid, subject)?;
         let stop = Cancel::default();
         let generation = self.register_job(uid, &prompt, subject, &stop, action);
@@ -1685,18 +1705,23 @@ impl Api {
 
     /// What the TPM's count of wrong tries means for every PIN on this computer: paused, or close to it
     /// when fewer tries are left than one person is allowed before their own lock (ADR-0024, amendment of
-    /// 2026-12-28). The same for everybody, since the TPM counts for all together.
-    fn pause_item(&self, limits: &TpmLimits) -> Option<StatusItem> {
+    /// 2026-12-28). The TPM counts for all together, so it is the same for everybody, but for whoever ended the
+    /// pause with the account password: they hear nothing while they have tries left, and that the password ends it
+    /// is said only to a person who may still do it (`the_status_says_who_can_end_a_pause`).
+    fn pause_item(&self, uid: u32, limits: &TpmLimits) -> Option<StatusItem> {
         use linuxhello_dbus::status::{
             pin_pause_near_code, pin_pause_near_sentence, pin_paused_code, pin_paused_sentence,
             Severity,
         };
-        let (code, sentence) = match (limits.paused_secs(), limits.tries_before_pause()) {
+        let lock = self.pin_lock.as_ref();
+        let ended = lock.is_some_and(|lock| lock.pause_ended(uid));
+        let can_end = lock.is_some_and(|lock| lock.pause_can_be_ended(uid, pause_of(limits), true));
+        let (code, sentence) = match (paused_for(limits, ended), limits.tries_before_pause()) {
             (Some(seconds), _) => (
                 pin_paused_code(seconds.into()),
-                pin_paused_sentence(seconds.into()),
+                pin_paused_sentence(seconds.into(), can_end),
             ),
-            (None, Some(left)) if left < self.pin_lock.as_ref()?.allowed_tries()? => {
+            (None, Some(left)) if left < lock?.allowed_tries()? => {
                 (pin_pause_near_code(left), pin_pause_near_sentence(left))
             }
             _ => return None,
@@ -1791,7 +1816,7 @@ impl Api {
         // Only a person who has a PIN hears that every PIN is paused
         // (`the_pause_names_no_user`).
         if let (Some(_), Some(limits)) = (changed_at, limits) {
-            items.extend(self.pause_item(&limits));
+            items.extend(self.pause_item(uid, &limits));
         }
         // The PIN's expiry: a warning only, the PIN keeps working (ADR-0021, amendment of
         // 2026-11-21, points 1 and 6; `status_says_a_pin_expires_soon_from_fourteen_days_before`).
@@ -3375,6 +3400,33 @@ mod tests {
             // Nobody without a PIN hears of it.
             assert_eq!(api.get_status(status_caller(1001)).unwrap(), vec![]);
         }
+    }
+
+    #[test]
+    fn the_status_says_who_can_end_a_pause() {
+        let way_out = "use your account password";
+        let said = |api: &Api, uid| api.get_status(status_caller(uid)).unwrap();
+        let (api, _tmp) = counting_api(Some(16));
+        let lock = api.pin_lock.clone().unwrap();
+        assert!(said(&api, 1000)[0].2.contains(way_out));
+        lock.end_early(1000, 1_000, Pause::On, true).unwrap();
+        assert_eq!(said(&api, 1000), vec![], "this PIN works again");
+        assert!(
+            said(&api, 1002)[0].2.contains(way_out),
+            "another's does not"
+        );
+        for _ in 0..3 {
+            lock.reserve_pause_try(1000).unwrap().failed();
+        }
+        let again = said(&api, 1000);
+        assert_eq!(again[0].0, "pin-paused: 120");
+        assert!(!again[0].2.contains(way_out), "{again:?}");
+        // One try before the limit nobody's PIN is checked, and no password changes that.
+        let (api, _tmp) = counting_api(Some(31));
+        let lock = api.pin_lock.clone().unwrap();
+        assert!(!said(&api, 1000)[0].2.contains(way_out));
+        lock.end_early(1000, 1_000, Pause::On, true).unwrap();
+        assert!(said(&api, 1000)[0].0.starts_with("pin-paused"));
     }
 
     #[test]

@@ -35,11 +35,12 @@ use linuxhello_tpm_provider::wire::{Auth, Password, TpmLimits, Unlock};
 use zeroize::Zeroizing;
 
 use super::enrol::PinEnrolment;
-use super::{KeyProbe, PinVerifier, VerifyError};
+use super::{paused_for, KeyProbe, PinVerifier, VerifyError};
 use crate::agentkey::{AgentKey, AgentKeySlot, NoKey};
 use crate::audit::{Audit, Event, WindowNote};
 use crate::passkey::portable::Renewal;
 use crate::pinkdf::{stretch, KdfError, Params, SALT_BYTES};
+use crate::pinlock::service::{PauseTry, PinLockService};
 use crate::pinrecord::{
     now_unix, KeyedHistory, PinRecord, PinRecordStore, RecordError, UnlockRecord, MAX_HISTORY,
 };
@@ -80,6 +81,8 @@ pub struct TpmVerifier {
     audit: Option<Arc<Audit>>,
     /// What renews the list of portable passkeys after a PIN entry; without it there is no list.
     portable: Option<Arc<Renewal>>,
+    /// Who ended the pause of every PIN with the account password; without it a pause holds for everybody.
+    pin_lock: Option<Arc<PinLockService>>,
 }
 
 impl TpmVerifier {
@@ -93,6 +96,7 @@ impl TpmVerifier {
             agent: None,
             audit: None,
             portable: None,
+            pin_lock: None,
         }
     }
 
@@ -135,6 +139,16 @@ impl TpmVerifier {
     pub fn with_portable_passkeys(self, renewal: Arc<Renewal>) -> Self {
         Self {
             portable: Some(renewal),
+            ..self
+        }
+    }
+
+    /// The same verifier that lets a PIN through during a pause for whoever ended it in `lock` (ADR-0027,
+    /// amendment of 2026-12-28, second part).
+    #[must_use]
+    pub fn with_pin_lock(self, lock: Arc<PinLockService>) -> Self {
+        Self {
+            pin_lock: Some(lock),
             ..self
         }
     }
@@ -265,7 +279,8 @@ impl TpmVerifier {
         let keep = usize::try_from(history)
             .unwrap_or(MAX_HISTORY)
             .min(MAX_HISTORY);
-        self.unless_paused()
+        let pause_try = self
+            .unless_paused(uid)
             .map_err(|_| EnrolError::Tpm(ClientError::Locked))?;
         // The TPM must first accept the current PIN, always: the answer of `change_auth` cannot tell a
         // wrong PIN from an outage, so a change that began there would count a provider that did
@@ -281,9 +296,14 @@ impl TpmVerifier {
         };
         match checked {
             Ok(true) => {}
-            Ok(false) => return Err(EnrolError::WrongPin),
+            Ok(false) => {
+                spent(pause_try);
+                return Err(EnrolError::WrongPin);
+            }
             Err(other) => return Err(EnrolError::Tpm(other)),
         }
+        // The PIN was right: the try goes back.
+        drop(pause_try);
         if keep > 0 {
             // Only now is the history asked. Entries of the form before the history key are checked
             // this one last time; the record written below no longer holds them (ADR-0021,
@@ -442,21 +462,37 @@ impl TpmVerifier {
     }
 
     /// Refuses while every PIN is paused, before one is sent to the TPM (ADR-0024, amendment of
-    /// 2026-12-28; `a_paused_pin_is_never_sent_to_the_tpm`). A count that cannot be read is no pause:
+    /// 2026-12-28; `a_paused_pin_is_never_sent_to_the_tpm`). Whoever ended the pause with the account
+    /// password gets one of their tries, reserved before the TPM is asked: a wrong PIN spends it
+    /// ([`spent`]), anything else gives it back
+    /// (`three_wrong_pins_after_the_early_end_pause_the_pin_again`). A count below half is told to the
+    /// PIN lock, so that the next pause can be ended again. A count that cannot be read is no pause:
     /// the provider's own stop then decides
     /// (`an_unreadable_tpm_count_claims_no_pause`). Checks that run at the same time may each spend a
     /// try after they looked; that stop is behind them too.
-    fn unless_paused(&self) -> Result<(), VerifyError> {
-        match self.held_back_for() {
-            Some(_) => Err(VerifyError),
-            None => Ok(()),
+    fn unless_paused(&self, uid: u32) -> Result<Option<PauseTry<'_>>, VerifyError> {
+        let Ok(limits) = self.client.limits() else {
+            return Ok(None);
+        };
+        let lock = self.pin_lock.as_ref();
+        if limits.paused_secs().is_none() {
+            if let Some(lock) = lock {
+                lock.pause_over();
+            }
+            return Ok(None);
         }
+        if limits.held_back_secs().is_some() {
+            return Err(VerifyError);
+        }
+        lock.and_then(|lock| lock.reserve_pause_try(uid))
+            .map(Some)
+            .ok_or(VerifyError)
     }
 
     /// The record of `uid` and the stretched PIN, when the TPM says that `pin` is right; `None` when
     /// it says wrong. The TPM is asked once.
     fn checked(&self, uid: u32, pin: &[u8]) -> Result<Option<(PinRecord, Auth)>, VerifyError> {
-        self.unless_paused()?;
+        let pause_try = self.unless_paused(uid)?;
         let (record, auth) = self.stretch_for(uid, pin)?;
         let blobs = record.blobs.clone();
         let right = match &record.unlock {
@@ -466,6 +502,9 @@ impl TpmVerifier {
                 .verify_bound(blobs, unlock.unlock.clone(), auth.clone()),
         }
         .map_err(|_| VerifyError)?;
+        if !right {
+            spent(pause_try);
+        }
         Ok(right.then_some((record, auth)))
     }
 }
@@ -513,8 +552,19 @@ impl PinVerifier for TpmVerifier {
         self.stretch_for(uid, pin).map(|(_, auth)| auth)
     }
 
-    fn held_back_for(&self) -> Option<u32> {
-        self.client.limits().ok()?.paused_secs()
+    fn held_back_for(&self, uid: u32) -> Option<u32> {
+        let ended = self
+            .pin_lock
+            .as_ref()
+            .is_some_and(|lock| lock.pause_ended(uid));
+        paused_for(&self.client.limits().ok()?, ended)
+    }
+}
+
+/// A wrong PIN spends the try that was reserved during a pause, if there was a pause.
+fn spent(pause_try: Option<PauseTry<'_>>) {
+    if let Some(pause_try) = pause_try {
+        pause_try.failed();
     }
 }
 
@@ -596,8 +646,8 @@ impl PinEnrolment for TpmVerifier {
         Ok(())
     }
 
-    fn held_back_until_retry(&self) -> Option<u32> {
-        self.held_back_for()
+    fn held_back_until_retry(&self, uid: u32) -> Option<u32> {
+        self.held_back_for(uid)
     }
 }
 

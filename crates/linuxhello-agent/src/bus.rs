@@ -48,13 +48,13 @@ use crate::methods::fingerprint::{Fprintd, FINGERS};
 use crate::methods::pin::enrol::{
     run_change, run_check, run_set, run_set_passkey_file, CheckJob, Job, PasskeyFiles, PinEnrolment,
 };
-use crate::methods::pin::{opens_window, KeyProbe, PinInbox, PinVerifier};
+use crate::methods::pin::{opens_window, pause_of, KeyProbe, PinInbox, PinVerifier};
 use crate::orchestrator::{Method, Orchestrator, Reporter};
 use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
 use crate::passkey::NoGesture;
 use crate::passkeylist::{Listed, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
-use crate::pinlock::EarlyEnd;
+use crate::pinlock::{EarlyEnd, Pause};
 use crate::pinsocket::{PinSocket, PinTarget, Process};
 use crate::policy::schema::parse_layer;
 use crate::policy::user_store::{UserPolicyStore, MAX_POLICY_BYTES};
@@ -997,6 +997,13 @@ static CTAP_REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 /// How many [`off_thread`] calls are running.
 static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The pause of every PIN as `probe` knows it, which may wait for the TPM provider; [`Pause::Off`] when nobody can say.
+fn pause_now(probe: Option<&Arc<dyn KeyProbe>>) -> Pause {
+    probe
+        .and_then(|probe| probe.tpm_limits())
+        .map_or(Pause::Off, |limits| pause_of(&limits))
+}
+
 /// Runs `work` on a thread of its own and waits for it without blocking the bus thread: the thread
 /// closes its end of a socket pair when done, which wakes this one. `None` when [`MAX_PROBES`] are
 /// running, when no thread or socket can be had, or when `work` panicked.
@@ -1807,8 +1814,11 @@ impl AgentService {
     /// Starts ending the caller's PIN lock before its time (ADR-0027, amendment of 2026-12-27, second part; #792) on a
     /// prompt the caller opened: polkit asks the person for the account password (action
     /// `io.github.LinuxHello.end-pin-lock`), root needs no polkit. It is as if the time had run out, once until the
-    /// next right PIN. Returns at once; the end is the `Result` signal. `InvalidArgument` when the PIN is not locked
-    /// and `LimitReached` when it was ended early before; then nobody is asked for a password.
+    /// next right PIN. While every PIN on the computer is paused (P-36) it ends the pause too, for this person alone
+    /// and once until the TPM's count is below half again; three wrong PINs may follow (amendment of 2026-12-28, second
+    /// part; #843, `the_account_password_ends_a_paused_pin`). Returns at once; the end is the `Result` signal.
+    /// `InvalidArgument` when the PIN is neither locked nor paused and `LimitReached` when nothing is left that the
+    /// password could end; then nobody is asked for one.
     async fn end_pin_lock(
         &self,
         prompt_id: &str,
@@ -1825,9 +1835,15 @@ impl AgentService {
             .ok_or_else(|| to_bus(ApiError::Denied))?
             .as_str()
             .to_string();
+        // Asked before the state lock is taken, like the status (R-20, #362).
+        let probe = self.api().key_probe();
+        let asked = probe.clone();
+        let pause = off_thread(move || pause_now(asked.as_ref()))
+            .await
+            .unwrap_or(Pause::Off);
         let start = self
             .api()
-            .begin_end_pin_lock(caller, prompt_id)
+            .begin_end_pin_lock(caller, prompt_id, pause)
             .map_err(to_bus)?;
         let polkit = self.polkit.clone();
         std::thread::spawn(move || {
@@ -1840,7 +1856,12 @@ impl AgentService {
                 // Asked again: another prompt may have used it up while this one waited for the password.
                 let now = wall_clock_seconds();
                 Outcome::new(
-                    match lock.end_early(start.subject, now, start.needs_polkit) {
+                    match lock.end_early(
+                        start.subject,
+                        now,
+                        pause_now(probe.as_ref()),
+                        start.needs_polkit,
+                    ) {
                         Ok(EarlyEnd::Possible | EarlyEnd::NotLocked) => PromptResult::Success,
                         Ok(EarlyEnd::UsedUp) | Err(_) => PromptResult::Failure,
                     },

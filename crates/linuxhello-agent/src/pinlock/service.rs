@@ -25,7 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use super::store::PinLockFile;
-use super::{EarlyEnd, PinLock, PinLockError};
+use super::{EarlyEnd, Pause, PinLock, PinLockError};
 use crate::policy::Policy;
 
 /// The longest a lockout can be: 24 hours. The policy has no key for it.
@@ -420,30 +420,90 @@ impl PinLockService {
         Ok(())
     }
 
-    /// Whether the lockout of `uid` can be ended before its time ([`PinLock::early_end`]).
+    /// Whether the lockout of `uid` ([`PinLock::early_end`]) or `pause` ([`PinLock::early_end_of_pause`]) can be
+    /// ended before its time.
     ///
     /// # Errors
     ///
     /// [`PinLockError::BadRecords`] when the lockout file cannot be trusted.
-    pub fn early_end(&self, uid: u32, now: u64, limited: bool) -> Result<EarlyEnd, PinLockError> {
+    pub fn early_end(
+        &self,
+        uid: u32,
+        now: u64,
+        pause: Pause,
+        limited: bool,
+    ) -> Result<EarlyEnd, PinLockError> {
         match &*self.state() {
-            State::Trusted(lock) => Ok(lock.early_end(uid, now, limited)),
+            State::Trusted(lock) => Ok(lock
+                .early_end(uid, now, limited)
+                .or(lock.early_end_of_pause(uid, pause, limited))),
             State::Untrusted => Err(PinLockError::BadRecords),
         }
     }
 
-    /// Ends the lockout of `uid` before its time when that is possible ([`PinLock::end_early`]). The counter is saved in
-    /// the background. The TPM's own count is not touched.
+    /// Whether `pause` alone can be ended for `uid` ([`PinLock::early_end_of_pause`]); `false` when the lockout file cannot
+    /// be trusted.
+    pub fn pause_can_be_ended(&self, uid: u32, pause: Pause, limited: bool) -> bool {
+        match &*self.state() {
+            State::Trusted(lock) => {
+                lock.early_end_of_pause(uid, pause, limited) == EarlyEnd::Possible
+            }
+            State::Untrusted => false,
+        }
+    }
+
+    /// Whether the pause was ended for `uid` and tries are left ([`PinLock::pause_ended`]); `false` when the lockout
+    /// file cannot be trusted.
+    pub fn pause_ended(&self, uid: u32) -> bool {
+        match &*self.state() {
+            State::Trusted(lock) => lock.pause_ended(uid),
+            State::Untrusted => false,
+        }
+    }
+
+    /// Reserves one of the tries that `uid` has during a pause ([`PinLock::reserve_pause_try`]), saved at once; `None`
+    /// when there is none. Dropping it gives it back; [`PauseTry::failed`] keeps it counted.
+    pub fn reserve_pause_try(&self, uid: u32) -> Option<PauseTry<'_>> {
+        let mut state = self.state();
+        let State::Trusted(lock) = &mut *state else {
+            return None;
+        };
+        if !lock.reserve_pause_try(uid) {
+            return None;
+        }
+        self.save(lock);
+        Some(PauseTry { service: self, uid })
+    }
+
+    /// The TPM's count is below half again ([`PinLock::pause_over`]); saved only when that changed anything.
+    pub fn pause_over(&self) {
+        if let State::Trusted(lock) = &mut *self.state() {
+            if lock.pause_over() {
+                self.save(lock);
+            }
+        }
+    }
+
+    /// Ends the lockout of `uid` and `pause`, whichever of them can be ended ([`PinLock::end_early`],
+    /// [`PinLock::end_pause`]). The counter is saved in the background. The TPM's own count is not touched.
     ///
     /// # Errors
     ///
     /// [`PinLockError::BadRecords`] when the lockout file cannot be trusted; nothing changes.
-    pub fn end_early(&self, uid: u32, now: u64, limited: bool) -> Result<EarlyEnd, PinLockError> {
+    pub fn end_early(
+        &self,
+        uid: u32,
+        now: u64,
+        pause: Pause,
+        limited: bool,
+    ) -> Result<EarlyEnd, PinLockError> {
         let mut state = self.state();
         let State::Trusted(lock) = &mut *state else {
             return Err(PinLockError::BadRecords);
         };
-        let found = lock.end_early(uid, now, limited);
+        let found = lock
+            .end_early(uid, now, limited)
+            .or(lock.end_pause(uid, pause, limited));
         self.save(lock);
         Ok(found)
     }
@@ -499,6 +559,31 @@ impl<S: Deref<Target = PinLockService>> Drop for Attempt<S> {
     fn drop(&mut self) {
         if !self.settled {
             self.service.give_back(self.uid);
+        }
+    }
+}
+
+/// One try during a pause that was reserved before the TPM was asked. Dropping it gives it back: the PIN was right,
+/// or it was not checked.
+pub struct PauseTry<'a> {
+    /// The lock the try was reserved in.
+    service: &'a PinLockService,
+    /// The user whose try it is.
+    uid: u32,
+}
+
+impl PauseTry<'_> {
+    /// The PIN was wrong: the try is spent. It was counted and saved when it was reserved.
+    pub fn failed(self) {
+        let _spent = ManuallyDrop::new(self);
+    }
+}
+
+impl Drop for PauseTry<'_> {
+    fn drop(&mut self) {
+        if let State::Trusted(lock) = &mut *self.service.state() {
+            lock.give_back_pause_try(self.uid);
+            self.service.save(lock);
         }
     }
 }

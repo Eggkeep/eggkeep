@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 
 use crate::orchestrator::{Cancel, Method, MethodEnd};
 use crate::pinlock::service::PinLockService;
-use crate::pinlock::PinLockError;
+use crate::pinlock::{Pause, PinLockError};
 use crate::pinsocket::PinTarget;
 
 /// How often a waiting method looks at the cancel flag.
@@ -87,11 +87,33 @@ pub trait PinVerifier: Send + Sync {
         Err(VerifyError)
     }
 
-    /// For how many seconds at most no PIN is checked for anybody, because the TPM has counted
-    /// half of the wrong tries it allows (P-36, #837). `None` when PINs are checked, or when
+    /// For how many seconds at most no PIN of `uid` is checked, because the TPM has counted half of the
+    /// wrong tries it allows and `uid` has not ended the pause with the account password (P-36, #837,
+    /// #843). `None` when PINs are checked, or when
     /// nobody can say. It is asked after a [`VerifyError`], to tell the person why.
-    fn held_back_for(&self) -> Option<u32> {
+    fn held_back_for(&self, _uid: u32) -> Option<u32> {
         None
+    }
+}
+
+/// The pause that the TPM's count `limits` means.
+pub fn pause_of(limits: &TpmLimits) -> Pause {
+    if limits.held_back_secs().is_some() {
+        Pause::Final
+    } else if limits.paused_secs().is_some() {
+        Pause::On
+    } else {
+        Pause::Off
+    }
+}
+
+/// For how many seconds at most a person's PIN is not checked, by the TPM's count `limits`; `ended` says that the
+/// pause was ended for this person and tries are left. The provider's stop holds in any case.
+pub fn paused_for(limits: &TpmLimits, ended: bool) -> Option<u32> {
+    if ended {
+        limits.held_back_secs()
+    } else {
+        limits.paused_secs()
     }
 }
 
@@ -309,8 +331,8 @@ impl PinVerifier for KeyAwareVerifier {
         self.inner.stretched(uid, pin)
     }
 
-    fn held_back_for(&self) -> Option<u32> {
-        self.inner.held_back_for()
+    fn held_back_for(&self, uid: u32) -> Option<u32> {
+        self.inner.held_back_for(uid)
     }
 }
 
@@ -524,7 +546,7 @@ impl PinMethod {
             // (`a_held_back_pin_is_not_reported_as_wrong`).
             Err(VerifyError) => self
                 .verifier
-                .held_back_for()
+                .held_back_for(self.subject)
                 .map_or(MethodEnd::Unavailable, MethodEnd::LockedOut),
         }
     }

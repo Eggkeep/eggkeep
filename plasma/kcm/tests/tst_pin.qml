@@ -51,6 +51,12 @@ TestCase {
         verify(Pin.lockText("LimitReached").indexOf("only once") > 0);
     }
 
+    function test_a_pause_names_no_finger_and_no_face_as_a_way_in() {
+        verify(!/finger|face/.test(Pin.wayOut(true)));
+        verify(Pin.wayOut(true).indexOf("three wrong tries") > 0);
+        verify(/fingers and your face/.test(Pin.wayOut(false)));
+    }
+
     function test_the_page_shows_the_agents_sentence_for_a_locked_pin() {
         compare(Pin.lockedSentence('[["pin-expired","warning","x"],["pin-locked","warning","Your PIN is locked for 3 minutes."]]'), "Your PIN is locked for 3 minutes.");
         compare(Pin.lockedSentence("[]"), "");

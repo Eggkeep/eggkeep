@@ -33,6 +33,10 @@ const STEPS: [u64; 4] = [3 * 60, 5 * 60, 10 * 60, 15 * 60];
 /// Wrong PINs that start the next lockout after a first one, until a correct PIN; never more than the limit.
 const TRIES_AFTER_A_LOCKOUT: u32 = 3;
 
+/// Wrong PINs that one person may still type while every PIN on the computer is paused, after the account
+/// password ended the pause for them (ADR-0027, amendment of 2026-12-28, second part).
+const TRIES_OF_A_PAUSE: u32 = 3;
+
 /// One uid's saved state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -47,17 +51,62 @@ pub struct Record {
     /// Whether the account password has ended a lockout early since the last correct PIN: it does so once
     /// (ADR-0027, amendment of 2026-12-27, second part).
     pub ended_early: bool,
+    /// The wrong PINs since the pause of every PIN was ended for this uid, the running tries included; `None`
+    /// while it was not ended. A correct PIN keeps it
+    /// (`a_right_pin_does_not_give_the_early_end_of_a_pause_back`); only [`PinLock::pause_over`] clears it.
+    pub pause_tries: Option<u32>,
 }
 
-/// What can be done about the lockout of a uid before its time ([`PinLock::early_end`]).
+impl Record {
+    /// The record of a uid about which nothing is known yet.
+    const fn fresh(uid: u32) -> Self {
+        Self {
+            uid,
+            failures: 0,
+            lockouts: 0,
+            locked_until: 0,
+            ended_early: false,
+            pause_tries: None,
+        }
+    }
+}
+
+/// The pause of every PIN on the computer, as the TPM's count has it now (ADR-0024, amendment of 2026-12-28).
+/// The caller works it out, because this module asks no TPM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+    /// No PIN is paused, or nobody can say.
+    Off,
+    /// The TPM has counted half of its tries: a person can end the pause for themselves.
+    On,
+    /// The TPM is one try before its limit, or at it: no PIN is checked for anybody, and nothing here can
+    /// change that (`the_last_try_before_the_limit_is_kept_after_an_early_end`).
+    Final,
+}
+
+/// What can be done before its time about the lockout of a uid ([`PinLock::early_end`]) or about the pause of
+/// every PIN ([`PinLock::early_end_of_pause`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EarlyEnd {
     /// It can be ended.
     Possible,
-    /// The uid is not locked.
+    /// Nothing holds this uid back.
     NotLocked,
-    /// It was ended early once already, and no correct PIN came since.
+    /// It was ended early once already, and what gives that back has not happened since.
     UsedUp,
+}
+
+impl EarlyEnd {
+    /// What one password can do about two things that hold a uid back: it is possible when either can be ended,
+    /// and used up only when nothing is left that it could end.
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Possible, _) | (_, Self::Possible) => Self::Possible,
+            (Self::UsedUp, _) | (_, Self::UsedUp) => Self::UsedUp,
+            (Self::NotLocked, Self::NotLocked) => Self::NotLocked,
+        }
+    }
 }
 
 /// Why the counter refused a request.
@@ -203,13 +252,11 @@ impl PinLock {
     /// are running already use up the limit.
     pub fn reserve(&mut self, uid: u32, now: u64) -> Result<(), PinLockError> {
         self.check(uid, now)?;
-        let mut record = self.records.get(&uid).cloned().unwrap_or(Record {
-            uid,
-            failures: 0,
-            lockouts: 0,
-            locked_until: 0,
-            ended_early: false,
-        });
+        let mut record = self
+            .records
+            .get(&uid)
+            .cloned()
+            .unwrap_or(Record::fresh(uid));
         if record.failures >= self.limit_of(&record) {
             return Err(PinLockError::Busy);
         }
@@ -242,7 +289,17 @@ impl PinLock {
             return;
         };
         record.failures = record.failures.saturating_sub(1);
-        if record.failures == 0 && record.lockouts == 0 && record.locked_until == 0 {
+        self.forget_if_empty(uid);
+    }
+
+    /// Removes the record of `uid` when it says nothing.
+    fn forget_if_empty(&mut self, uid: u32) {
+        if self.records.get(&uid).is_some_and(|record| {
+            record.failures == 0
+                && record.lockouts == 0
+                && record.locked_until == 0
+                && record.pause_tries.is_none()
+        }) {
             self.records.remove(&uid);
         }
     }
@@ -265,13 +322,11 @@ impl PinLock {
     /// this failure started, or 0. A uid that is still locked is not counted: its attempt
     /// never reached the TPM.
     pub fn record_failure(&mut self, uid: u32, now: u64) -> u64 {
-        let mut record = self.records.get(&uid).cloned().unwrap_or(Record {
-            uid,
-            failures: 0,
-            lockouts: 0,
-            locked_until: 0,
-            ended_early: false,
-        });
+        let mut record = self
+            .records
+            .get(&uid)
+            .cloned()
+            .unwrap_or(Record::fresh(uid));
         if now < record.locked_until {
             return 0;
         }
@@ -313,9 +368,90 @@ impl PinLock {
         found
     }
 
-    /// A correct PIN: forgets this uid's record. No other call resets anything.
+    /// Whether the pause of every PIN was ended for `uid` and tries are left: only then may its PIN go to the TPM
+    /// during a pause (`ending_a_pause_does_not_end_it_for_another_user`).
+    pub fn pause_ended(&self, uid: u32) -> bool {
+        self.records
+            .get(&uid)
+            .and_then(|record| record.pause_tries)
+            .is_some_and(|tries| tries < TRIES_OF_A_PAUSE)
+    }
+
+    /// Whether `pause` can be ended for `uid`. With `limited` once until the TPM's count is below half again,
+    /// whatever PINs were typed since: the tries behind the pause belong to everybody on the computer
+    /// (`a_pause_is_ended_only_once_until_the_count_is_below_half`). Root is not limited.
+    pub fn early_end_of_pause(&self, uid: u32, pause: Pause, limited: bool) -> EarlyEnd {
+        let tries = self.records.get(&uid).and_then(|record| record.pause_tries);
+        match (pause, tries) {
+            (Pause::Off, _) => EarlyEnd::NotLocked,
+            (Pause::Final, _) => EarlyEnd::UsedUp,
+            (Pause::On, None) => EarlyEnd::Possible,
+            (Pause::On, Some(tries)) if tries < TRIES_OF_A_PAUSE => EarlyEnd::NotLocked,
+            (Pause::On, Some(_)) if limited => EarlyEnd::UsedUp,
+            (Pause::On, Some(_)) => EarlyEnd::Possible,
+        }
+    }
+
+    /// Ends `pause` for `uid` and nobody else when [`Self::early_end_of_pause`] says that it can be: three wrong
+    /// PINs may follow. Returns what it found.
+    pub fn end_pause(&mut self, uid: u32, pause: Pause, limited: bool) -> EarlyEnd {
+        let found = self.early_end_of_pause(uid, pause, limited);
+        if found == EarlyEnd::Possible {
+            self.records
+                .entry(uid)
+                .or_insert(Record::fresh(uid))
+                .pause_tries = Some(0);
+        }
+        found
+    }
+
+    /// Reserves one of the tries that `uid` has during a pause, before the TPM is asked, like [`Self::reserve`]:
+    /// checks that run at the same time cannot spend more than there are (`one_user_cannot_use_up_the_reserve`).
+    /// Returns whether there was one. [`Self::give_back_pause_try`] takes it back.
+    pub fn reserve_pause_try(&mut self, uid: u32) -> bool {
+        match self.records.get_mut(&uid).map(|r| &mut r.pause_tries) {
+            Some(Some(tries)) if *tries < TRIES_OF_A_PAUSE => {
+                *tries += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Takes back a reserved try of a pause: the PIN was right, or the TPM did not answer.
+    pub fn give_back_pause_try(&mut self, uid: u32) {
+        if let Some(Some(tries)) = self.records.get_mut(&uid).map(|r| &mut r.pause_tries) {
+            *tries = tries.saturating_sub(1);
+        }
+    }
+
+    /// The TPM's count is below half again: everybody may end the next pause. Returns whether that changed anything.
+    pub fn pause_over(&mut self) -> bool {
+        let ended: Vec<u32> = self
+            .records
+            .values()
+            .filter(|record| record.pause_tries.is_some())
+            .map(|record| record.uid)
+            .collect();
+        for uid in &ended {
+            if let Some(record) = self.records.get_mut(uid) {
+                record.pause_tries = None;
+            }
+            self.forget_if_empty(*uid);
+        }
+        !ended.is_empty()
+    }
+
+    /// A correct PIN: forgets this uid's count and lockouts. That it ended a pause stays: otherwise a person who
+    /// types the right PIN in between could spend the tries of everybody.
     pub fn record_pin_success(&mut self, uid: u32) {
-        self.records.remove(&uid);
+        if let Some(record) = self.records.get_mut(&uid) {
+            *record = Record {
+                pause_tries: record.pause_tries,
+                ..Record::fresh(uid)
+            };
+        }
+        self.forget_if_empty(uid);
     }
 
     /// The state to save: one record per uid that has one, sorted by uid.
@@ -327,6 +463,76 @@ impl PinLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pause_is_ended_only_once_until_the_count_is_below_half() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        assert_eq!(lock.end_pause(1000, Pause::Off, true), EarlyEnd::NotLocked);
+        assert!(!lock.reserve_pause_try(1000), "nobody ended a pause");
+        assert_eq!(lock.end_pause(1000, Pause::On, true), EarlyEnd::Possible);
+        // Nothing holds this person back while tries are left.
+        assert_eq!(lock.end_pause(1000, Pause::On, true), EarlyEnd::NotLocked);
+        for _ in 0..3 {
+            assert!(lock.reserve_pause_try(1000));
+        }
+        assert!(!lock.reserve_pause_try(1000));
+        assert_eq!(lock.end_pause(1000, Pause::On, true), EarlyEnd::UsedUp);
+        assert!(lock.pause_over());
+        assert!(!lock.pause_over(), "nothing is left to forget");
+        assert_eq!(lock.records(), vec![]);
+        assert_eq!(lock.end_pause(1000, Pause::On, true), EarlyEnd::Possible);
+    }
+
+    #[test]
+    fn a_right_pin_does_not_give_the_early_end_of_a_pause_back() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        lock.end_pause(1000, Pause::On, true);
+        for _ in 0..3 {
+            // A wrong PIN, and a right one after it, as long as there are tries.
+            lock.reserve(1000, 0).unwrap();
+            assert!(lock.reserve_pause_try(1000));
+            lock.settle_failed(1000, 0);
+            lock.reserve(1000, 0).unwrap();
+            if lock.reserve_pause_try(1000) {
+                lock.give_back_pause_try(1000);
+                lock.record_pin_success(1000);
+            } else {
+                lock.give_back(1000);
+            }
+        }
+        assert!(!lock.reserve_pause_try(1000));
+        assert_eq!(lock.end_pause(1000, Pause::On, true), EarlyEnd::UsedUp);
+    }
+
+    #[test]
+    fn root_ends_a_pause_again_and_nobody_ends_the_last_try() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        for _ in 0..2 {
+            assert_eq!(lock.end_pause(1000, Pause::On, false), EarlyEnd::Possible);
+            for _ in 0..3 {
+                assert!(lock.reserve_pause_try(1000));
+            }
+        }
+        for limited in [true, false] {
+            let found = lock.end_pause(1001, Pause::Final, limited);
+            assert_eq!(found, EarlyEnd::UsedUp);
+        }
+        assert!(!lock.pause_ended(1001));
+    }
+
+    #[test]
+    fn one_password_ends_a_lock_and_a_pause() {
+        use EarlyEnd::{NotLocked, Possible, UsedUp};
+        for (one, other, both) in [
+            (Possible, UsedUp, Possible),
+            (Possible, NotLocked, Possible),
+            (UsedUp, NotLocked, UsedUp),
+            (NotLocked, NotLocked, NotLocked),
+        ] {
+            assert_eq!(one.or(other), both);
+            assert_eq!(other.or(one), both);
+        }
+    }
 
     /// Counts wrong PINs of uid 1000 at `now` until a lockout starts; returns its length.
     fn until_locked(lock: &mut PinLock, now: u64) -> u64 {
@@ -494,6 +700,7 @@ mod tests {
                 lockouts: 0,
                 locked_until: 0,
                 ended_early: false,
+                pause_tries: None,
             }]
         );
     }
@@ -522,6 +729,7 @@ mod tests {
             lockouts: 0,
             locked_until: 0,
             ended_early: false,
+            pause_tries: None,
         };
         assert_eq!(
             PinLock::restore(3, 60, 3600, 0, vec![twice.clone(), twice]).unwrap_err(),
@@ -539,6 +747,7 @@ mod tests {
                 lockouts: 0,
                 locked_until: 0,
                 ended_early: false,
+                pause_tries: None,
             },
             Record {
                 uid: 1001,
@@ -546,6 +755,7 @@ mod tests {
                 lockouts: 0,
                 locked_until: 0,
                 ended_early: false,
+                pause_tries: None,
             },
         ];
         let lock = PinLock::restore(3, 60, 3600, 500, records).unwrap();

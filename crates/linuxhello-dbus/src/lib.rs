@@ -231,14 +231,19 @@ pub mod status {
     }
 
     /// The sentence of [`PIN_PAUSED`]. It names no user, and no finger and no face: right after a start
-    /// neither is a way in. That the account password ends the pause is added with the part that does it
-    /// (ADR-0027, amendment of 2026-12-28).
+    /// neither is a way in. That the account password ends the pause is added only for a person who may still
+    /// end it, which `password_ends_it` says (ADR-0027, amendment of 2026-12-28, second part).
     #[must_use]
-    pub fn pin_paused_sentence(seconds: u64) -> String {
+    pub fn pin_paused_sentence(seconds: u64, password_ends_it: bool) -> String {
         let minutes = pause_minutes(seconds);
         let unit = if minutes == 1 { "minute" } else { "minutes" };
+        let way_out = if password_ends_it {
+            " To unlock it now, use your account password."
+        } else {
+            ""
+        };
         format!(
-            "Your PIN is locked for your protection. Too many wrong PINs were typed on this computer. A few more could lock its security chip for a long time. You can use your PIN again in at most {minutes} {unit}."
+            "Your PIN is locked for your protection. Too many wrong PINs were typed on this computer. A few more could lock its security chip for a long time. You can use your PIN again in at most {minutes} {unit}.{way_out}"
         )
     }
 
@@ -1054,9 +1059,8 @@ mod tests {
             assert_eq!(minutes_of_pin_paused(&code), Some(minutes));
             assert!(CODES.contains(&split_code(&code).0));
             let unit = if minutes == 1 { "minute" } else { "minutes" };
-            assert!(
-                pin_paused_sentence(seconds).ends_with(&format!("in at most {minutes} {unit}."))
-            );
+            assert!(pin_paused_sentence(seconds, false)
+                .ends_with(&format!("in at most {minutes} {unit}.")));
         }
         assert_eq!(pin_pause_near_code(3), "pin-pause-near: 3");
         assert_eq!(tries_of_pin_pause_near(&pin_pause_near_code(0)), Some(1));
@@ -1077,12 +1081,17 @@ mod tests {
     fn a_paused_pin_names_no_other_way_in_and_nobody() {
         // Right after a start only the account password is left (ADR-0029, amendment of 2026-12-28).
         use super::status::{pin_pause_near_sentence, pin_paused_sentence};
-        for sentence in [pin_paused_sentence(7200), pin_pause_near_sentence(3)] {
+        for sentence in [pin_paused_sentence(7200, false), pin_pause_near_sentence(3)] {
             for word in ["finger", "face", "user", "account"] {
                 assert!(!sentence.contains(word), "{sentence}");
             }
             assert!(sentence.contains("this computer"), "{sentence}");
         }
+        // Whoever may still end the pause hears how, and nothing else changes.
+        assert_eq!(
+            pin_paused_sentence(7200, true),
+            pin_paused_sentence(7200, false) + " To unlock it now, use your account password."
+        );
     }
 
     #[test]

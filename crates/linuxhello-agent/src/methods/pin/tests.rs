@@ -46,7 +46,7 @@ impl PinVerifier for Scripted {
         Ok(right)
     }
 
-    fn held_back_for(&self) -> Option<u32> {
+    fn held_back_for(&self, _uid: u32) -> Option<u32> {
         match self.held_back.load(Ordering::SeqCst) {
             0 => None,
             seconds => Some(seconds),
@@ -687,7 +687,7 @@ fn the_verifier_of_the_running_agent_passes_on_how_long_a_pin_is_held_back() {
         broken: true,
     });
     let verifier = KeyAwareVerifier::new(inner, Arc::new(ProbeSays(Some(true))));
-    assert_eq!(verifier.held_back_for(), Some(7200));
+    assert_eq!(verifier.held_back_for(1000), Some(7200));
 }
 
 /// Counts how often the TPM's count is read.
