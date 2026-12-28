@@ -12,7 +12,7 @@
 //! KDE's lock screen asks two PAM services at the same time, and the module answers in both (ADR-0023,
 //! amendment of 2026-12-28). Behind the password field (`context=unlock:pin`) it asks for the PIN. In
 //! the service for a reader (`context=unlock:sensors`) it asks and says nothing and waits for a finger
-//! or the face, which then opens the screen without Enter ([`wait_for_a_sensor`]).
+//! or the face, which then opens the screen without Enter (`wait_for_a_sensor`).
 //!
 //! Fail closed for login, as ADR-0023 decision 2 defines it: whenever Linux Hello cannot give a
 //! clear answer (the bus or the Agent is not there or hangs, the context is not named, the person

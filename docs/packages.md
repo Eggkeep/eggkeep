@@ -118,6 +118,25 @@ It sets one of Chrome's policies, the settings that Chrome takes from the admini
 
 `linuxhello-chrome status` says which it is, and `sudo linuxhello-chrome disable` lets Chrome save passkeys again. Removing the package `linuxhello-passkeys` does that too. The command changes nothing if another file on the computer sets the same policy, because somebody has then decided it already. It is for Google Chrome only; nobody has tried this policy with Chromium or other browsers.
 
+## What changes in the security chip
+
+Your computer's security chip, the TPM, counts wrong PINs, and only time brings the count down. Some chips take two hours to forget one wrong PIN, so a day of typing errors could stop your right PIN for hours. When Linux Hello starts and finds that the chip takes longer than ten minutes, it sets ten minutes, as Windows does. It does this only if nobody has set the chip's administration password, and it sets no such password itself.
+
+**Do you unlock an encrypted disk with a PIN?** If that PIN is checked by the same chip, the ten minutes apply to it too, and somebody who has your computer can guess faster. Use at least six digits, better more: trying all PINs of six digits takes about 19 years, of four digits about 70 days. A disk that you unlock with a normal password is not affected.
+
+To keep the chip's own time, write this file. Do it before you install Linux Hello if the time must never change:
+
+```sh
+sudo mkdir -p /etc/systemd/system/linuxhello-tpm-provider.service.d
+printf '[Service]\nEnvironment=LINUXHELLO_KEEP_TPM_LOCKOUT_TIME=yes\n' | sudo tee /etc/systemd/system/linuxhello-tpm-provider.service.d/keep-time.conf
+```
+
+If the time was already changed, `journalctl -u linuxhello-tpm-provider` says what it was, in seconds. Removing Linux Hello does not bring it back. `sudo tpm2_getcap properties-variable`, from the package `tpm2-tools`, shows the three settings. This sets the time to two hours again; replace 32 and 86400 with your chip's `MAX_AUTH_FAIL` and `LOCKOUT_RECOVERY`, because the command always sets all three:
+
+```sh
+sudo tpm2_dictionarylockout --setup-parameters --max-tries=32 --recovery-time=7200 --lockout-recovery-time=86400
+```
+
 ## What to know about SDDM
 
 SDDM has one field and never shows what Linux Hello asks or answers. Linux Hello therefore first tries what you typed as your account password, and only then as your PIN.
