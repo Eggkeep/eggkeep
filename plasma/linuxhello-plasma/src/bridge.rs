@@ -147,6 +147,7 @@ pub mod qobject {
         #[qproperty(i32, chosen)]
         #[qproperty(bool, second_passkey)]
         #[qproperty(bool, new_passkey)]
+        #[qproperty(bool, pin_paused)]
         #[qproperty(QString, colours_json)]
         type PasskeyRequest = super::PasskeyRequestRust;
 

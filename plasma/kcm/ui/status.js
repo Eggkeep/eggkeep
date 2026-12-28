@@ -11,6 +11,8 @@ function words(code, detail) {
     case "context-unsatisfiable": return "Linux Hello cannot sign you in to " + (detail || "one place") + " with the methods the policy allows there.";
     case "pin-lock-damaged": return "The record of wrong PINs is damaged, so the PIN is refused until an administrator repairs it.";
     case "pin-locked": return "The PIN is locked after too many wrong tries" + (detail ? " for " + Math.ceil(Number(detail) / 60) + " minutes" : "") + ".";
+    case "pin-paused": return "Every PIN on this computer is paused, because too many wrong PINs were typed on it. A few more could lock its security chip for a long time. You can use your PIN again in at most " + detail + (detail === "1" ? " minute." : " minutes.");
+    case "pin-pause-near": return "Many wrong PINs were typed on this computer. After " + detail + " more, every PIN on it is paused for a while.";
     case "tpm-dictionary-limit-low": return "The TPM allows only a few wrong PINs, so Linux Hello locks the PIN early to protect it.";
     case "pin-expires-soon": return "Your PIN expires " + (detail === "0" ? "today" : detail === "1" ? "tomorrow" : "in " + detail + " days") + ". Change it on the page PIN.";
     case "pin-expired": return "Your PIN has expired. Change it on the page PIN to use it again.";
@@ -29,7 +31,7 @@ function rows(statusJson, without) {
         var at = code.indexOf(":");
         return {
             severity: String(item[1]),
-            text: at < 0 ? words(code, "") : words(code.slice(0, at), code.slice(at + 1)),
+            text: at < 0 ? words(code, "") : words(code.slice(0, at), code.slice(at + 1).trim()),
         };
     });
     var rank = { severe: 0, warning: 1 };
@@ -40,11 +42,18 @@ function rows(statusJson, without) {
 // How things stand, for the box at the top of each page and for each method on the overview: { mood, headline, detail }. The
 // mood is "good" for what works, "bad" for what does not and "todo" for what is not set up yet. `null` while nothing is known.
 // `facts` holds hasPin, fingers, noReader, hasFace, noCamera and websites as the sections read them, `locked` (the Agent's
-// sentence for a locked PIN, or empty) and `codes`, the conditions the Agent reports.
+// sentence for a locked PIN, or empty), `paused` (the minutes of a paused PIN, or 0) and `codes`, the conditions the Agent reports.
 function state(mood, headline, detail) { return { mood: mood, headline: headline, detail: detail || "" }; }
 
 function codes(statusJson) {
     try { return JSON.parse(statusJson).map(function (item) { return String(item[0]).split(":")[0]; }); } catch (e) { return []; }
+}
+
+// The minutes until no PIN is paused any more, at most; 0 when none is paused.
+function pausedMinutes(statusJson) {
+    var found;
+    try { found = JSON.parse(statusJson).filter(function (item) { return String(item[0]).split(":")[0] === "pin-paused"; })[0]; } catch (e) { return 0; }
+    return found ? Number(String(found[0]).split(":")[1]) || 1 : 0;
 }
 
 function pinState(facts) {
@@ -52,6 +61,7 @@ function pinState(facts) {
     if (facts.hasPin === null) return null;
     if (!facts.hasPin) return state("todo", "You have no PIN yet", "Start here: a finger and your face work only once it is set.");
     if (facts.locked) return state("bad", facts.locked.replace(/\.$/, ""), "Too many wrong PINs were typed.");
+    if (has("pin-paused")) return state("bad", "Your PIN is paused", "Too many wrong PINs were typed on this computer. You can use it again in at most " + facts.paused + (facts.paused === 1 ? " minute" : " minutes") + ". Your account password still works.");
     if (has("tpm-cleared") || has("pin-lock-damaged")) return state("bad", "Your PIN cannot be used");
     if (has("pin-expired")) return state("bad", "Your PIN has expired", "Choose a new one to use it again.");
     return state("good", "Your PIN is set and working");

@@ -6,7 +6,7 @@ use linuxhello_dbus::{AuthMethod, PromptReason};
 
 use super::*;
 use crate::methods::pin::VerifyError;
-use crate::pinlock::service::Limits;
+use crate::pinlock::service::{Limits, PauseTry};
 use crate::pinlock::store::PinLockFile;
 
 /// A unit that records its calls.
@@ -298,6 +298,8 @@ fn the_key_offers_verification_only_to_a_user_with_a_pin() {
 struct Scripted {
     asked: Mutex<u32>,
     broken: bool,
+    /// Whether every PIN is paused.
+    paused: AtomicBool,
     /// Runs while the PIN is being stretched.
     during: Box<dyn Fn() + Send + Sync>,
 }
@@ -322,6 +324,15 @@ impl PinVerifier for Scripted {
             return Err(VerifyError);
         }
         Ok(Zeroizing::new([7; 32]))
+    }
+
+    fn held_back_for(&self, _uid: u32) -> Option<u32> {
+        self.paused.load(Ordering::SeqCst).then_some(7_200)
+    }
+
+    fn pause_try(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        self.held_back_for(uid)
+            .map_or(Ok(None), |_| Err(VerifyError))
     }
 }
 
@@ -351,6 +362,7 @@ fn pin_rig(broken: bool, during: impl Fn(&Desk) + Send + Sync + 'static) -> PinR
     let verifier = Arc::new(Scripted {
         asked: Mutex::new(0),
         broken,
+        paused: AtomicBool::new(false),
         during: Box::new(move || during(&desk)),
     });
     let presence = WindowPresence::new(
@@ -419,6 +431,31 @@ fn a_locked_user_is_refused_before_the_tpm_is_asked() {
     assert!(s.send(waiting.request, b"1234"));
     assert!(matches!(asked.join().unwrap(), Err(NoGesture::Refused)));
     assert_eq!(s.asked(), 0);
+}
+
+#[test]
+fn a_passkey_request_takes_no_pin_while_it_is_paused() {
+    // P-36, #846.
+    let s = pin_rig(false, |_| {});
+    s.verifier.paused.store(true, Ordering::SeqCst);
+    let cancel = Cancel::default();
+    let (waiting, asked) = s.rig.ask(1000, "example.org", &cancel);
+    assert!(!waiting.takes_pin);
+    assert_eq!(waiting.notices, ["pin-paused"], "the window can say why");
+    assert!(!s.send(waiting.request, b"1234"), "nothing waits for a PIN");
+    cancel.fire();
+    assert!(asked.join().unwrap().is_err());
+    assert_eq!(s.asked(), 0);
+
+    s.verifier.paused.store(false, Ordering::SeqCst);
+    let (waiting, asked) = s.rig.ask(1000, "example.org", &Cancel::default());
+    assert!(waiting.takes_pin && waiting.notices.is_empty());
+    // A pause that begins while the window is open: the PIN is refused, and its try goes back.
+    s.verifier.paused.store(true, Ordering::SeqCst);
+    assert!(s.send(waiting.request, b"1234"));
+    assert!(matches!(asked.join().unwrap(), Err(NoGesture::Refused)));
+    assert_eq!(s.asked(), 0);
+    assert!(s.lock.reserve(1000, 1_000).is_ok());
 }
 
 #[test]
@@ -588,6 +625,15 @@ fn a_fingerprint_match_answers_the_waiting_request() {
     assert_eq!(reader.scans(), 2);
     assert_eq!(s.asked(), 0, "no PIN was needed");
     assert_eq!(s.rig.calls(), [("start", 1000), ("stop", 1000)]);
+}
+
+#[test]
+fn a_finger_still_answers_a_passkey_request_while_the_pin_is_paused() {
+    // P-36, #846.
+    let (s, _reader) = sensor_rig(true, true, &[MethodEnd::Success]);
+    s.verifier.paused.store(true, Ordering::SeqCst);
+    let answer = s.rig.presence.ask(1000, "example.org", &Cancel::default());
+    assert!(matches!(answer, Ok(Gesture::Match)));
 }
 
 #[test]

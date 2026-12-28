@@ -27,6 +27,13 @@
 //! try as a [`TypedPin`], and the back end lets the key operation decide, which saves the TPM a
 //! check of its own (#690; `a_pin_answers_the_request_with_the_stretched_pin_and_its_counted_try`).
 //!
+//! While every PIN on the computer is paused, because the TPM has counted half of its wrong tries (P-36), a
+//! request takes no PIN and the window learns why; a finger still answers
+//! (`a_passkey_request_takes_no_pin_while_it_is_paused`,
+//! `a_finger_still_answers_a_passkey_request_while_the_pin_is_paused`). A pause that begins while the window is
+//! open is caught when the PIN comes. Who has ended the pause with the account password types the PIN as always,
+//! and a wrong one spends one of the same tries as at a sign-in.
+//!
 //! The fingerprint reader runs while the request waits, on a thread of its own, and a match answers
 //! that request (`a_fingerprint_match_answers_the_waiting_request`). It stays off when the policy
 //! forbids it and when a match would open nothing, because the unlock window of ADR-0029 is closed:
@@ -47,7 +54,7 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use linuxhello_dbus::PromptId;
+use linuxhello_dbus::{passkey_notice, PromptId};
 use zeroize::Zeroizing;
 
 use super::{Account, Gesture, NoGesture, Presence, TypedPin};
@@ -126,6 +133,12 @@ impl Waiting {
     #[must_use]
     pub fn takes_gesture(&self) -> bool {
         self.accounts.is_empty() || self.chosen.is_some()
+    }
+
+    /// Whether the PIN was paused for the person when the request came, so that none is taken (P-36).
+    #[must_use]
+    pub fn pin_paused(&self) -> bool {
+        self.notices.contains(&passkey_notice::PIN_PAUSED)
     }
 }
 
@@ -324,17 +337,21 @@ pub struct PinCheck {
 
 impl PinCheck {
     /// The gesture that `pin` is for `uid`, with its try reserved in the PIN lock: the TPM is asked
-    /// only later, and settles it. A locked user, and a PIN that cannot be stretched, refuse the
-    /// request; in the second case the try goes back.
+    /// only later, and settles it. A locked user, a paused PIN and a PIN that cannot be stretched refuse the
+    /// request; in the last two cases the try goes back.
     fn take(&self, uid: u32, pin: &[u8]) -> Result<Gesture, NoGesture> {
         let now = (self.clock)();
         let attempt = self
             .lock
             .reserve_shared(uid, now)
             .map_err(|_| NoGesture::Refused)?;
+        let pause_try = self
+            .verifier
+            .pause_try(uid)
+            .map_err(|_| NoGesture::Refused)?;
         self.verifier
             .stretched(uid, pin)
-            .map(|auth| Gesture::Pin(TypedPin::new(auth, attempt, now)))
+            .map(|auth| Gesture::Pin(TypedPin::new(auth, attempt, now).with_pause_try(pause_try)))
             .map_err(|_| NoGesture::Refused)
     }
 }
@@ -567,6 +584,15 @@ impl WindowPresence {
         notices: &[&'static str],
         cancel: &Cancel,
     ) -> Ended {
+        // Asked before the turn is taken, because the provider may be slow to answer.
+        let paused = self
+            .pin
+            .as_ref()
+            .is_some_and(|pin| pin.verifier.held_back_for(uid).is_some());
+        let mut notices = notices.to_vec();
+        if paused {
+            notices.push(passkey_notice::PIN_PAUSED);
+        }
         // Declared before the turn is taken, so that it is dropped after the turn is given back, also
         // when starting the window panics (`a_unit_that_panics_leaves_no_request_waiting`).
         let mut seat = Seat {
@@ -585,14 +611,11 @@ impl WindowPresence {
             if cancel.is_fired() {
                 return (Err(NoGesture::Cancelled), None);
             }
-            let takes_pin = self.pin.is_some();
-            let (request, receiver) = self.desk.put(uid, rp_id, takes_pin, accounts, notices);
+            let pin = self.pin.as_ref().filter(|_| !paused);
+            let (request, receiver) = self.desk.put(uid, rp_id, pin.is_some(), accounts, &notices);
             seat.request = Some(request);
             // Before the window starts, so that no PIN it sends can come too early.
-            let pins = self
-                .pin
-                .as_ref()
-                .and_then(|pin| pin.inbox.expect_for(pin_target(uid, request)));
+            let pins = pin.and_then(|pin| pin.inbox.expect_for(pin_target(uid, request)));
             (request, receiver, pins, self.unit.start(uid))
         };
         if !started {

@@ -27,12 +27,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use linuxhello_dbus::{AuthMethod, PromptReason};
-use linuxhello_tpm_provider::wire::Auth;
+use linuxhello_tpm_provider::wire::{Auth, TpmLimits};
 use zeroize::Zeroizing;
 
 use crate::orchestrator::{Cancel, Method, MethodEnd};
-use crate::pinlock::service::PinLockService;
-use crate::pinlock::PinLockError;
+use crate::pinlock::service::{PauseTry, PinLockService};
+use crate::pinlock::{Pause, PinLockError};
 use crate::pinsocket::PinTarget;
 
 /// How often a waiting method looks at the cancel flag.
@@ -87,11 +87,46 @@ pub trait PinVerifier: Send + Sync {
         Err(VerifyError)
     }
 
-    /// For how many seconds at most no PIN is checked for anybody, because the TPM has counted
-    /// almost as many wrong tries as it allows (P-36, #835). `None` when PINs are checked, or when
+    /// For how many seconds at most no PIN of `uid` is checked, because the TPM has counted half of the
+    /// wrong tries it allows and `uid` has not ended the pause with the account password (P-36, #837,
+    /// #843). `None` when PINs are checked, or when
     /// nobody can say. It is asked after a [`VerifyError`], to tell the person why.
-    fn held_back_for(&self) -> Option<u32> {
+    fn held_back_for(&self, _uid: u32) -> Option<u32> {
         None
+    }
+
+    /// Asks whether a PIN of `uid` may go to the TPM now, for a caller that sends it there itself: a passkey
+    /// request, whose key operation checks the PIN (#846). `Ok(None)` when no PIN is paused, or when nobody can
+    /// say. `Ok(Some(_))` during a pause that `uid` has ended with the account password: one of their tries, which
+    /// a wrong PIN spends ([`PauseTry::failed`]) and a drop gives back. [`PinVerifier::verify`] asks this by itself.
+    ///
+    /// # Errors
+    ///
+    /// [`VerifyError`] while the PIN is paused: it must not be sent
+    /// (`a_pin_for_a_passkey_during_the_pause_is_never_sent_to_the_tpm`).
+    fn pause_try(&self, _uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        Ok(None)
+    }
+}
+
+/// The pause that the TPM's count `limits` means.
+pub fn pause_of(limits: &TpmLimits) -> Pause {
+    if limits.held_back_secs().is_some() {
+        Pause::Final
+    } else if limits.paused_secs().is_some() {
+        Pause::On
+    } else {
+        Pause::Off
+    }
+}
+
+/// For how many seconds at most a person's PIN is not checked, by the TPM's count `limits`; `ended` says that the
+/// pause was ended for this person and tries are left. The provider's stop holds in any case.
+pub fn paused_for(limits: &TpmLimits, ended: bool) -> Option<u32> {
+    if ended {
+        limits.held_back_secs()
+    } else {
+        limits.paused_secs()
     }
 }
 
@@ -125,6 +160,12 @@ pub trait KeyProbe: Send + Sync {
         self.pin_changed_at(uid)
             .map_or(PinRecordState::Absent, PinRecordState::Set)
     }
+
+    /// What the TPM says about its count of wrong tries, for the codes of a paused PIN (ADR-0024,
+    /// amendment of 2026-12-28). `None` when it cannot be asked: then no pause is claimed.
+    fn tpm_limits(&self) -> Option<TpmLimits> {
+        None
+    }
 }
 
 /// Seconds since the first call, from the monotonic clock: a change of the wall clock neither
@@ -156,6 +197,8 @@ pub struct CachedKeyProbe<P> {
     clock: fn() -> u64,
     /// The last answer for each user and when it was got.
     answers: Mutex<HashMap<u32, (u64, Option<bool>)>>,
+    /// The TPM's last count, which is one for all users, and when it was got.
+    limits: Mutex<Option<(u64, Option<TpmLimits>)>>,
 }
 
 impl<P: KeyProbe> CachedKeyProbe<P> {
@@ -170,6 +213,7 @@ impl<P: KeyProbe> CachedKeyProbe<P> {
             inner,
             clock,
             answers: Mutex::new(HashMap::new()),
+            limits: Mutex::new(None),
         }
     }
 
@@ -211,6 +255,20 @@ impl<P: KeyProbe> KeyProbe for CachedKeyProbe<P> {
     fn pin_record(&self, uid: u32) -> PinRecordState {
         self.inner.pin_record(uid)
     }
+
+    fn tpm_limits(&self) -> Option<TpmLimits> {
+        let now = (self.clock)();
+        let known = *self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, limits)) = known {
+            if now.saturating_sub(at) < KEY_PROBE_WINDOW_SECS {
+                return limits;
+            }
+        }
+        // Asked without the lock, as above.
+        let limits = self.inner.tpm_limits();
+        *self.limits.lock().unwrap_or_else(PoisonError::into_inner) = Some((now, limits));
+        limits
+    }
 }
 
 impl<T: KeyProbe + ?Sized> KeyProbe for Arc<T> {
@@ -224,6 +282,10 @@ impl<T: KeyProbe + ?Sized> KeyProbe for Arc<T> {
 
     fn pin_record(&self, uid: u32) -> PinRecordState {
         (**self).pin_record(uid)
+    }
+
+    fn tpm_limits(&self) -> Option<TpmLimits> {
+        (**self).tpm_limits()
     }
 }
 
@@ -282,8 +344,12 @@ impl PinVerifier for KeyAwareVerifier {
         self.inner.stretched(uid, pin)
     }
 
-    fn held_back_for(&self) -> Option<u32> {
-        self.inner.held_back_for()
+    fn held_back_for(&self, uid: u32) -> Option<u32> {
+        self.inner.held_back_for(uid)
+    }
+
+    fn pause_try(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        self.inner.pause_try(uid)
     }
 }
 
@@ -497,7 +563,7 @@ impl PinMethod {
             // (`a_held_back_pin_is_not_reported_as_wrong`).
             Err(VerifyError) => self
                 .verifier
-                .held_back_for()
+                .held_back_for(self.subject)
                 .map_or(MethodEnd::Unavailable, MethodEnd::LockedOut),
         }
     }

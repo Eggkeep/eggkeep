@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,9 +13,11 @@ use common::pin::{pin_extras, private_dir};
 use common::{call, connect, is_error, my_uid, next_within, pid, run, signals, Daemon};
 use linuxhello_agent::bus::polkit::Polkit;
 use linuxhello_agent::bus::{serve_with_extras, Extras};
+use linuxhello_agent::methods::pin::KeyProbe;
 use linuxhello_agent::pinlock::service::{wall_clock_seconds, LockStatus, PinLockService};
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::Config;
+use linuxhello_tpm_provider::wire::TpmLimits;
 use zbus::connection::Builder;
 use zbus::interface;
 use zbus::OwnedVariant;
@@ -46,11 +49,31 @@ impl Authority {
     }
 }
 
+/// A TPM that has counted as many wrong tries of 32 as the number says.
+#[derive(Default)]
+struct Counted(AtomicU32);
+
+impl KeyProbe for Counted {
+    fn key_loads(&self, _uid: u32) -> Option<bool> {
+        Some(true)
+    }
+
+    fn tpm_limits(&self) -> Option<TpmLimits> {
+        Some(TpmLimits {
+            counted: self.0.load(Ordering::SeqCst),
+            max_tries: 32,
+            interval_secs: 7200,
+            recovery_secs: 86_400,
+        })
+    }
+}
+
 /// The Agent, a polkit, and the counter in which three wrong PINs lock the PIN for ten minutes.
 struct World {
     daemon: Daemon,
     lock: Arc<PinLockService>,
     asked: Arc<Mutex<Vec<String>>>,
+    tpm: Arc<Counted>,
     _alive: Vec<zbus::Connection>,
     _dir: tempfile::TempDir,
 }
@@ -78,12 +101,14 @@ async fn world(polkit: bool, says: Option<bool>, after: Duration) -> World {
     }
     let (extras, _socket) = pin_extras(dir.path());
     let lock = extras.pin_lock.clone().unwrap();
+    let tpm = Arc::new(Counted::default());
     let service = serve_with_extras(
         Builder::address(daemon.address.as_str()),
         Config::new(vec![]),
         Some(UserPolicyStore::new(dir.path().join("users"))),
         Extras {
             polkit: Some(Polkit::on_bus(daemon.address.clone())),
+            key_probe: Some(Arc::clone(&tpm) as Arc<dyn KeyProbe>),
             ..extras
         },
     )
@@ -94,6 +119,7 @@ async fn world(polkit: bool, says: Option<bool>, after: Duration) -> World {
         daemon,
         lock,
         asked,
+        tpm,
         _alive: alive,
         _dir: dir,
     }
@@ -261,5 +287,50 @@ fn nobody_ends_the_lock_of_another_user_except_root() {
         }
         assert!(world.locked());
         assert!(world.asked.lock().unwrap().is_empty());
+    });
+}
+
+/// P-36, #843: see `docs/security/properties.md`.
+#[test]
+fn the_account_password_ends_a_paused_pin() {
+    run(async {
+        // Without the right password the pause stays.
+        let refused = world(true, Some(false), Duration::ZERO).await;
+        refused.tpm.0.store(16, Ordering::SeqCst);
+        let client = connect(&refused.daemon).await;
+        assert_eq!(end(&client, "end").await.0, "failure");
+        assert!(!refused.lock.pause_ended(my_uid()));
+
+        let world = world(true, Some(true), Duration::ZERO).await;
+        let client = connect(&world.daemon).await;
+        // One password ends the pause and the person's own lock.
+        world.tpm.0.store(16, Ordering::SeqCst);
+        world.lock_the_pin();
+        assert_eq!(end(&client, "both").await.0, "success");
+        assert!(world.lock.pause_ended(my_uid()));
+        assert!(!world.locked());
+        assert_eq!(
+            *world.asked.lock().unwrap(),
+            ["io.github.LinuxHello.end-pin-lock"]
+        );
+        // What the password cannot do is said before anybody is asked for it.
+        let refused = |name: &'static str, error: &'static str| {
+            let client = &client;
+            async move {
+                let id = prompt(client, name, my_uid()).await;
+                let result = call(client, "EndPinLock", &(id.as_str(),)).await;
+                let error = format!("io.github.LinuxHello.Error.{error}");
+                assert!(is_error(&result, &error), "{name}: {result:?}");
+            }
+        };
+        refused("tries-left", "InvalidArgument").await;
+        for _ in 0..3 {
+            world.lock.reserve_pause_try(my_uid()).unwrap().failed();
+        }
+        refused("used-up", "LimitReached").await;
+        world.lock.pause_over();
+        world.tpm.0.store(31, Ordering::SeqCst);
+        refused("last-try", "LimitReached").await;
+        assert_eq!(world.asked.lock().unwrap().len(), 1);
     });
 }

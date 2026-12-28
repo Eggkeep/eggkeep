@@ -107,6 +107,17 @@ TestCase {
         compare(findChild(page, "lock-feedback").kind, "good");
     }
 
+    function test_a_paused_pin_can_be_unlocked_on_its_page() {
+        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', statusJson: '[["pin-paused: 120","warning","x"]]' });
+        compare(findChild(page, "state").headline, "Your PIN is paused");
+        verify(findChild(page, "what-works").text.indexOf("three wrong tries") > 0);
+        findChild(page, "unlock").clicked();
+        compare(page.settings.lockResult, "unlocking");
+        page.settings.lockResult = "unlocked"; page.settings.statusJson = "[]";
+        verify(!findChild(page, "unlock").visible);
+        verify(!findChild(page, "what-works").visible);
+    }
+
     function test_the_overview_says_large_that_the_pin_is_locked_and_counts_down() {
         var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."],["pin-expired","warning",""]]' });
         verify(findChild(page, "banner").visible);
@@ -302,6 +313,10 @@ TestCase {
     function test_the_link_about_a_locked_pin_goes_away_with_the_lock() {
         var page = open("kcm_linuxhello_pin", everything);
         page.settings.statusJson = "[]";
+        verify(!findChild(page, "answer-pin-locked").visible);
+        // A paused PIN has an answer of its own, and only one link is shown.
+        page.settings.statusJson = '[["pin-paused: 120","warning","Your PIN is locked for your protection."]]';
+        verify(findChild(page, "answer-pin-paused").visible);
         verify(!findChild(page, "answer-pin-locked").visible);
     }
 }

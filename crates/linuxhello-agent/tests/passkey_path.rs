@@ -39,6 +39,7 @@ use linuxhello_agent::passkey::{PasskeyBackend, Route, TpmKeys, NOT_ALLOWED, OPE
 use linuxhello_agent::pinkdf::Params;
 use linuxhello_agent::pinlock::service::{Limits, PinLockService};
 use linuxhello_agent::pinlock::store::PinLockFile;
+use linuxhello_agent::pinlock::{EarlyEnd, Pause};
 use linuxhello_agent::pinrecord::PinRecordStore;
 use linuxhello_agent::pinsocket::{PinSocket, REPLY_ACCEPTED};
 use linuxhello_agent::policy::schema::RpProvider;
@@ -51,6 +52,7 @@ use linuxhello_ctap::ctap2::{GET_ASSERTION, MAKE_CREDENTIAL};
 use linuxhello_ctap::ctaphid::{frames, BROADCAST, CBOR, INIT, KEEPALIVE, REPORT_LEN};
 use linuxhello_ctap::{Split, Uhid};
 use linuxhello_dbus::ctap_status::NO_CREDENTIALS;
+use linuxhello_tpm_provider::client::TpmClient;
 use linuxhello_tpm_provider::keys::Tpm;
 use linuxhello_tpm_provider::server::Server;
 use linuxhello_tpm_provider::testing::SoftTpm;
@@ -328,6 +330,8 @@ enum Person {
     Refuses,
     /// Sees no window, because systemd does not start it.
     SeesNoWindow,
+    /// Finds a window that takes no PIN and says that it is paused, and refuses.
+    FindsNoPinField,
 }
 
 /// systemd and the window: counts the windows asked for, and wakes the thread that acts as one.
@@ -379,6 +383,17 @@ fn act_as_window(
                 run(call(connection, "RefusePasskeyRequest", &(request,))).expect("refused");
             }
             Person::SeesNoWindow => unreachable!("no window was opened"),
+            Person::FindsNoPinField => {
+                let told = |question| -> Vec<String> {
+                    let answer = run(call(connection, question, &(request,))).unwrap();
+                    answer.body().deserialize().unwrap()
+                };
+                assert!(told("GetPasskeyMethods").is_empty());
+                assert!(told("GetPasskeyNotices").contains(&"pin-paused".to_string()));
+                // A window that sends a PIN all the same is refused.
+                assert!(run(call(connection, "ExpectPasskeyPin", &(request,))).is_err());
+                run(call(connection, "RefusePasskeyRequest", &(request,))).expect("refused");
+            }
         }
     }
 }
@@ -397,13 +412,17 @@ struct WholePath {
     browser: Browser,
     person: Arc<Mutex<Person>>,
     asked_for: Arc<Mutex<u32>>,
+    /// What checks a PIN at a sign-in, the counter it shares with the passkeys, and the provider.
+    verifier: Arc<TpmVerifier>,
+    lock: Arc<PinLockService>,
+    tpm: TpmClient,
     /// Checks signatures: a second software TPM, because the provider holds the first.
     judge: Tpm,
     _judge: SoftTpm,
     _helper: Connection,
     _agent: Connection,
     _provider: Sender<()>,
-    _soft: SoftTpm,
+    soft: SoftTpm,
     _dir: tempfile::TempDir,
     _daemon: Daemon,
 }
@@ -434,9 +453,18 @@ impl WholePath {
         let tpm_socket = at("tpm.sock");
         let provider = provider(&tpm_socket, &soft);
         let records = || PinRecordStore::new(at("users"), my_uid());
-        let verifier = TpmVerifier::new(records(), &tpm_socket).with_params(Params::MINIMUM);
+        let limits = Limits {
+            max_attempts: 5,
+            lockout_secs: 600,
+            max_lockout_secs: 86_400,
+        };
+        let lock = PinLockService::start(PinLockFile::new(at("pinlock.toml"), my_uid()), limits);
+        let lock = Arc::new(lock);
+        let verifier = TpmVerifier::new(records(), &tpm_socket)
+            .with_params(Params::MINIMUM)
+            .with_pin_lock(Arc::clone(&lock));
         verifier.enrol(my_uid(), PIN).unwrap();
-        let verifier: Arc<dyn PinVerifier> = Arc::new(verifier);
+        let verifier = Arc::new(verifier);
 
         let inbox = Arc::<PinInbox>::default();
         let pin_socket = Arc::new(PinSocket::bind(&at("pin.sock"), my_uid()).unwrap());
@@ -470,18 +498,12 @@ impl WholePath {
             asked_for: Arc::clone(&asked_for),
             opened: Mutex::new(open),
         };
-        let limits = Limits {
-            max_attempts: 5,
-            lockout_secs: 600,
-            max_lockout_secs: 86_400,
-        };
-        let lock = PinLockService::start(PinLockFile::new(at("pinlock.toml"), my_uid()), limits);
         let presence =
             WindowPresence::new(Arc::clone(&desk), Arc::new(windows), Arc::new(|_| true)).with_pin(
                 PinCheck {
                     inbox,
-                    lock: Arc::new(lock),
-                    verifier,
+                    lock: Arc::clone(&lock),
+                    verifier: Arc::clone(&verifier) as Arc<dyn PinVerifier>,
                     clock: || 1_000,
                 },
             );
@@ -532,12 +554,15 @@ impl WholePath {
             browser: Browser::open(devices.recv().unwrap()),
             person,
             asked_for,
+            verifier,
+            lock,
+            tpm: TpmClient::new(&tpm_socket),
             judge: judge.open(),
             _judge: judge,
             _helper: helper,
             _agent: agent,
             _provider: provider,
-            _soft: soft,
+            soft,
             _dir: dir,
             _daemon: daemon,
         })
@@ -660,4 +685,70 @@ fn signature_without_user_presence_is_refused() {
     assert_eq!(path.windows(), before);
     assert_eq!(probe.data[32] & (FLAG_UP | FLAG_UV), 0);
     assert!(!path.is_signed_by(&probe, &listed));
+}
+
+/// Has the software TPM allow 16 wrong tries, so that there is a reserve between half of them and the provider's
+/// own stop. `false` without tpm2-tools, which `LH_REQUIRE_SWTPM=1` makes a failure.
+fn allow_sixteen_tries(path: &WholePath) -> bool {
+    let set = std::process::Command::new("tpm2_dictionarylockout")
+        .args(["-T", &path.soft.tcti(), "--setup-parameters"])
+        .args(["--max-tries=16", "--recovery-time=1000"])
+        .arg("--lockout-recovery-time=1000")
+        .status()
+        .is_ok_and(|status| status.success());
+    assert!(
+        set || std::env::var_os("LH_REQUIRE_SWTPM").is_none(),
+        "tpm2_dictionarylockout is required and did not run"
+    );
+    if !set {
+        eprintln!("SKIPPED: tpm2_dictionarylockout is not installed or refused");
+    }
+    set
+}
+
+/// P-36, #846: at half of the TPM's tries a passkey request sends no PIN to the TPM, and after the account
+/// password ended the pause a wrong PIN here is one of the three tries, as at a sign-in.
+#[test]
+fn a_pin_for_a_passkey_during_the_pause_is_never_sent_to_the_tpm() {
+    let Some(mut path) = WholePath::start() else {
+        return;
+    };
+    if !allow_sixteen_tries(&path) {
+        return;
+    }
+    let passkey = path.browser.make(HERE, false).unwrap();
+    let counted = |path: &WholePath| path.tpm.limits().unwrap().counted;
+    while path.tpm.limits().unwrap().paused_secs().is_none() {
+        assert_eq!(path.verifier.verify(my_uid(), b"135790"), Ok(false));
+    }
+    let half = counted(&path);
+    let nothing_reaches_the_tpm = |path: &WholePath, count: u32| {
+        path.person(Person::FindsNoPinField);
+        let answer = path.browser.sign_in(HERE, &[&passkey], true);
+        assert_eq!(answer.err(), Some(OPERATION_DENIED));
+        assert!(path.browser.make(HERE, false).is_err());
+        assert_eq!(counted(path), count);
+    };
+    nothing_reaches_the_tpm(&path, half);
+
+    assert_eq!(
+        path.lock.end_early(my_uid(), 1_000, Pause::On, true),
+        Ok(EarlyEnd::Possible)
+    );
+    // The right PIN costs nothing, as often as it is typed; each wrong one spends a try.
+    for spent in 1..=3 {
+        path.person(Person::Types(PIN));
+        for _ in 0..2 {
+            let answer = path.browser.sign_in(HERE, &[&passkey], true).unwrap();
+            assert!(path.is_sign_in(&answer, HERE, &passkey));
+        }
+        path.person(Person::Types(b"135790"));
+        let answer = path.browser.sign_in(HERE, &[&passkey], true);
+        assert_eq!(answer.err(), Some(OPERATION_DENIED));
+        assert_eq!(counted(&path), half + spent);
+    }
+    // Then the pause holds again, for a passkey and for a sign-in alike.
+    nothing_reaches_the_tpm(&path, half + 3);
+    assert!(path.verifier.verify(my_uid(), PIN).is_err());
+    assert_eq!(counted(&path), half + 3);
 }

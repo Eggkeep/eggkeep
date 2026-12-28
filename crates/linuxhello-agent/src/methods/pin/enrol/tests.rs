@@ -492,7 +492,7 @@ impl PinVerifier for NoAnswer {
     fn verify(&self, _uid: u32, _pin: &[u8]) -> Result<bool, crate::methods::pin::VerifyError> {
         Err(crate::methods::pin::VerifyError)
     }
-    fn held_back_for(&self) -> Option<u32> {
+    fn held_back_for(&self, _uid: u32) -> Option<u32> {
         self.0
     }
 }
@@ -507,7 +507,7 @@ impl PinEnrolment for NoAnswer {
     fn change(&self, _: u32, _: &[u8], _: &[u8], _: u32) -> Result<(), EnrolError> {
         Err(EnrolError::Tpm(ClientError::Failed))
     }
-    fn held_back_until_retry(&self) -> Option<u32> {
+    fn held_back_until_retry(&self, _uid: u32) -> Option<u32> {
         self.0
     }
 }

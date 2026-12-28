@@ -27,7 +27,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use linuxhello_dbus::status::PIN_LOCKED;
+use linuxhello_dbus::status::{split_code, PIN_LOCKED, PIN_PAUSED};
 use linuxhello_dbus::{
     is_password_word, PromptId, AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH,
 };
@@ -610,7 +610,7 @@ pub fn run(
 const MAX_CONDITIONS: usize = 8;
 
 /// Shows the Agent's conditions for the prompt's user as PAM messages, an error for `severe` and
-/// a text otherwise, each code once (`told` holds those already shown). A locked PIN is not shown but
+/// a text otherwise, each code once (`told` holds those already shown). A locked or paused PIN is not shown but
 /// returned, as its sentence: what the person can do instead depends on the methods that run. A call
 /// that fails is ignored: the status never changes the answer and never asks anything
 /// (`the_conditions_are_shown_as_pam_messages`, `a_failed_status_call_changes_nothing`).
@@ -627,7 +627,9 @@ fn tell(
         if told.len() >= MAX_CONDITIONS {
             return pin_locked;
         }
-        if code == PIN_LOCKED {
+        // A PIN paused for everybody is as much out of use as the person's own lock (P-36).
+        if [PIN_LOCKED, PIN_PAUSED].contains(&split_code(&code).0) {
+            // With both the person reads about the pause, which the Agent names last.
             pin_locked = Some(sentence);
             continue;
         }

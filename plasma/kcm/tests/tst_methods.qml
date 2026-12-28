@@ -75,7 +75,6 @@ TestCase {
         verify(Methods.saveResultText("NoAnswer").indexOf("did not answer") >= 0);
         verify(Methods.saveResultText("InvalidPolicy").indexOf("not allowed by the policy") >= 0);
         verify(Methods.saveResultText("InvalidArgument").indexOf("Set a PIN first") === 0);
-        verify(Methods.saveResultText("failure: ").indexOf("would leave") >= 0);
         compare(Methods.saveResultText("odd"), "The change was not saved (odd).");
     }
 
@@ -112,6 +111,15 @@ TestCase {
         verify(Methods.faceForSudoText().indexOf("at their own risk") > 0);
         // The line has to work when it is copied into a terminal.
         verify(Methods.faceForSudoSteps().indexOf("printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml") > 0);
+    }
+
+    // A right PIN that was not checked ended like this, and the page blamed the administrator (#830).
+    function test_a_save_without_a_reason_blames_nobody() {
+        for (var result of ["failure: ", "failure"]) {
+            var said = Methods.saveResultText(result);
+            verify(said.indexOf("does not know why") > 0, said);
+            verify(!/policy|administrator|PIN/.test(said), said);
+        }
     }
 
     function test_a_wrong_or_locked_pin_is_named_as_the_pin() {

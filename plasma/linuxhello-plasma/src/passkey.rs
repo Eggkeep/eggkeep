@@ -63,6 +63,8 @@ pub struct PasskeyRequestRust {
     pub(crate) second_passkey: bool,
     /// Whether the website wants to make a new passkey, and not to use one.
     pub(crate) new_passkey: bool,
+    /// Whether the request takes no PIN because every PIN on the computer is paused for this person.
+    pub(crate) pin_paused: bool,
     /// The colours of the person's desktop, as a JSON object by the names of Qt's `SystemPalette`; empty when
     /// the window must use its own (ADR-0034, amendment of 2026-12-28).
     pub(crate) colours_json: QString,
@@ -83,6 +85,7 @@ impl Default for PasskeyRequestRust {
             chosen: -1,
             second_passkey: false,
             new_passkey: false,
+            pin_paused: false,
             colours_json: QString::default(),
             request: None,
         }
@@ -143,20 +146,31 @@ pub(crate) async fn accounts(connection: &Connection, request: u64) -> Result<St
     Ok(serde_json::Value::Array(list).to_string())
 }
 
-/// What the Agent wants said with request `request`: whether it makes a new passkey, and whether to remind
-/// the person to make a second one elsewhere. A question
+/// What the Agent wants said with a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Notices {
+    /// The website wants to make a new passkey.
+    pub(crate) new_passkey: bool,
+    /// The person should make a second one elsewhere.
+    pub(crate) second_passkey: bool,
+    /// The request takes no PIN, because it is paused (P-36).
+    pub(crate) pin_paused: bool,
+}
+
+/// What the Agent wants said with request `request`. A question
 /// the Agent refuses, and a code this window does not know, show nothing: a notice never stops a
 /// passkey (`without_the_notices_the_window_asks_as_usual`; ADR-0018, amendment of 2026-12-23).
-pub(crate) async fn notices(connection: &Connection, request: u64) -> (bool, bool) {
+pub(crate) async fn notices(connection: &Connection, request: u64) -> Notices {
     let codes: Vec<String> = match call(connection, "GetPasskeyNotices", &(request,)).await {
         Ok(reply) => reply.body().deserialize().unwrap_or_default(),
         Err(_) => Vec::new(),
     };
     let says = |notice: &str| codes.iter().any(|code| code == notice);
-    (
-        says(passkey_notice::NEW_PASSKEY),
-        says(passkey_notice::SECOND_PASSKEY),
-    )
+    Notices {
+        new_passkey: says(passkey_notice::NEW_PASSKEY),
+        second_passkey: says(passkey_notice::SECOND_PASSKEY),
+        pin_paused: says(passkey_notice::PIN_PAUSED),
+    }
 }
 
 /// Tells the Agent that the person picked account `account` for request `request`.
@@ -257,17 +271,24 @@ impl PasskeyRequest {
             });
             let desktop = colours::desktop();
             let _ = qt.queue(move |mut object| {
-                let (request, website, accounts, (new, second), phase) = match found {
+                let (request, website, accounts, notices, phase) = match found {
                     Ok((request, website, accounts, notices)) => {
                         (Some(request), website, accounts, notices, "waiting")
                     }
-                    Err(_) => (None, String::new(), String::new(), (false, false), "failed"),
+                    Err(_) => (
+                        None,
+                        String::new(),
+                        String::new(),
+                        Notices::default(),
+                        "failed",
+                    ),
                 };
                 object.as_mut().rust_mut().get_mut().request = request;
                 object.as_mut().set_website(QString::from(&website));
                 object.as_mut().set_accounts_json(QString::from(&accounts));
-                object.as_mut().set_second_passkey(second);
-                object.as_mut().set_new_passkey(new);
+                object.as_mut().set_second_passkey(notices.second_passkey);
+                object.as_mut().set_new_passkey(notices.new_passkey);
+                object.as_mut().set_pin_paused(notices.pin_paused);
                 object.as_mut().set_colours_json(QString::from(&desktop));
                 object.as_mut().set_phase(QString::from(phase));
             });
