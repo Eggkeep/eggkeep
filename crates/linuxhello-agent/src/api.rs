@@ -17,6 +17,7 @@ use linuxhello_dbus::{AuthMethod, PromptId, PromptReason, PromptResult, PromptSt
 
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::CredentialIndex;
+use crate::enrolround::{covers, Round};
 use crate::methods::pin::KeyProbe;
 use crate::orchestrator::Cancel;
 use crate::passkeylist::{Locks, Numbered, OpenList};
@@ -308,6 +309,9 @@ pub struct Api {
     now: std::time::Duration,
     /// The lists of passkeys that a PIN opened, by the user who opened the prompt and its id.
     passkey_lists: HashMap<(u32, PromptId), OpenList>,
+    /// The rounds of changes to fingers and the face that a PIN opened, by the user who opened the prompt
+    /// and its id (ADR-0027, amendment of 2026-12-28).
+    rounds: HashMap<(u32, PromptId), Round>,
     /// The moments that close every open list of passkeys.
     locks: Arc<Locks>,
 }
@@ -338,6 +342,7 @@ impl Api {
             watchers: Vec::new(),
             now: std::time::Duration::ZERO,
             passkey_lists: HashMap::new(),
+            rounds: HashMap::new(),
             locks: Arc::default(),
         }
     }
@@ -1021,6 +1026,73 @@ impl Api {
         })
     }
 
+    /// Starts `action`, one of the calls that ask for the caller's PIN, as [`Api::begin_pin_change`] does,
+    /// and says whether an open round on this prompt stands in for the PIN
+    /// (`in_an_open_round_no_change_asks_for_the_pin`). This is the one place that decides it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::begin_pin_change`] with a PIN set.
+    pub fn begin_change(
+        &mut self,
+        caller: Caller,
+        prompt_id: &str,
+        has_pin: bool,
+        action: Action,
+    ) -> Result<(PinStart, bool), ApiError> {
+        let start = self.begin_pin_change(caller, prompt_id, true, has_pin)?;
+        self.set_job_action(start.opener_uid, &start.prompt, action);
+        let (now, locks) = (self.now, self.locks.count());
+        let key = (start.opener_uid, start.prompt.clone());
+        let in_round = covers(action)
+            && self.rounds.get_mut(&key).is_some_and(|round| {
+                let allowed = round.allows(now, locks);
+                if allowed {
+                    round.change_starts();
+                }
+                allowed
+            });
+        Ok((start, in_round))
+    }
+
+    /// Opens a round on the prompt of the job `generation`, whose PIN was right. `false` when that job is no
+    /// longer the prompt's current one: it was closed or opened again.
+    pub fn open_round(&mut self, uid: u32, prompt: &PromptId, generation: u64) -> bool {
+        let key = (uid, prompt.clone());
+        let current = self
+            .running
+            .get(&key)
+            .is_some_and(|(_, running)| *running == generation);
+        if current {
+            self.rounds
+                .insert(key, Round::new(self.now, self.locks.count()));
+        }
+        current
+    }
+
+    /// Closes the round of a prompt, if there is one.
+    pub fn close_round(&mut self, uid: u32, prompt: &PromptId) {
+        self.rounds.remove(&(uid, prompt.clone()));
+    }
+
+    /// Notes at `now` that the job `generation` of a prompt ended, which starts the minute of its round.
+    pub fn change_ended(
+        &mut self,
+        uid: u32,
+        prompt: &PromptId,
+        generation: u64,
+        now: std::time::Duration,
+    ) {
+        let key = (uid, prompt.clone());
+        let current = self
+            .running
+            .get(&key)
+            .is_some_and(|(_, running)| *running == generation);
+        if let Some(round) = self.rounds.get_mut(&key).filter(|_| current) {
+            round.change_ended(now);
+        }
+    }
+
     /// Starts the destructive reset of ADR-0003 on a prompt the caller opened: for its own user,
     /// after polkit says yes, or, for root, for the prompt's user without polkit
     /// (`reset_needs_polkit_or_root`, ADR-0027 point 5).
@@ -1111,15 +1183,31 @@ impl Api {
         caller: Caller,
         prompt_id: &str,
     ) -> Result<FaceTestStart, ApiError> {
-        let result = self.begin_face_test_unaudited(&caller, prompt_id);
+        self.begin_test(caller, prompt_id, Action::FaceTest)
+    }
+
+    /// Starts `action`, a test of the caller's own face or fingers, as [`Api::begin_face_test`] describes
+    /// (`a_finger_test_signs_nobody_in`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::begin_face_test`].
+    pub fn begin_test(
+        &mut self,
+        caller: Caller,
+        prompt_id: &str,
+        action: Action,
+    ) -> Result<FaceTestStart, ApiError> {
+        let result = self.begin_test_unaudited(&caller, prompt_id, action);
         self.audited(&caller, result)
     }
 
-    /// The work of [`Api::begin_face_test`], without the audit record.
-    fn begin_face_test_unaudited(
+    /// The work of [`Api::begin_test`], without the audit record.
+    fn begin_test_unaudited(
         &mut self,
         caller: &Caller,
         prompt_id: &str,
+        action: Action,
     ) -> Result<FaceTestStart, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
@@ -1136,7 +1224,7 @@ impl Api {
         }
         self.require_room_for_a_job(uid, subject)?;
         let stop = Cancel::default();
-        let generation = self.register_job(uid, &prompt, subject, &stop, Action::FaceTest);
+        let generation = self.register_job(uid, &prompt, subject, &stop, action);
         Ok(FaceTestStart {
             opener_uid: uid,
             prompt,
@@ -1247,6 +1335,7 @@ impl Api {
     fn retire_job(&mut self, uid: u32, prompt: &PromptId) {
         let key = (uid, prompt.clone());
         self.passkey_lists.remove(&key);
+        self.rounds.remove(&key);
         if let Some((stop, generation)) = self.running.remove(&key) {
             stop.cancel();
             let subject = self.running_subject.remove(&key).unwrap_or(uid);
@@ -1272,6 +1361,9 @@ impl Api {
         let (now, locks) = (self.now, self.locks.count());
         self.passkey_lists.retain(|(uid, prompt), list| {
             list.is_open(now, locks) && store_has(&self.store, *uid, prompt)
+        });
+        self.rounds.retain(|(uid, prompt), round| {
+            round.lives(now, locks) && store_has(&self.store, *uid, prompt)
         });
     }
 

@@ -90,6 +90,7 @@ pub const CAPABILITIES: &[&str] = &[
     "ListFingerprints",
     "ListPasskeyWebsites",
     "MethodEnded",
+    "OpenEnrolment",
     "OpenPasskeyList",
     "PromptStarted",
     "RefusePasskeyRequest",
@@ -98,6 +99,7 @@ pub const CAPABILITIES: &[&str] = &[
     "SetPin",
     "SetUserPolicy",
     "TestFace",
+    "TestFingerprint",
     "Unsubscribe",
     "WatchPrompts",
 ];
