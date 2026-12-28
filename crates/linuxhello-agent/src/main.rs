@@ -54,6 +54,7 @@ use linuxhello_agent::pinsocket::{PinSocket, PinTarget};
 use linuxhello_agent::policy::load;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::{prompt_hosts_from, Config};
+use linuxhello_agent::unlock::open::{Opener, Openings};
 use linuxhello_agent::unlock::{Closer, UnlockEvent, UnlockState};
 use linuxhello_agent::vkey::{CtapHelper, HeldKeys, VirtualKeys};
 use linuxhello_dbus::notify::{watchdog_interval, Notifier};
@@ -223,8 +224,10 @@ fn wait_for_the_provider(limit: Duration) {
 /// every lock, logout and suspend that logind announces. When the system bus closes it listens
 /// again after [`LOGIND_RETRY`]; a lock it missed meanwhile leaves that window as the TPM has it.
 fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
-    let state = UnlockState::new(closer, Arc::new(LogindSessions::system()))
-        .with_audit(Arc::new(Audit::journal()));
+    let state = Arc::new(
+        UnlockState::new(closer, Arc::new(LogindSessions::system()))
+            .with_audit(Arc::new(Audit::journal())),
+    );
     std::thread::spawn(move || {
         wait_for_the_provider(PROVIDER_WAIT);
         state.handle(UnlockEvent::Started);
@@ -232,7 +235,7 @@ fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
             let watched = futures_lite::future::block_on(watch(None, |event| {
                 // First, because closing the windows can take a while.
                 locks.hear(event);
-                state.handle(event);
+                state.hear(event);
             }));
             if let Err(error) = watched {
                 eprintln!("linuxhello-agent: cannot listen to logind: {error}");
@@ -410,6 +413,7 @@ async fn run() -> zbus::Result<()> {
     // A lock ends the open lists of passkeys too (ADR-0027, amendment of 2026-12-26).
     let locks = Arc::new(Locks::default());
     close_unlock_windows(Arc::clone(&tpm) as Arc<dyn Closer>, Arc::clone(&locks));
+    let openings = Openings::new(Arc::clone(&tpm) as Arc<dyn Opener>, Arc::clone(&locks));
     let ctap_pending = Pending::default();
     // One index for the passkey requests and for `Reset`, so that both take turns writing it.
     let credential_index = Arc::new(CredentialIndex::new(
@@ -502,7 +506,8 @@ async fn run() -> zbus::Result<()> {
                 Arc::new(Audit::journal()),
             )
             .with_index(Arc::clone(&credential_index))
-            .with_portable(Arc::new(portable)),
+            .with_portable(Arc::new(portable))
+            .with_openings(openings.clone()),
         )),
         ctap_pending: Some(ctap_pending),
         // Only the window that systemd runs for a waiting request may make these calls (P-75).
@@ -512,6 +517,8 @@ async fn run() -> zbus::Result<()> {
         }),
         credential_index: Some(credential_index),
         locks: Some(locks),
+        // After a start only the PIN counts; then a match opens the unlock window (ADR-0029).
+        openings: Some(openings),
     };
     let connection = serve_with_extras(
         Builder::system(),

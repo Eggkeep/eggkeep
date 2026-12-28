@@ -43,6 +43,7 @@ use crate::pinkdf::{stretch, KdfError, Params, SALT_BYTES};
 use crate::pinrecord::{
     now_unix, KeyedHistory, PinRecord, PinRecordStore, RecordError, UnlockRecord, MAX_HISTORY,
 };
+use crate::unlock::open::Opener;
 use crate::unlock::{CloseFault, Closer};
 
 /// Why a PIN could not be set or changed.
@@ -600,6 +601,62 @@ impl KeyProbe for TpmVerifier {
             Ok(None) => super::PinRecordState::Absent,
             Err(_) => super::PinRecordState::Damaged,
         }
+    }
+}
+
+impl Opener for TpmVerifier {
+    /// Asks the TPM whether the unlock index of `uid` was written since the start. `false` without a
+    /// record, without an index of the Agent's current key, and without an answer
+    /// (`without_an_answer_from_the_tpm_only_the_pin_is_accepted`).
+    fn pin_typed_since_start(&self, uid: u32) -> bool {
+        let Ok(Some(record)) = self.records.load(uid) else {
+            return false;
+        };
+        self.ours(&record)
+            .cloned()
+            .is_some_and(|unlock| self.client.pin_typed_since_start(unlock).unwrap_or(false))
+    }
+
+    fn open_after_match(&self, uid: u32) -> bool {
+        let Ok(Some(record)) = self.records.load(uid) else {
+            return false;
+        };
+        let (Some(unlock), Some(agent)) = (self.ours(&record).cloned(), self.agent_now()) else {
+            return false;
+        };
+        let opened = self.client.open_window_by_match(
+            record.blobs,
+            unlock,
+            agent.blobs.clone(),
+            agent.password(),
+        );
+        self.noted(uid, opened)
+    }
+
+    /// A window that is open already is left alone, which spares a hardware TPM the write.
+    fn open_with_pin(&self, uid: u32, pin: Auth) -> bool {
+        let Ok(Some(record)) = self.records.load(uid) else {
+            return false;
+        };
+        let Some(unlock) = self.openable(uid, &record).cloned() else {
+            return false;
+        };
+        if self.client.window_is_open(unlock.clone()).unwrap_or(false) {
+            return true;
+        }
+        let opened = self.client.open_window(record.blobs, unlock, pin);
+        self.noted(uid, opened)
+    }
+}
+
+impl TpmVerifier {
+    /// Whether `opened` says that the window is open; one that could not be opened is recorded.
+    fn noted(&self, uid: u32, opened: Result<bool, ClientError>) -> bool {
+        let open = matches!(opened, Ok(true));
+        if !open {
+            self.note(uid, WindowNote::NotOpened);
+        }
+        open
     }
 }
 

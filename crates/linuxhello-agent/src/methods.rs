@@ -6,6 +6,7 @@
 //!
 //! C4 component: `methodOrch` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
+pub mod after_pin;
 pub mod face;
 pub mod fingerprint;
 pub mod pin;
