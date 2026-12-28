@@ -153,6 +153,8 @@ TestCase {
             verify(!findChild(page, "ask-pin").visible, "no field before a button is pressed");
             findChild(page, way[0]).clicked();
             compare(page.settings.calls, [], "nothing happens before the PIN");
+            // The reminder comes when it is of use: just before the picture.
+            compare(findChild(page, "hint").text.indexOf("glasses") > 0, way[0] === "record-face");
             verify(findChild(page, "ask-pin").visible && !findChild(page, way[0]).visible);
             findChild(page, "asked-pin").text = "246810";
             findChild(page, "confirm").clicked();

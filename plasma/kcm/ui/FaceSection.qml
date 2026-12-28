@@ -67,6 +67,7 @@ ColumnLayout {
         objectName: "ask-pin"
         question: section.asked === "delete" ? "Delete your face?" : section.asked === "record" ? (section.hasFace ? "Add another picture of your face?" : "Record your face?") : ""
         action: section.asked === "delete" ? "Delete" : "Record"
+        hint: section.asked === "record" ? Face.pictureHint(section.hasFace) : ""
         onConfirmed: pin => {
             section.last = section.asked;
             section.asked = "";

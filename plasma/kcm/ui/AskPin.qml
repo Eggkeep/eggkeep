@@ -10,6 +10,7 @@ ColumnLayout {
     id: ask
     property string question: "" // "Delete your face?"; empty while nothing is asked
     property string action: ""   // on the button: "Delete"
+    property string hint: ""     // what to think of before going on; empty for nothing
     signal confirmed(string pin)
     signal cancelled()
     visible: question !== ""
@@ -17,6 +18,7 @@ ColumnLayout {
 
     // On a line of its own, so that it fits a narrow window.
     QQC2.Label { objectName: "question"; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: ask.question + " Type your PIN:"; font.bold: true }
+    QQC2.Label { objectName: "hint"; Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""; text: ask.hint }
     RowLayout {
         spacing: Kirigami.Units.largeSpacing
         Kirigami.PasswordField {

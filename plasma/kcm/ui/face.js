@@ -30,7 +30,7 @@ function busy(faceResult) {
 function stateText(faceJson) {
     var has = hasFace(faceJson);
     if (has === null) return "";
-    return has ? "Your face is set up. You can sign in by looking at the camera. Does it not always recognise you? Press Improve recognition: it adds another picture and keeps the ones you have. Take one with your glasses, one from a slightly different angle, one in the evening light. Three or four are enough; more make it slower."
+    return has ? "Your face is set up. You can sign in by looking at the camera. Does it not always recognise you? Press Improve recognition: it adds another picture and keeps the ones you have. Take one with your glasses and one without, one from a slightly different angle, one in the evening light. Three or four are enough; more make it slower."
                : "Press Record and type your PIN; then look straight at the camera until it is done.";
 }
 
@@ -68,4 +68,10 @@ function recordingResultText(faceResult) {
 function deletingText(faceResult) {
     if (faceResult === "failure: not-recognised") return "The PIN is not right. Your face was not deleted.";
     return resultText(faceResult);
+}
+
+// What to think of just before a picture is taken: `again` when there is one already.
+function pictureHint(again) {
+    return again ? "Do you wear glasses? Then take one picture with them and one without. Look straight at the camera, or turn your head a little."
+                 : "Look straight at the camera. If you wear glasses, start with the way you usually sit here; you can add a picture without them afterwards.";
 }
