@@ -30,4 +30,5 @@ ColumnLayout {
         }
         Feedback { objectName: "lock-feedback"; result: section.settings.lockResult; text: Pin.lockText(section.settings.lockResult) }
     }
+    MoreInformation { settings: section.settings; answer: "pin-locked"; about: "a locked PIN"; visible: section.locked !== "" }
 }

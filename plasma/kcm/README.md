@@ -13,6 +13,8 @@ System Settings shows one entry, *Linux Hello*, in its *System* group. It opens 
 | Passkeys | The passkeys that stay in this computer, and the ones a person can copy to another |
 | Where Each Method Works | A switch for the PIN, the fingerprint and the face in each place (logging in, unlocking, `sudo`, passkeys in apps), with a padlock where the administrator decides. Changes wait until **Apply**, which asks for one PIN for all of them. A method this computer does not have has no switch, and the policy keeps what it says about it |
 
+Where something may puzzle a person, such as a locked PIN or a second window in Chrome, a link opens the matching answer on the project's [page of questions and answers](https://linuxhello.github.io/questions.html) in their browser ([#833](https://github.com/LinuxHello/linux-hello/issues/833)). The page only names the answer. The [Agent Link](../linuxhello-plasma/) knows the address and asks the desktop to open it, because no page starts a program itself. When the desktop cannot, the page shows the address.
+
 **State:** what the parts of the pages do is built and tested in the desktop test VM, when they were still on one long page. The six pages are built and tested with a stand-in for the Agent.
 
 The face is built and tested against a stand-in for the Agent, but not yet in the test VM with a camera (#323). Howdy is the program that recognises a face with an infrared camera. The page says whether the person's face is set up and lets them do three things:

@@ -20,6 +20,8 @@ TestCase {
     function test_the_text_names_the_camera_and_howdy_and_promises_nothing_for_howdy_alone() {
         verify(Face.unavailableText().indexOf("infrared camera") > 0);
         compare(Face.unavailableText().indexOf("Once Howdy is installed"), -1);
+        // The words name the command that installs it.
+        verify(Face.unavailableText().indexOf("sudo linuxhello-face install") > 0);
         verify(Face.unavailableText().indexOf("you can record your face here") > 0, "the wizard replaces these words");
     }
 
