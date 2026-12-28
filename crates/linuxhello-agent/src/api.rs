@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use linuxhello_dbus::{AuthMethod, PromptId, PromptReason, PromptResult, PromptState, SIGNALS};
+use linuxhello_tpm_provider::wire::TpmLimits;
 
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::CredentialIndex;
@@ -33,14 +34,20 @@ use crate::state::{Config, Error as StateError, Outcome, Peer, StateStore, Updat
 /// The longest D-Bus bus name, in bytes.
 const MAX_PEER_NAME: usize = 255;
 
-/// How a status call learns whether a user's PIN key still loads in the TPM (`tpm-cleared`).
+/// How a status call learns what only the TPM knows: whether a user's PIN key still loads
+/// (`tpm-cleared`) and how many wrong tries it has counted (`pin-paused`, `pin-pause-near`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAnswer {
     /// Ask the key probe, here and now. The probe may wait for the TPM provider.
     Ask,
-    /// The answer the caller got from the probe before, outside the Agent's state lock (R-20,
-    /// #362): `Some(false)` when the key does not load, `None` when nobody could tell.
-    Known(Option<bool>),
+    /// The answers the caller got from the probe before, outside the Agent's state lock (R-20,
+    /// #362); `None` when nobody could tell.
+    Known {
+        /// `Some(false)` when the key does not load.
+        loads: Option<bool>,
+        /// The TPM's count and limits.
+        limits: Option<TpmLimits>,
+    },
 }
 
 /// Who is calling, as the bus told us.
@@ -1509,7 +1516,7 @@ impl Api {
     /// the program that opened the prompt (`GetPromptStatus`, ADR-0024 amendment of 2026-11-21).
     /// Before the prompt's result is a success, only what explains why Linux Hello may fail to
     /// sign the person in: `policy-pin-only`, `context-unsatisfiable` for `context` alone,
-    /// `pin-locked`, `pin-lock-damaged` and `tpm-cleared`; after a success also `pin-expires-soon` and
+    /// `pin-locked`, `pin-lock-damaged`, `pin-paused`, `pin-pause-near` and `tpm-cleared`; after a success also `pin-expires-soon` and
     /// `pin-expired` (`prompt_status_before_sign_in_says_only_why_it_may_fail`,
     /// `prompt_status_tells_the_expiry_only_after_success`).
     ///
@@ -1569,7 +1576,10 @@ impl Api {
     /// (`pin_first_is_said_only_where_a_finger_or_a_face_would_count`,
     /// `pin_first_is_not_said_for_a_locked_pin`).
     fn pin_first_helps(&self, uid: u32, context: &str, items: &[StatusItem]) -> bool {
-        use linuxhello_dbus::status::{PIN_LOCKED, PIN_LOCK_DAMAGED, TPM_CLEARED};
+        use linuxhello_dbus::status::{
+            split_code, PIN_LOCKED, PIN_LOCK_DAMAGED, PIN_PAUSED, TPM_CLEARED,
+        };
+        let out_of_use = [PIN_LOCKED, PIN_LOCK_DAMAGED, PIN_PAUSED, TPM_CLEARED];
         let sensors = [
             AuthMethod::Fingerprint.as_wire(),
             AuthMethod::Face.as_wire(),
@@ -1581,7 +1591,7 @@ impl Api {
         has_pin
             && !items
                 .iter()
-                .any(|item| [PIN_LOCKED, PIN_LOCK_DAMAGED, TPM_CLEARED].contains(&&*item.code))
+                .any(|item| out_of_use.contains(&split_code(&item.code).0))
             && self.policy_of(uid).is_ok_and(|policy| {
                 policy
                     .methods_for(context)
@@ -1616,8 +1626,8 @@ impl Api {
     ) -> Result<Vec<(String, String, String)>, ApiError> {
         use linuxhello_dbus::status::{
             context_unsatisfiable_on_the_bus, split_code, Severity, PIN_EXPIRED, PIN_EXPIRES_SOON,
-            PIN_FIRST, PIN_FIRST_SENTENCE, PIN_LOCKED, PIN_LOCK_DAMAGED, POLICY_PIN_ONLY,
-            TPM_CLEARED,
+            PIN_FIRST, PIN_FIRST_SENTENCE, PIN_LOCKED, PIN_LOCK_DAMAGED, PIN_PAUSED,
+            PIN_PAUSE_NEAR, POLICY_PIN_ONLY, TPM_CLEARED,
         };
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
@@ -1643,6 +1653,7 @@ impl Api {
             ]
             .contains(&code)
                 || code == this_context
+                || [PIN_PAUSED, PIN_PAUSE_NEAR].contains(&split_code(code).0)
                 || (signed_in && [PIN_EXPIRES_SOON, PIN_EXPIRED].contains(&split_code(code).0))
         };
         let mut items = self.status_items(subject, key)?;
@@ -1670,6 +1681,32 @@ impl Api {
     ) -> Result<Vec<StatusItem>, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         self.status_items(uid, key)
+    }
+
+    /// What the TPM's count of wrong tries means for every PIN on this computer: paused, or close to it
+    /// when fewer tries are left than one person is allowed before their own lock (ADR-0024, amendment of
+    /// 2026-12-28). The same for everybody, since the TPM counts for all together.
+    fn pause_item(&self, limits: &TpmLimits) -> Option<StatusItem> {
+        use linuxhello_dbus::status::{
+            pin_pause_near_code, pin_pause_near_sentence, pin_paused_code, pin_paused_sentence,
+            Severity,
+        };
+        let (code, sentence) = match (limits.paused_secs(), limits.tries_before_pause()) {
+            (Some(seconds), _) => (
+                pin_paused_code(seconds.into()),
+                pin_paused_sentence(seconds.into()),
+            ),
+            (None, Some(left)) if left < self.pin_lock.as_ref()?.allowed_tries()? => {
+                (pin_pause_near_code(left), pin_pause_near_sentence(left))
+            }
+            _ => return None,
+        };
+        Some(StatusItem {
+            code,
+            severity: Severity::Warning,
+            sentence,
+            detail: None,
+        })
     }
 
     /// Every condition that affects user `uid`, with the detail kept.
@@ -1709,12 +1746,13 @@ impl Api {
                 });
             }
         }
-        let key_loads = match key {
-            KeyAnswer::Ask => self
-                .key_probe
-                .as_ref()
-                .and_then(|probe| probe.key_loads(uid)),
-            KeyAnswer::Known(answer) => answer,
+        let probe = self.key_probe.as_ref();
+        let (key_loads, limits) = match key {
+            KeyAnswer::Ask => (
+                probe.and_then(|probe| probe.key_loads(uid)),
+                probe.and_then(|probe| probe.tpm_limits()),
+            ),
+            KeyAnswer::Known { loads, limits } => (loads, limits),
         };
         if key_loads == Some(false) {
             items.push(StatusItem {
@@ -1749,12 +1787,14 @@ impl Api {
                 }),
             }
         }
+        let changed_at = probe.and_then(|probe| probe.pin_changed_at(uid));
+        // Only a person who has a PIN hears that every PIN is paused
+        // (`the_pause_names_no_user`).
+        if let (Some(_), Some(limits)) = (changed_at, limits) {
+            items.extend(self.pause_item(&limits));
+        }
         // The PIN's expiry: a warning only, the PIN keeps working (ADR-0021, amendment of
         // 2026-11-21, points 1 and 6; `status_says_a_pin_expires_soon_from_fourteen_days_before`).
-        let changed_at = self
-            .key_probe
-            .as_ref()
-            .and_then(|probe| probe.pin_changed_at(uid));
         if let Some(changed_at) = changed_at {
             let days = policy.pin_rules().expiry_days;
             match crate::pinrecord::expiry(changed_at, (self.clock)(), days) {
@@ -2514,7 +2554,12 @@ mod tests {
         };
         let (api, _tmp) = prompt_api("", probe);
         assert!(api.pin_first_helps(1000, "unlock", &[]));
-        for code in ["pin-locked", "pin-lock-damaged", "tpm-cleared"] {
+        for code in [
+            "pin-locked",
+            "pin-lock-damaged",
+            "tpm-cleared",
+            "pin-paused: 5",
+        ] {
             assert!(
                 !api.pin_first_helps(1000, "unlock", &[item(code)]),
                 "{code}"
@@ -2641,11 +2686,23 @@ mod tests {
                 .with_user_policy_store(Some(store))
                 .with_key_probe(Some(std::sync::Arc::new(Fixed(Some(false)))));
             let status = api
-                .get_status_with(status_caller(1000), KeyAnswer::Known(known))
+                .get_status_with(
+                    status_caller(1000),
+                    KeyAnswer::Known {
+                        loads: known,
+                        limits: None,
+                    },
+                )
                 .unwrap();
             assert_eq!(status.len(), expected, "{known:?}: {status:?}");
             let details = api
-                .get_status_details_with(status_caller(0), KeyAnswer::Known(known))
+                .get_status_details_with(
+                    status_caller(0),
+                    KeyAnswer::Known {
+                        loads: known,
+                        limits: None,
+                    },
+                )
                 .unwrap();
             assert_eq!(details.len(), expected, "{known:?}: {details:?}");
         }
@@ -3212,6 +3269,120 @@ mod tests {
         assert_eq!(api.get_pin_state(nobody), Err(ApiError::Denied));
     }
 
+    /// User 1000 has a PIN and 1001 has none; the TPM says what is in the field.
+    struct Counting(Option<TpmLimits>);
+
+    impl crate::methods::pin::KeyProbe for Counting {
+        fn key_loads(&self, _uid: u32) -> Option<bool> {
+            Some(true)
+        }
+        fn pin_changed_at(&self, uid: u32) -> Option<u64> {
+            (uid != 1001).then_some(1_000)
+        }
+        fn tpm_limits(&self) -> Option<TpmLimits> {
+            self.0
+        }
+    }
+
+    /// An API whose TPM has counted `counted` wrong tries of 32 and forgets one in two hours; every person
+    /// may be wrong five times.
+    fn counting_api(counted: Option<u32>) -> (Api, tempfile::TempDir) {
+        use crate::pinlock::service::{Limits, PinLockService};
+        use crate::pinlock::store::PinLockFile;
+        let tmp = crate::private_tempdir();
+        let (store, _admin) = store_with_admin(&tmp);
+        let limits = Limits {
+            max_attempts: 5,
+            lockout_secs: 900,
+            max_lockout_secs: 86_400,
+        };
+        let uid = rustix::process::getuid().as_raw();
+        let lock =
+            PinLockService::start(PinLockFile::new(tmp.path().join("lock.toml"), uid), limits);
+        let probe = Counting(counted.map(|counted| TpmLimits {
+            counted,
+            max_tries: 32,
+            interval_secs: 7200,
+            recovery_secs: 86_400,
+        }));
+        let api = Api::new(Config::new(vec![]))
+            .with_user_policy_store(Some(store))
+            .with_pin_lock(Some(lock))
+            .with_clock(at_1000)
+            .with_key_probe(Some(Arc::new(probe)));
+        (api, tmp)
+    }
+
+    #[test]
+    fn a_held_back_pin_is_said_before_the_sign_in() {
+        for (counted, expected) in [
+            (0, None),
+            (11, None),
+            (12, Some("pin-pause-near: 4")),
+            (15, Some("pin-pause-near: 1")),
+            (16, Some("pin-paused: 120")),
+            (18, Some("pin-paused: 360")),
+            (32, Some("pin-paused: 1440")),
+        ] {
+            let (mut api, _tmp) = counting_api(Some(counted));
+            let expected: Vec<&str> = expected.into_iter().collect();
+            let status = api.get_status(status_caller(1000)).unwrap();
+            let codes: Vec<&str> = status.iter().map(|(code, _, _)| &**code).collect();
+            assert_eq!(codes, expected, "{counted}");
+            assert!(status.iter().all(|(_, severity, _)| severity == "warning"));
+            let id = prompt("p1");
+            api.open_prompt_from(on_peer(0, ":1.1"), ":1.1", &id, Some(1000))
+                .unwrap();
+            assert_eq!(
+                prompt_codes(&api, on_peer(0, ":1.1"), &id, "unlock"),
+                expected,
+                "{counted}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_paused_pin_is_not_asked_for_first_after_a_start() {
+        for (counted, expected) in [(16, vec!["pin-paused: 120"]), (0, vec!["pin-first"])] {
+            let (mut api, _tmp) = counting_api(Some(counted));
+            let id = prompt("p1");
+            api.open_prompt_from(on_peer(0, ":1.1"), ":1.1", &id, Some(1000))
+                .unwrap();
+            let codes: Vec<String> = api
+                .get_prompt_status_after_start(
+                    on_peer(0, ":1.1"),
+                    &id,
+                    "unlock",
+                    KeyAnswer::Ask,
+                    Some(false),
+                )
+                .unwrap()
+                .into_iter()
+                .map(|(code, _, _)| code)
+                .collect();
+            assert_eq!(codes, expected);
+        }
+    }
+
+    #[test]
+    fn the_pause_names_no_user() {
+        for counted in [12, 16] {
+            let (api, _tmp) = counting_api(Some(counted));
+            let one = api.get_status(status_caller(1000)).unwrap();
+            assert_eq!(one.len(), 1);
+            assert_eq!(one, api.get_status(status_caller(1002)).unwrap());
+            assert!(!format!("{one:?}").contains("100"), "{one:?}");
+            // Nobody without a PIN hears of it.
+            assert_eq!(api.get_status(status_caller(1001)).unwrap(), vec![]);
+        }
+    }
+
+    #[test]
+    fn an_unreadable_tpm_count_claims_no_pause() {
+        let (api, _tmp) = counting_api(None);
+        assert_eq!(api.get_status(status_caller(1000)).unwrap(), vec![]);
+    }
+
     #[test]
     fn status_codes_are_a_closed_set() {
         use linuxhello_dbus::status::{Severity, CODES, CONTEXTS, OTHER_CONTEXT};
@@ -3232,6 +3403,8 @@ mod tests {
                 assert!(
                     (base == "context-unsatisfiable"
                         && (CONTEXTS.contains(&parameter) || parameter == OTHER_CONTEXT))
+                        || linuxhello_dbus::status::minutes_of_pin_paused(code).is_some()
+                        || linuxhello_dbus::status::tries_of_pin_pause_near(code).is_some()
                         || (base == "pin-expires-soon"
                             && linuxhello_dbus::status::days_of_pin_expires_soon(code).is_some()),
                     "unknown parameter {code}"

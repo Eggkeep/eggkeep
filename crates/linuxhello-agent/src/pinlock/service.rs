@@ -232,6 +232,15 @@ impl PinLockService {
         self.tpm_limit_known
     }
 
+    /// How many wrong PINs one person is allowed before their own lock; `None` when the record cannot be
+    /// trusted and nobody may try one.
+    pub fn allowed_tries(&self) -> Option<u32> {
+        match &*self.state() {
+            State::Trusted(lock) => Some(lock.max_attempts()),
+            _ => None,
+        }
+    }
+
     /// The cap the TPM's limit put on the Agent's, if it did.
     pub fn tpm_cap(&self) -> Option<TpmCap> {
         *self.tpm_cap.lock().unwrap_or_else(PoisonError::into_inner)

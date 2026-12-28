@@ -689,3 +689,32 @@ fn the_verifier_of_the_running_agent_passes_on_how_long_a_pin_is_held_back() {
     let verifier = KeyAwareVerifier::new(inner, Arc::new(ProbeSays(Some(true))));
     assert_eq!(verifier.held_back_for(), Some(7200));
 }
+
+/// Counts how often the TPM's count is read.
+struct CountingLimits(AtomicU32);
+
+impl KeyProbe for CountingLimits {
+    fn key_loads(&self, _uid: u32) -> Option<bool> {
+        None
+    }
+    fn tpm_limits(&self) -> Option<TpmLimits> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Some(TpmLimits {
+            counted: 16,
+            max_tries: 32,
+            interval_secs: 7200,
+            recovery_secs: 86_400,
+        })
+    }
+}
+
+#[test]
+fn a_status_call_storm_reads_the_tpms_count_once_per_window() {
+    // As the running Agent holds it: the cache over a shared probe (R-20, #362; #837).
+    let inner = Arc::new(CountingLimits(AtomicU32::new(0)));
+    let cached = CachedKeyProbe::with_clock(Arc::clone(&inner), || 100);
+    for _ in 0..5 {
+        assert_eq!(cached.tpm_limits().unwrap().paused_secs(), Some(7200));
+    }
+    assert_eq!(inner.0.load(Ordering::SeqCst), 1);
+}

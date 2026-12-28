@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use linuxhello_tpm_provider::client::{ClientError, TpmClient};
-use linuxhello_tpm_provider::wire::{Auth, Password, Unlock};
+use linuxhello_tpm_provider::wire::{Auth, Password, TpmLimits, Unlock};
 use zeroize::Zeroizing;
 
 use super::enrol::PinEnrolment;
@@ -265,6 +265,8 @@ impl TpmVerifier {
         let keep = usize::try_from(history)
             .unwrap_or(MAX_HISTORY)
             .min(MAX_HISTORY);
+        self.unless_paused()
+            .map_err(|_| EnrolError::Tpm(ClientError::Locked))?;
         // The TPM must first accept the current PIN, always: the answer of `change_auth` cannot tell a
         // wrong PIN from an outage, so a change that began there would count a provider that did
         // not answer as a wrong PIN (`a_change_with_no_provider_is_not_a_wrong_pin`, R-18, #360).
@@ -439,9 +441,22 @@ impl TpmVerifier {
         Ok((record, auth))
     }
 
+    /// Refuses while every PIN is paused, before one is sent to the TPM (ADR-0024, amendment of
+    /// 2026-12-28; `a_paused_pin_is_never_sent_to_the_tpm`). A count that cannot be read is no pause:
+    /// the provider's own stop then decides
+    /// (`an_unreadable_tpm_count_claims_no_pause`). Checks that run at the same time may each spend a
+    /// try after they looked; that stop is behind them too.
+    fn unless_paused(&self) -> Result<(), VerifyError> {
+        match self.held_back_for() {
+            Some(_) => Err(VerifyError),
+            None => Ok(()),
+        }
+    }
+
     /// The record of `uid` and the stretched PIN, when the TPM says that `pin` is right; `None` when
     /// it says wrong. The TPM is asked once.
     fn checked(&self, uid: u32, pin: &[u8]) -> Result<Option<(PinRecord, Auth)>, VerifyError> {
+        self.unless_paused()?;
         let (record, auth) = self.stretch_for(uid, pin)?;
         let blobs = record.blobs.clone();
         let right = match &record.unlock {
@@ -499,7 +514,7 @@ impl PinVerifier for TpmVerifier {
     }
 
     fn held_back_for(&self) -> Option<u32> {
-        self.client.limits().ok()?.held_back_secs()
+        self.client.limits().ok()?.paused_secs()
     }
 }
 
@@ -609,6 +624,10 @@ impl KeyProbe for TpmVerifier {
             Ok(None) => super::PinRecordState::Absent,
             Err(_) => super::PinRecordState::Damaged,
         }
+    }
+
+    fn tpm_limits(&self) -> Option<TpmLimits> {
+        self.client.limits().ok()
     }
 }
 

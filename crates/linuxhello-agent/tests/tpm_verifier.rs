@@ -1633,21 +1633,28 @@ fn the_largest_list_of_the_bridge_fits() {
 }
 
 #[test]
-fn near_the_tpms_limit_the_right_pin_is_told_how_long_it_waits() {
-    // P-36, #835: wrong PINs use up the TPM's tries but one. The provider then checks no PIN, also
-    // not the right one, and the Agent says for how long at most.
+fn a_paused_pin_is_never_sent_to_the_tpm() {
+    // P-36, #837: at half of the TPM's tries the Agent asks it about no PIN any more, neither a wrong
+    // one nor the right one, and says for how long at most. The TPM's count shows that it was not asked.
     let Some(s) = stack() else { return };
     s.verifier.enrol(1000, b"1234").unwrap();
     assert_eq!(s.verifier.held_back_for(), None);
     let client = TpmClient::new(&s.socket);
     let limits = client.limits().unwrap();
-    for _ in 1..limits.max_tries {
+    let half = limits.max_tries.div_ceil(2);
+    for _ in 0..half {
         assert_eq!(s.verifier.verify(1000, b"wrong"), Ok(false));
     }
-    assert_eq!(s.verifier.verify(1000, b"1234"), Err(VerifyError));
-    assert_eq!(client.limits().unwrap().counted, limits.max_tries - 1);
-    assert_eq!(
-        s.verifier.held_back_for(),
-        Some(limits.interval_secs.max(1))
-    );
+    assert_eq!(client.limits().unwrap().counted, half);
+    for pin in [&b"wrong"[..], b"1234"] {
+        assert_eq!(s.verifier.verify(1000, pin), Err(VerifyError));
+        assert!(matches!(
+            s.verifier.change_pin(1000, pin, b"5678", 0),
+            Err(EnrolError::Tpm(_))
+        ));
+    }
+    assert_eq!(client.limits().unwrap().counted, half);
+    let wait = Some(limits.interval_secs.max(1));
+    assert_eq!(s.verifier.held_back_for(), wait);
+    assert_eq!(s.verifier.held_back_until_retry(), wait);
 }

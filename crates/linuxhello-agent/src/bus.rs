@@ -395,15 +395,21 @@ impl AgentService {
         self.api.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the PIN key of `uid` still loads, asked of the key probe on a thread of its own and
+    /// Whether the PIN key of `uid` still loads and what the TPM has counted, asked of the key probe on a thread of its own and
     /// never under the state lock, so that a slow TPM provider holds up no other call
     /// (`a_slow_key_probe_does_not_hold_up_other_calls`, R-20, #362). `None`, "nobody can tell",
     /// without a uid or a probe, or when [`MAX_PROBES`] are already being asked.
     async fn key_answer(&self, uid: Option<u32>) -> KeyAnswer {
         let (Some(uid), Some(probe)) = (uid, self.api().key_probe()) else {
-            return KeyAnswer::Known(None);
+            return KeyAnswer::Known {
+                loads: None,
+                limits: None,
+            };
         };
-        KeyAnswer::Known(off_thread(move || probe.key_loads(uid)).await.flatten())
+        let (loads, limits) = off_thread(move || (probe.key_loads(uid), probe.tpm_limits()))
+            .await
+            .unwrap_or_default();
+        KeyAnswer::Known { loads, limits }
     }
 
     /// Sends the `Closed` signal for every prompt that closed since the last call, to the peers
