@@ -7,7 +7,8 @@
 #   linuxhello            the Agent, the TPM provider, the face helper, the KeePassXC bridge,
 #                         linuxhello-ctl and their system files
 #   libpam-linuxhello     the PAM module and linuxhello-pam, which adds it to PAM files
-#   linuxhello-passkeys   the virtual security key and the passkey window
+#   linuxhello-passkeys   the virtual security key and the passkey window, and linuxhello-chrome, which
+#                         tells Google Chrome to leave new passkeys to Linux Hello
 #   linuxhello-greeter    the login screen for greetd, and linuxhello-greetd, which turns it on
 #   linuxhello-settings   the page in KDE's System Settings; it needs Plasma 6, so not on Ubuntu 24.04
 #   linuxhello-setup      the setup wizard for the first run
@@ -177,6 +178,7 @@ p=linuxhello-passkeys
 window="$root/plasma/linuxhello-prompt"
 put $p 755 "$musl/linuxhello-ctap" /usr/libexec/linuxhello/linuxhello-ctap
 put $p 755 "$plasma/linuxhello-prompt" /usr/libexec/linuxhello/linuxhello-prompt
+put $p 755 "$here/linuxhello-chrome" /usr/sbin/linuxhello-chrome
 for f in "$window"/qml/*.qml; do put $p 644 "$f" "/usr/share/linuxhello/prompt/$(basename "$f")"; done
 put $p 644 "$window/linuxhello-prompt.desktop" /usr/share/applications/linuxhello-prompt.desktop
 put $p 644 "$sec/dbus/io.github.LinuxHello.Ctap1.conf" /usr/share/dbus-1/system.d/io.github.LinuxHello.Ctap1.conf

@@ -6,7 +6,7 @@ status: draft
 owner: "@atterdag"
 concepts: [package, apt, install, pam, passkey]
 tags: [guide, packaging]
-sources: ["../packaging/deb/build-debs.sh", "../packaging/deb/linuxhello-pam", "prototype.md"]
+sources: ["../packaging/deb/build-debs.sh", "../packaging/deb/linuxhello-pam", "../packaging/deb/linuxhello-chrome", "prototype.md", "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/policy/resources/templates/policy_definitions/PasswordManager/PasswordManagerPasskeysEnabled.yaml"]
 date: 2026-12-26
 ---
 
@@ -21,7 +21,7 @@ This guide is for someone who wants to try Linux Hello on Ubuntu 24.04 or 26.04 
 | `linuxhello-desktop` | Everything below but Linux Hello's own login screen, **turned on** for `sudo`, the lock screen and SDDM, the login screen of Kubuntu |
 | `linuxhello` | The services in the background and the command `linuxhello-ctl` |
 | `libpam-linuxhello` | The part that `sudo`, the lock screen, SDDM and the text console ask, and the command `linuxhello-pam` that turns it on |
-| `linuxhello-passkeys` | The virtual security key that browsers see, and the window that asks you to confirm a passkey |
+| `linuxhello-passkeys` | The virtual security key that browsers see, the window that asks you to confirm a passkey, and the command `linuxhello-chrome`, [for people who use Google Chrome](#if-you-use-google-chrome) |
 | `linuxhello-greeter` | Linux Hello's own login screen, and the command `linuxhello-greetd` that turns it on |
 | `linuxhello-settings` | Linux Hello's page in KDE's System Settings. Ubuntu 26.04 only: it needs Plasma 6 |
 | `linuxhello-setup` | A setup wizard: it opens once by itself at your next login, if you have no PIN, and leads you through the PIN, a finger and your face |
@@ -80,6 +80,30 @@ Linux Hello does the rest. It chooses the infrared camera, unless Howdy's settin
 `linuxhello-face status` shows what is there and what is missing. `sudo linuxhello-face disable` switches the face off, and it stays off until `enable`.
 
 **What a face is worth.** Howdy does not check that it sees a living person. An infrared camera should be harder to fool with a photograph than an ordinary one, but nobody has tested that for Linux Hello. A passkey therefore never accepts a face alone.
+
+## If you use Google Chrome
+
+A passkey is a key that signs you in to a website instead of a password. Linux Hello keeps yours on this computer. Google Chrome can keep passkeys too, in Google Password Manager, the store that belongs to your Google account.
+
+When you are signed in to Chrome with a Google account and a website offers you a passkey, both ask at the same time: Chrome's window says that the passkey will be saved to Google Password Manager, and Linux Hello's window asks for your finger or PIN. It is then easy to end up with two passkeys for one account. If you cancel Chrome's window, Linux Hello can be left with a passkey that the website does not know and that never signs you in.
+
+To have only Linux Hello ask, run this and restart Chrome:
+
+```sh
+sudo linuxhello-chrome enable
+```
+
+It sets one of Chrome's policies, the settings that Chrome takes from the administrator of a computer. The policy is called `PasswordManagerPasskeysEnabled`, and the file is `/etc/opt/chrome/policies/managed/linuxhello-passkeys.json`. Nothing sets it unless you run the command.
+
+**What changes with it:**
+
+- Chrome no longer offers to save a *new* passkey itself. This holds for everybody who uses this computer.
+- Chrome says that it is managed by your organisation, even if there is none. It says so wherever an administrator has set a policy.
+- Chrome's window "Passkeys & Security Keys", with a QR code for a phone, still opens next to Linux Hello's. Answer in Linux Hello's window, and do not press **Cancel** in Chrome's: that stops the making of the passkey.
+
+**What stays:** the passwords in Chrome, and the passkeys that are already there. Google's description of the policy says that those still work. Do not delete them because of Linux Hello: for some website such a passkey may be the only one you have.
+
+`linuxhello-chrome status` says which it is, and `sudo linuxhello-chrome disable` lets Chrome save passkeys again. Removing the package `linuxhello-passkeys` does that too. The command changes nothing if another file on the computer sets the same policy, because somebody has then decided it already. It is for Google Chrome only; nobody has tried this policy with Chromium or other browsers.
 
 ## What to know about SDDM
 

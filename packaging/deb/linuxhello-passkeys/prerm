@@ -1,6 +1,9 @@
 #!/bin/sh
-# Stops the helper, and every virtual key with it, before the files go.
+# Stops the helper, and every virtual key with it, before the files go. Chrome may save new passkeys
+# itself again: without Linux Hello nothing else would offer to.
 set -e
+
+if [ "$1" = remove ]; then /usr/sbin/linuxhello-chrome disable || true; fi
 
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
   deb-systemd-invoke stop linuxhello-ctap.service >/dev/null || true
