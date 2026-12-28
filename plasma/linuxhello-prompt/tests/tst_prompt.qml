@@ -347,6 +347,18 @@ TestCase {
         }
     }
 
+    function test_what_to_do_is_one_whole_line_in_a_wide_font() {
+        var prompt = show({ pin: true, fingerprint: true });
+        var hint = findChild(prompt, "hint");
+        var before = hint.height;
+        verify(hint.contentWidth + 2 * hint.text.length > hint.width, "too wide without smaller letters");
+        hint.font.letterSpacing = 2;
+        wait(50);
+        compare(hint.lineCount, 1);
+        verify(hint.contentWidth <= hint.width, hint.contentWidth);
+        compare(hint.height, before);
+    }
+
     function test_the_real_window_loads_its_request_and_closing_it_refuses() {
         var component = Qt.createComponent("../qml/Main.qml");
         compare(component.status, Component.Ready, component.errorString());

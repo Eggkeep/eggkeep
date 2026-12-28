@@ -196,11 +196,16 @@ Rectangle {
             objectName: "hint"
             text: prompt.hint
             width: parent.width
+            // Always one line, in smaller letters where the font is wide, so that the window keeps its size
+            // when the sentence changes.
+            height: Math.ceil(hintLine.height)
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 11
             horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
+            verticalAlignment: Text.AlignVCenter
             color: prompt.colours.text
-            font.pixelSize: 17
-            font.bold: true
+            font { pixelSize: 17; bold: true }
+            FontMetrics { id: hintLine; font { pixelSize: 17; bold: true } }
         }
         // The accounts, then the ways to answer, then the wait: one after the other in the same room, so that the
         // window does not grow once it is open.
