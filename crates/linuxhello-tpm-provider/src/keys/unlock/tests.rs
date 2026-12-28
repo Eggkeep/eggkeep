@@ -72,7 +72,7 @@ fn the_tpm_refuses_the_lock_branch_on_an_unwritten_index() {
     let mut tpm = soft.open();
     let (r, a) = loaded(&mut tpm, &root, &agent, &unlock);
     let index = tpm.open_index(unlock.index).unwrap();
-    let written = tpm.write_zero(index, r, a, &unlock, &AGENT);
+    let written = tpm.write_value(index, (r, a), &unlock, &AGENT, 0);
     tpm.close_index(index);
     let _ = tpm.context.flush_context(a.into());
     let _ = tpm.context.flush_context(r.into());

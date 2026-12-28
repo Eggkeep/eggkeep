@@ -124,23 +124,25 @@ fn frames_have_a_length_and_a_limit() {
 #[test]
 fn limits_survive_encoding() {
     let limits = TpmLimits {
+        counted: 2,
         max_tries: 3,
         interval_secs: 1000,
         recovery_secs: 1000,
     };
     let body = encode_limits(&limits);
-    assert_eq!(body.len(), 13);
+    assert_eq!(body.len(), 17);
     assert_eq!(decode_limits(&body), Some(Ok(limits)));
 }
 
 #[test]
 fn a_limits_answer_that_is_not_exactly_one_answer_is_refused() {
     let body = encode_limits(&TpmLimits {
+        counted: 2,
         max_tries: 3,
         interval_secs: 1000,
         recovery_secs: 1000,
     });
-    for cut in 2..13 {
+    for cut in 2..17 {
         assert_eq!(decode_limits(&body[..cut]), None, "cut at {cut}");
     }
     let mut longer = body.clone();
@@ -260,6 +262,15 @@ fn a_request_holding_an_auth_value_is_built_without_growing_its_buffer() {
             agent_auth: auth(4),
         },
         Request::WindowIsOpen {
+            unlock: unlock(true),
+        },
+        Request::OpenWindowByMatch {
+            root: blobs(),
+            unlock: unlock(true),
+            agent: blobs(),
+            agent_auth: auth(4),
+        },
+        Request::PinTypedSinceStart {
             unlock: unlock(true),
         },
         seal(None),
@@ -454,6 +465,29 @@ fn the_unlock_requests_survive_the_wire() {
                 assert!(root == blobs() && u == unlock(with_match) && agent == blobs());
                 assert_eq!(*agent_auth, [4; AUTH_BYTES]);
             }
+            _ => panic!("another request"),
+        }
+        match roundtrip(&Request::OpenWindowByMatch {
+            root: blobs(),
+            unlock: unlock(with_match),
+            agent: blobs(),
+            agent_auth: auth(4),
+        }) {
+            Request::OpenWindowByMatch {
+                root,
+                unlock: u,
+                agent,
+                agent_auth,
+            } => {
+                assert!(root == blobs() && u == unlock(with_match) && agent == blobs());
+                assert_eq!(*agent_auth, [4; AUTH_BYTES]);
+            }
+            _ => panic!("another request"),
+        }
+        match roundtrip(&Request::PinTypedSinceStart {
+            unlock: unlock(with_match),
+        }) {
+            Request::PinTypedSinceStart { unlock: u } => assert!(u == unlock(with_match)),
             _ => panic!("another request"),
         }
         match roundtrip(&Request::WindowIsOpen {
@@ -1115,4 +1149,30 @@ fn the_password_seeds_decode_as_their_names_say() {
         Some(Ok(_))
     ));
     assert!(decode_password(seed!("response", "password_129_bytes")).is_none());
+}
+
+#[test]
+fn the_wait_is_the_longest_time_until_one_more_try() {
+    let limits = |counted, max_tries| TpmLimits {
+        counted,
+        max_tries,
+        interval_secs: 7200,
+        recovery_secs: 86_400,
+    };
+    // With room for a wrong try nothing is held back.
+    assert_eq!(limits(0, 32).held_back_secs(), None);
+    assert_eq!(limits(30, 32).held_back_secs(), None);
+    // One short of the limit: the TPM has to forget one try.
+    assert_eq!(limits(31, 32).held_back_secs(), Some(7200));
+    // At the limit the TPM itself is locked, for its own time.
+    assert_eq!(limits(32, 32).held_back_secs(), Some(86_400));
+    assert_eq!(limits(40, 32).held_back_secs(), Some(86_400));
+    // A TPM that says nothing useful holds everything back, and never for no time at all.
+    let silent = TpmLimits {
+        counted: 0,
+        max_tries: 0,
+        interval_secs: 0,
+        recovery_secs: 0,
+    };
+    assert_eq!(silent.held_back_secs(), Some(1));
 }

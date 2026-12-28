@@ -38,6 +38,7 @@ ColumnLayout {
         visible: forgot.checked && section.pinSet
         text: Reset.warning()
     }
+    MoreInformation { settings: section.settings; answer: "forgot-pin"; about: "a forgotten PIN"; visible: forgot.checked && section.pinSet }
     QQC2.Label {
         Layout.fillWidth: true
         wrapMode: Text.Wrap

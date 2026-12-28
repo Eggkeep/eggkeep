@@ -34,6 +34,8 @@
 //! `passkeyFileResult`. So that the page can ask for a new password twice, `refresh()` looks whether
 //! the file is there; it never opens it.
 //!
+//! `openAnswer(name)` has the desktop open an answer of the project's website (#833); see `answers`.
+//!
 //! Every call runs on a thread of its own and hands its answer to Qt's thread; the page never waits
 //! on the bus. It starts no program (ADR-0026).
 //!
@@ -56,6 +58,7 @@ use zbus::message::Type;
 use zbus::{Connection, MatchRule, Message, MessageStream};
 use zeroize::Zeroizing;
 
+use crate::answers;
 use crate::bridge::qobject::AgentSettings;
 use crate::passkey::visible;
 
@@ -129,6 +132,9 @@ pub struct AgentSettingsRust {
     /// The last action on that list: empty, `opening`, `open`, `deleting`, `deleted`, `closed`, or why not
     /// (`failure: not-recognised` for a wrong PIN, `Damaged`, …).
     pub(crate) passkeys_result: QString,
+    /// The address of the answer on the website that the desktop could not open, for the person to type;
+    /// else empty.
+    pub(crate) answer_address: QString,
     /// Tells the thread that holds the open list what to do; `None` while there is none.
     pub(crate) passkeys: Option<mpsc::Sender<ListOrder>>,
     /// Which opening of the list the page shows: what an earlier one still says is not for it.
@@ -1206,6 +1212,24 @@ impl AgentSettings {
     /// Ends the recording, the test or whatever else runs now; its result becomes `cancelled: `.
     pub fn cancel(self: Pin<&mut Self>) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Has the desktop open the answer `name` of the project's website; a name that is not on the list of
+    /// `answers` opens nothing. When the desktop cannot, `answerAddress` holds the address.
+    pub fn open_answer(mut self: Pin<&mut Self>, name: &QString) {
+        self.as_mut().set_answer_address(QString::default());
+        let Some(address) = answers::address(&name.to_string()) else {
+            return;
+        };
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let shown = futures_lite::future::block_on(async {
+                answers::must_be_shown(Connection::session().await, &address).await
+            });
+            if shown {
+                let _ = qt.queue(move |object| object.set_answer_address(QString::from(&address)));
+            }
+        });
     }
 
     /// Runs one action on a thread of its own: the result property that `set_result` sets is

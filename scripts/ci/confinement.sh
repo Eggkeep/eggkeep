@@ -239,14 +239,20 @@ check "another_user_cannot_ask_for_a_face_check" '! sudo -u lh python3 -c "impor
 # then not end the sign-in); that is a stricter layer than the default and is accepted.
 store_layer $'[context.login]\nmethods = ["face"]\nfactors = 1'
 stub 0
-check "a_face_that_howdy_accepts_is_a_success" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "^RESULT success"'
+# Nobody typed a PIN here since the machine started, so a face signs nobody in, whatever Howdy says
+# (ADR-0029, amendment of 2026-12-28; #829). The checks below therefore use the settings page's test of
+# the face, which runs the same helper and signs nobody in.
+check "a_face_alone_signs_nobody_in_before_the_pin" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "^RESULT failure"'
+sed 's/authflow/faceflow/; s/agent.Authenticate(prompt, "login")/agent.TestFace(prompt)/' /tmp/auth_flow.py > /tmp/face_flow.py
+chmod 644 /tmp/face_flow.py
+check "a_face_that_howdy_accepts_is_a_success" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "^RESULT success"'
 # Asked for an infrared camera, as the Agent asks when the policy requires one, the helper finds no
 # camera in Howdy's settings (there are none here) and answers 255 without starting the stand-in,
 # which would have answered 0: the face fails closed (P-52).
 face_ir() { sudo python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("/run/linuxhello-face/face.sock"); s.sendall(b"check lh ir\n"); print(s.recv(1)[0])'; }
 check "face_is_not_tried_without_an_infrared_camera" '[ "$(face_ir)" = 255 ]'
 stub 11
-check "a_face_that_howdy_rejects_is_a_failure_with_a_reason" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "RESULT failure .not-recognised"'
+check "a_face_that_howdy_rejects_is_a_failure_with_a_reason" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "RESULT failure .not-recognised"'
 # Where Howdy runs: in an instance of the face unit, under the helper's profile, for the account
 # being signed in, and not in the Agent's unit. The stand-in imports a module from its own directory,
 # as Howdy's compare script does (snapshot, recorders.video_capture); checks its label, its argument,
@@ -258,7 +264,7 @@ stub_py 'import sys, time' 'import sibling' 'label = open("/proc/self/attr/curre
   'time.sleep(3)' 'sys.exit(0 if ok else 11)'
 printf 'SIBLING = True\n' | sudo tee /lib/security/howdy/sibling.py >/dev/null
 face_unit_check() {
-  sudo -u lh python3 /tmp/auth_flow.py $LHUID > /tmp/face_unit.out 2>&1 &
+  sudo -u lh python3 /tmp/face_flow.py $LHUID > /tmp/face_unit.out 2>&1 &
   local flow=$! pid="" cgroup
   for _ in $(seq 50); do pid=$(pgrep -f -n '/lib/security/howdy/compare.py' || true); [[ -n $pid ]] && break; sleep 0.1; done
   [[ -n $pid ]] || { echo "the stand-in never ran"; wait $flow; return 1; }
@@ -276,7 +282,7 @@ stub_py 'import os, socket, sys' 'def refused(attempt):' '    try:' '        att
   '          lambda: connect("/run/dbus/system_bus_socket"), lambda: connect("/run/linuxhello/pin.sock"),' \
   '          lambda: socket.create_connection(("1.1.1.1", 53), timeout=2), lambda: open("/etc/shadow").read()]' \
   'sys.exit(0 if all(refused(c) for c in checks) else 11)'
-check "howdy_cannot_reach_the_agents_state_its_sockets_the_bus_or_the_network" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "^RESULT success"'
+check "howdy_cannot_reach_the_agents_state_its_sockets_the_bus_or_the_network" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "^RESULT success"'
 # The face check runs as an account of its own, not root (ADR-0023, amendment of 2026-12-07; #525),
 # so file permissions refuse what the profile might let through (threat T23). Two files in a folder
 # the profile lets Howdy read: a world-readable one, which shows the path is allowed, and a root-only
@@ -288,7 +294,7 @@ stub_py 'import os, pwd, sys' 'ok = os.geteuid() != 0 and pwd.getpwuid(os.geteui
   'open("/lib/security/howdy/readable.txt").read()' \
   'try:' '    open("/lib/security/howdy/root-only.txt").read()' '    ok = False' 'except PermissionError:' '    pass' \
   'sys.exit(0 if ok else 11)'
-check "the_face_check_cannot_read_a_root_only_file" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "^RESULT success"'
+check "the_face_check_cannot_read_a_root_only_file" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "^RESULT success"'
 sudo rm -f /lib/security/howdy/readable.txt /lib/security/howdy/root-only.txt
 # Howdy's Python libraries place memory on NUMA nodes while loading (mbind, get_mempolicy,
 # set_mempolicy). A stand-in that makes the three calls and then accepts must still end in a success:
@@ -297,14 +303,14 @@ sudo rm -f /lib/security/howdy/readable.txt /lib/security/howdy/root-only.txt
 stub_py 'import ctypes, sys' 'libc = ctypes.CDLL(None, use_errno=True)' \
   'for number in (237, 238, 239):  # mbind, set_mempolicy, get_mempolicy on x86-64' \
   '    libc.syscall(number, 0, 0, 0, 0, 0, 0)' 'sys.exit(0)'
-check "a_face_check_that_places_memory_is_not_killed_by_the_filter" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "^RESULT success"'
+check "a_face_check_that_places_memory_is_not_killed_by_the_filter" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "^RESULT success"'
 # The face check writes no face model (#315): a stand-in that can write one, or make the folder,
 # rejects; one that is refused accepts, and the sign-in succeeds.
 stub_py 'import os, sys' 'def refused(attempt):' '    try:' '        attempt()' '        return False' '    except OSError:' '        return True' \
   'ok = refused(lambda: open("/lib/security/howdy/models/" + sys.argv[1] + ".dat", "w"))' \
   'ok = ok and refused(lambda: os.mkdir("/lib/security/howdy/models/x"))' 'sys.exit(0 if ok else 11)'
 sudo install -d -m755 /lib/security/howdy/models
-check "the_face_check_cannot_write_a_face_model" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID | grep -q "^RESULT success"'
+check "the_face_check_cannot_write_a_face_model" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "^RESULT success"'
 sudo rmdir /lib/security/howdy/models
 # Recording and deleting (#315), through the helper's second socket, as root, which may connect
 # (the Agent's calls for it come later). A stand-in plays Howdy's cli.py: it records only if it runs

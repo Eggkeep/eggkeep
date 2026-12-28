@@ -45,6 +45,7 @@ struct Stack {
     _soft: SoftTpm,
     _dir: tempfile::TempDir,
     _stop: mpsc::Sender<()>,
+    _server: std::thread::JoinHandle<()>,
 }
 
 fn stack() -> Option<Stack> {
@@ -52,13 +53,7 @@ fn stack() -> Option<Stack> {
     let dir = private_tempdir();
     let socket = dir.path().join("tpm.sock");
     let records = dir.path().join("users");
-    let mut server = Server::bind(&socket, me(), me(), my_gid(), soft.open()).unwrap();
-    let (stop, stopped) = mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        while stopped.try_recv() != Err(mpsc::TryRecvError::Disconnected) {
-            let _ = server.serve_one();
-        }
-    });
+    let (stop, server) = serve(&soft, &socket);
     let verifier =
         TpmVerifier::new(PinRecordStore::new(&records, me()), &socket).with_params(Params::MINIMUM);
     Some(Stack {
@@ -68,7 +63,39 @@ fn stack() -> Option<Stack> {
         _soft: soft,
         _dir: dir,
         _stop: stop,
+        _server: server,
     })
+}
+
+/// The provider at `socket` on the TPM `soft`, until the sender is dropped.
+fn serve(
+    soft: &SoftTpm,
+    socket: &std::path::Path,
+) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let mut server = Server::bind(socket, me(), me(), my_gid(), soft.open()).unwrap();
+    let (stop, stopped) = mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        while stopped.try_recv() != Err(mpsc::TryRecvError::Disconnected) {
+            let _ = server.serve_one();
+        }
+    });
+    (stop, thread)
+}
+
+/// The same stack after a restart of the machine: the TPM started again, and so did the provider.
+fn restarted(mut s: Stack) -> Stack {
+    let (never, _) = mpsc::channel();
+    drop(std::mem::replace(&mut s._stop, never));
+    // Wakes the provider from its wait, so that it sees the end and lets go of the TPM.
+    drop(std::os::unix::net::UnixStream::connect(&s.socket));
+    let ended = std::mem::replace(&mut s._server, std::thread::spawn(|| {}));
+    ended.join().unwrap();
+    s._soft.reboot();
+    let _ = std::fs::remove_file(&s.socket);
+    let (stop, server) = serve(&s._soft, &s.socket);
+    s._stop = stop;
+    s._server = server;
+    s
 }
 
 #[test]
@@ -972,6 +999,79 @@ fn a_right_pin_at_the_lock_screen_opens_the_window() {
 }
 
 #[test]
+fn after_a_start_no_match_opens_the_window_before_the_pin() {
+    use linuxhello_agent::unlock::open::Opener;
+    let Some(s) = stack() else { return };
+    let agent = agent_key(&s, "agent-key.toml");
+    let verifier = with_agent(&s, &agent, &Notes::default());
+    verifier.enrol(1000, b"1234").unwrap();
+    assert!(verifier.pin_typed_since_start(1000));
+    let s = restarted(s);
+    assert!(!verifier.pin_typed_since_start(1000));
+    assert!(!verifier.open_after_match(1000));
+    // The PIN for `sudo` is no unlock, and a wrong one is none either.
+    assert_eq!(verifier.verify_and_open(1000, b"1234", false), Ok(true));
+    assert_eq!(verifier.verify_and_open(1000, b"9999", true), Ok(false));
+    assert!(!verifier.pin_typed_since_start(1000));
+    // The PIN at the login screen is.
+    assert_eq!(verifier.verify_and_open(1000, b"1234", true), Ok(true));
+    assert!(verifier.pin_typed_since_start(1000));
+    assert!(match_opens(&s, &agent));
+}
+
+#[test]
+fn a_match_at_the_lock_screen_opens_the_window_after_the_pin() {
+    use linuxhello_agent::unlock::open::Opener;
+    let Some(s) = stack() else { return };
+    let agent = agent_key(&s, "agent-key.toml");
+    let verifier = with_agent(&s, &agent, &Notes::default());
+    verifier.enrol(1000, b"1234").unwrap();
+    close(&s, &agent);
+    assert!(verifier.pin_typed_since_start(1000), "a lock is no restart");
+    assert!(verifier.open_after_match(1000));
+    assert!(match_opens(&s, &agent));
+    close(&s, &agent);
+}
+
+#[test]
+fn a_right_passkey_pin_opens_the_window_also_after_a_start() {
+    use linuxhello_agent::unlock::open::Opener;
+    let Some(s) = stack() else { return };
+    let agent = agent_key(&s, "agent-key.toml");
+    let verifier = with_agent(&s, &agent, &Notes::default());
+    verifier.enrol(1000, b"1234").unwrap();
+    let s = restarted(s);
+    let pin = |pin| verifier.stretched(1000, pin).unwrap();
+    assert!(!verifier.open_with_pin(1000, pin(b"9999")));
+    assert!(!match_opens(&s, &agent));
+    assert!(verifier.open_with_pin(1000, pin(b"1234")));
+    assert!(match_opens(&s, &agent));
+    // A window that is open already stays so.
+    assert!(verifier.open_with_pin(1000, pin(b"1234")));
+}
+
+#[test]
+fn without_an_answer_from_the_tpm_only_the_pin_is_accepted() {
+    use linuxhello_agent::unlock::open::Opener;
+    let Some(s) = stack() else { return };
+    let agent = agent_key(&s, "agent-key.toml");
+    let verifier = with_agent(&s, &agent, &Notes::default());
+    assert!(!verifier.pin_typed_since_start(1000), "no PIN is set");
+    verifier.enrol(1000, b"1234").unwrap();
+    assert!(verifier.pin_typed_since_start(1000));
+    // An index of another key of the Agent, and a provider that is not there.
+    let other = agent_key(&s, "other-key.toml");
+    assert!(!with_agent(&s, &other, &Notes::default()).pin_typed_since_start(1000));
+    let nobody = TpmVerifier::new(
+        PinRecordStore::new(&s.records, me()),
+        s.records.join("no.sock"),
+    )
+    .with_agent_key(Arc::clone(&agent));
+    assert!(!nobody.pin_typed_since_start(1000));
+    assert!(!nobody.open_after_match(1000));
+}
+
+#[test]
 fn a_right_pin_for_sudo_does_not_open_the_window() {
     let Some(s) = stack() else { return };
     let agent = agent_key(&s, "agent-key.toml");
@@ -986,7 +1086,7 @@ fn a_right_pin_for_sudo_does_not_open_the_window() {
 }
 
 #[test]
-fn a_passkey_pin_does_not_open_the_unlock_window() {
+fn checking_a_passkey_pin_alone_does_not_open_the_unlock_window() {
     let Some(s) = stack() else { return };
     let agent = agent_key(&s, "agent-key.toml");
     let verifier = with_agent(&s, &agent, &Notes::default());
@@ -1530,4 +1630,24 @@ fn the_largest_list_of_the_bridge_fits() {
         list.replace(1000, &most, || true).unwrap();
         assert_eq!(list.load(1000).unwrap().len(), most.len());
     }
+}
+
+#[test]
+fn near_the_tpms_limit_the_right_pin_is_told_how_long_it_waits() {
+    // P-36, #835: wrong PINs use up the TPM's tries but one. The provider then checks no PIN, also
+    // not the right one, and the Agent says for how long at most.
+    let Some(s) = stack() else { return };
+    s.verifier.enrol(1000, b"1234").unwrap();
+    assert_eq!(s.verifier.held_back_for(), None);
+    let client = TpmClient::new(&s.socket);
+    let limits = client.limits().unwrap();
+    for _ in 1..limits.max_tries {
+        assert_eq!(s.verifier.verify(1000, b"wrong"), Ok(false));
+    }
+    assert_eq!(s.verifier.verify(1000, b"1234"), Err(VerifyError));
+    assert_eq!(client.limits().unwrap().counted, limits.max_tries - 1);
+    assert_eq!(
+        s.verifier.held_back_for(),
+        Some(limits.interval_secs.max(1))
+    );
 }

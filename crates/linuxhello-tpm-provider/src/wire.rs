@@ -97,16 +97,55 @@ impl Password {
     }
 }
 
-/// What the TPM says about its own dictionary-attack lockout: the limits it enforces on wrong
-/// authorisations, for every key at once.
+/// How many wrong tries before its limit the TPM is left alone: the provider never spends the last
+/// one, so that no PIN, and no loop of wrong and right PINs, can drive the TPM into a lockout that
+/// only an administrator ends (#345, review finding R-02).
+pub const RESERVED_TRIES: u32 = 1;
+
+/// Whether a check of a PIN may be made when the TPM has counted `counter` wrong tries of `limit`:
+/// only if one more wrong try would still be [`RESERVED_TRIES`] short of the limit. A limit of zero
+/// leaves no room, which is the safe reading of a TPM that says nothing useful
+/// (`the_last_try_before_the_limit_is_never_spent`).
+pub fn has_room(counter: u32, limit: u32) -> bool {
+    counter.saturating_add(RESERVED_TRIES) < limit
+}
+
+/// What the TPM says about its own dictionary-attack lockout: its count of wrong authorisations
+/// and the limits it enforces on them, for every key at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TpmLimits {
+    /// How many wrong authorisations the TPM counts now (`TPM2_PT_LOCKOUT_COUNTER`).
+    pub counted: u32,
     /// How many wrong authorisations the TPM allows before it locks (`TPM2_PT_MAX_AUTH_FAIL`).
     pub max_tries: u32,
     /// Seconds after which one wrong authorisation stops counting (`TPM2_PT_LOCKOUT_INTERVAL`).
     pub interval_secs: u32,
     /// Seconds a lockout lasts (`TPM2_PT_LOCKOUT_RECOVERY`).
     pub recovery_secs: u32,
+}
+
+impl TpmLimits {
+    /// The longest time, in seconds and at least one, until the provider checks a PIN again; `None`
+    /// when it checks PINs now ([`has_room`]). It is an upper bound: the TPM says how often it
+    /// forgets a wrong try, but not when it last forgot one
+    /// (`the_wait_is_the_longest_time_until_one_more_try`).
+    #[must_use]
+    pub fn held_back_secs(&self) -> Option<u32> {
+        if has_room(self.counted, self.max_tries) {
+            return None;
+        }
+        let wait = if self.counted >= self.max_tries {
+            self.recovery_secs
+        } else {
+            // The tries to forget until one more wrong one is again short of the limit.
+            let above = self
+                .counted
+                .saturating_add(RESERVED_TRIES + 1)
+                .saturating_sub(self.max_tries);
+            above.saturating_mul(self.interval_secs)
+        };
+        Some(wait.max(1))
+    }
 }
 
 /// What the Agent asks.
@@ -215,6 +254,25 @@ pub enum Request {
     /// Whether the unlock window is open: whether U holds 1. [`STATUS_OK`] when it is,
     /// [`STATUS_WRONG`] when not. It opens no key, so it says quickly what a match could do now.
     WindowIsOpen {
+        /// The unlock index.
+        unlock: Unlock,
+    },
+    /// Open the unlock window after a fingerprint or face match at the login or lock screen: write 1 to
+    /// U with A's signature over a fresh nonce. [`STATUS_OK`] when it is open, [`STATUS_WRONG`] when the
+    /// PIN was not typed since the last start.
+    OpenWindowByMatch {
+        /// The root key.
+        root: Blobs,
+        /// Its unlock index.
+        unlock: Unlock,
+        /// The Agent's key A.
+        agent: Blobs,
+        /// A's password.
+        agent_auth: Auth,
+    },
+    /// Whether the PIN was typed since the last start: whether U has been written since then.
+    /// [`STATUS_OK`] when it was, [`STATUS_WRONG`] when not. It opens no key.
+    PinTypedSinceStart {
         /// The unlock index.
         unlock: Unlock,
     },
@@ -423,6 +481,10 @@ const OP_MAKE_CREDENTIAL_BY_MATCH: u8 = 18;
 const OP_SIGN_WITH_CREDENTIAL_BY_MATCH: u8 = 19;
 /// The operation byte of [`Request::WindowIsOpen`].
 const OP_WINDOW_IS_OPEN: u8 = 23;
+/// The operation byte of [`Request::OpenWindowByMatch`].
+const OP_OPEN_WINDOW_BY_MATCH: u8 = 24;
+/// The operation byte of [`Request::PinTypedSinceStart`].
+const OP_PIN_TYPED_SINCE_START: u8 = 25;
 /// The operation byte of [`Request::SealPassword`].
 const OP_SEAL_PASSWORD: u8 = 20;
 /// The operation byte of [`Request::UnsealPassword`].
@@ -719,6 +781,12 @@ fn request_length(request: &Request) -> usize {
             agent,
             ..
         }
+        | Request::OpenWindowByMatch {
+            root,
+            unlock,
+            agent,
+            ..
+        }
         | Request::OpenByMatch {
             root,
             unlock,
@@ -732,7 +800,9 @@ fn request_length(request: &Request) -> usize {
                 + field(&agent.private)
                 + field(&[0; AUTH_BYTES])
         }
-        Request::WindowIsOpen { unlock } => unlock_length(unlock),
+        Request::WindowIsOpen { unlock } | Request::PinTypedSinceStart { unlock } => {
+            unlock_length(unlock)
+        }
     }
 }
 
@@ -856,16 +926,22 @@ pub fn encode_request(request: &Request) -> Option<Zeroizing<Vec<u8>>> {
             agent,
             agent_auth,
         }
+        | Request::OpenWindowByMatch {
+            root,
+            unlock,
+            agent,
+            agent_auth,
+        }
         | Request::OpenByMatch {
             root,
             unlock,
             agent,
             agent_auth,
         } => {
-            body.push(if matches!(request, Request::CloseWindow { .. }) {
-                OP_CLOSE_WINDOW
-            } else {
-                OP_OPEN_BY_MATCH
+            body.push(match request {
+                Request::CloseWindow { .. } => OP_CLOSE_WINDOW,
+                Request::OpenWindowByMatch { .. } => OP_OPEN_WINDOW_BY_MATCH,
+                _ => OP_OPEN_BY_MATCH,
             });
             put(&mut body, &root.public)?;
             put(&mut body, &root.private)?;
@@ -873,6 +949,10 @@ pub fn encode_request(request: &Request) -> Option<Zeroizing<Vec<u8>>> {
             put(&mut body, &agent.public)?;
             put(&mut body, &agent.private)?;
             put(&mut body, &**agent_auth)?;
+        }
+        Request::PinTypedSinceStart { unlock } => {
+            body.push(OP_PIN_TYPED_SINCE_START);
+            put_unlock(&mut body, unlock)?;
         }
         Request::WindowIsOpen { unlock } => {
             body.push(OP_WINDOW_IS_OPEN);
@@ -1068,6 +1148,15 @@ pub fn decode_request(body: &[u8]) -> Option<Request> {
             unlock: reader.unlock()?,
             agent: reader.blobs()?,
             agent_auth: reader.auth()?,
+        },
+        OP_OPEN_WINDOW_BY_MATCH => Request::OpenWindowByMatch {
+            root: reader.blobs()?,
+            unlock: reader.unlock()?,
+            agent: reader.blobs()?,
+            agent_auth: reader.auth()?,
+        },
+        OP_PIN_TYPED_SINCE_START => Request::PinTypedSinceStart {
+            unlock: reader.unlock()?,
         },
         OP_WINDOW_IS_OPEN => Request::WindowIsOpen {
             unlock: reader.unlock()?,
@@ -1293,10 +1382,15 @@ pub fn decode_password(body: &[u8]) -> Option<Result<Password, u8>> {
     }
 }
 
-/// The body of an answer to [`Request::Limits`]: [`STATUS_OK`] and the three numbers, four bytes each.
+/// The body of an answer to [`Request::Limits`]: [`STATUS_OK`] and the four numbers, four bytes each.
 pub fn encode_limits(limits: &TpmLimits) -> Vec<u8> {
     let mut body = vec![STATUS_OK];
-    for number in [limits.max_tries, limits.interval_secs, limits.recovery_secs] {
+    for number in [
+        limits.counted,
+        limits.max_tries,
+        limits.interval_secs,
+        limits.recovery_secs,
+    ] {
         body.extend_from_slice(&number.to_be_bytes());
     }
     body
@@ -1306,14 +1400,15 @@ pub fn encode_limits(limits: &TpmLimits) -> Vec<u8> {
 /// `None` for anything that is not exactly one such answer.
 pub fn decode_limits(body: &[u8]) -> Option<Result<TpmLimits, u8>> {
     match body {
-        [STATUS_OK, rest @ ..] if rest.len() == 12 => {
+        [STATUS_OK, rest @ ..] if rest.len() == 16 => {
             let number = |at: usize| {
                 u32::from_be_bytes([rest[at], rest[at + 1], rest[at + 2], rest[at + 3]])
             };
             Some(Ok(TpmLimits {
-                max_tries: number(0),
-                interval_secs: number(4),
-                recovery_secs: number(8),
+                counted: number(0),
+                max_tries: number(4),
+                interval_secs: number(8),
+                recovery_secs: number(12),
             }))
         }
         [status @ (STATUS_WRONG | STATUS_LOCKED | STATUS_FAILED)] => Some(Err(*status)),

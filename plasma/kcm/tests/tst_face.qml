@@ -6,6 +6,10 @@ import "../ui/face.js" as Face
 TestCase {
     name: "Face"
 
+    function test_the_page_says_that_the_pin_comes_first_after_a_start() {
+        verify(Face.pinFirstText().indexOf("After each start of the computer, type your PIN once.") === 0);
+    }
+
     function test_where_the_face_cannot_be_used_the_sheet_says_what_is_missing() {
         verify(Face.unavailable("null"));
         verify(!Face.unavailable(""));
@@ -16,6 +20,8 @@ TestCase {
     function test_the_text_names_the_camera_and_howdy_and_promises_nothing_for_howdy_alone() {
         verify(Face.unavailableText().indexOf("infrared camera") > 0);
         compare(Face.unavailableText().indexOf("Once Howdy is installed"), -1);
+        // The words name the command that installs it.
+        verify(Face.unavailableText().indexOf("sudo linuxhello-face install") > 0);
         verify(Face.unavailableText().indexOf("you can record your face here") > 0, "the wizard replaces these words");
     }
 

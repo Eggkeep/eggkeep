@@ -15,6 +15,8 @@ struct Scripted {
     broken: bool,
     /// How often a right PIN was asked to open the unlock window.
     opened: AtomicU32,
+    /// The seconds for which it holds every PIN back; zero when it does not.
+    held_back: AtomicU32,
 }
 
 impl PinVerifier for Scripted {
@@ -42,6 +44,13 @@ impl PinVerifier for Scripted {
             self.opened.fetch_add(1, Ordering::SeqCst);
         }
         Ok(right)
+    }
+
+    fn held_back_for(&self) -> Option<u32> {
+        match self.held_back.load(Ordering::SeqCst) {
+            0 => None,
+            seconds => Some(seconds),
+        }
     }
 }
 
@@ -79,6 +88,7 @@ fn setup(broken: bool) -> Setup {
     let verifier = Arc::new(Scripted {
         asked: AtomicU32::new(0),
         opened: AtomicU32::new(0),
+        held_back: AtomicU32::new(0),
         broken,
     });
     let method = PinMethod::for_prompt(
@@ -156,6 +166,7 @@ fn an_untrusted_lock_makes_the_method_unavailable_and_the_verifier_is_not_asked(
     let verifier = Arc::new(Scripted {
         asked: AtomicU32::new(0),
         opened: AtomicU32::new(0),
+        held_back: AtomicU32::new(0),
         broken: false,
     });
     let inbox = Arc::new(PinInbox::default());
@@ -322,6 +333,7 @@ fn a_method_for_a_prompt_gets_only_the_pin_announced_for_it() {
     let verifier = Arc::new(Scripted {
         asked: AtomicU32::new(0),
         opened: AtomicU32::new(0),
+        held_back: AtomicU32::new(0),
         broken: false,
     });
     let inbox = Arc::new(PinInbox::default());
@@ -539,6 +551,7 @@ fn key_aware(answer: Option<bool>) -> KeyAwareVerifier {
         Arc::new(Scripted {
             asked: AtomicU32::new(0),
             opened: AtomicU32::new(0),
+            held_back: AtomicU32::new(0),
             broken: false,
         }),
         Arc::new(ProbeSays(answer)),
@@ -643,4 +656,36 @@ fn the_pin_method_says_that_a_pin_arrived_before_it_checks_it() {
         .deliver_to(&target(1000, 2), Zeroizing::new(b"1234".to_vec())));
     assert_eq!(method.run(&Cancel::default()), MethodEnd::Success);
     assert!(verifier.said.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_held_back_pin_is_not_reported_as_wrong() {
+    // P-36, #835: near the TPM's limit the provider checks no PIN. The person hears how long that
+    // lasts, and nothing is counted against them: the right PIN works again afterwards.
+    let mut s = setup(true);
+    s.verifier.held_back.store(7200, Ordering::SeqCst);
+    for _ in 0..3 {
+        assert_eq!(attempt(&mut s, b"1234"), MethodEnd::LockedOut(7200));
+    }
+    assert_eq!(s.lock.check(1000, 1_000), Ok(()));
+}
+
+#[test]
+fn a_provider_that_does_not_answer_is_not_a_held_back_pin() {
+    let mut s = setup(true);
+    assert_eq!(attempt(&mut s, b"1234"), MethodEnd::Unavailable);
+}
+
+#[test]
+fn the_verifier_of_the_running_agent_passes_on_how_long_a_pin_is_held_back() {
+    // The Agent wraps its verifier in a `KeyAwareVerifier`; an answer that stops there would leave
+    // the person with a failure without a reason (P-36, #835).
+    let inner = Arc::new(Scripted {
+        asked: AtomicU32::new(0),
+        opened: AtomicU32::new(0),
+        held_back: AtomicU32::new(7200),
+        broken: true,
+    });
+    let verifier = KeyAwareVerifier::new(inner, Arc::new(ProbeSays(Some(true))));
+    assert_eq!(verifier.held_back_for(), Some(7200));
 }

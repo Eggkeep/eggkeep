@@ -27,6 +27,13 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         text: section.unavailable ? Face.unavailableText() : Face.stateText(section.settings.faceJson)
     }
+    QQC2.Label {
+        objectName: "pin-first"
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        visible: section.hasFace && !section.unavailable
+        text: Face.pinFirstText()
+    }
     RowLayout {
         visible: countdown.counting
         spacing: Kirigami.Units.gridUnit

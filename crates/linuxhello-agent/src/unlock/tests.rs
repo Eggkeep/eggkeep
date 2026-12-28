@@ -269,3 +269,58 @@ fn a_lock_of_a_session_whose_user_is_unknown_closes_every_window() {
         ]
     );
 }
+
+/// A provider that works its requests off in turn, each close taking a while, and the window it leaves.
+struct SlowProvider {
+    turn: Mutex<bool>,
+    closes: std::sync::atomic::AtomicU32,
+}
+
+impl Closer for SlowProvider {
+    fn holders(&self) -> Vec<u32> {
+        vec![1000]
+    }
+    fn close(&self, _: u32) -> Result<(), CloseFault> {
+        self.closes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut open = self.turn.lock().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        *open = false;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_close_that_ends_late_does_not_undo_a_later_unlock() {
+    let provider = Arc::new(SlowProvider {
+        turn: Mutex::new(true),
+        closes: std::sync::atomic::AtomicU32::new(0),
+    });
+    let state = Arc::new(UnlockState::new(
+        provider.clone(),
+        Arc::new(FakeSessions(None)),
+    ));
+    // The desktop says the lock twice, and neither holds up the Agent.
+    let started = Instant::now();
+    state.hear(UnlockEvent::Locked { uid: Some(1000) });
+    state.hear(UnlockEvent::Locked { uid: Some(1000) });
+    assert!(started.elapsed() < Duration::from_millis(200));
+    // Both reached the provider while the first still runs; then a finger opens the screen.
+    let until = Instant::now() + Duration::from_secs(5);
+    while provider.closes.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+        assert!(
+            Instant::now() < until,
+            "the second close waits for the first"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() < Duration::from_millis(290));
+    // The opening comes after both, as it does in the provider's queue.
+    std::thread::sleep(Duration::from_millis(700));
+    *provider.turn.lock().unwrap() = true;
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        *provider.turn.lock().unwrap(),
+        "no close came after the opening"
+    );
+}

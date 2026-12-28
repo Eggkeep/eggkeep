@@ -570,6 +570,19 @@ impl Server {
                 .tpm
                 .close_window(&root, &unlock, &agent, &agent_auth)
                 .map(|_| (STATUS_OK, None::<Blobs>, Vec::new())),
+            Request::OpenWindowByMatch {
+                root,
+                unlock,
+                agent,
+                agent_auth,
+            } => self
+                .tpm
+                .open_window_by_match(&root, &unlock, &agent, &agent_auth)
+                .map(|open| (status_of(open), None::<Blobs>, Vec::new())),
+            Request::PinTypedSinceStart { unlock } => self
+                .tpm
+                .window(&unlock)
+                .map(|value| (status_of(value.is_some()), None::<Blobs>, Vec::new())),
             Request::WindowIsOpen { unlock } => self
                 .tpm
                 .window(&unlock)

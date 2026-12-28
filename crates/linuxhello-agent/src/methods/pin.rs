@@ -86,6 +86,13 @@ pub trait PinVerifier: Send + Sync {
         let _ = (uid, pin);
         Err(VerifyError)
     }
+
+    /// For how many seconds at most no PIN is checked for anybody, because the TPM has counted
+    /// almost as many wrong tries as it allows (P-36, #835). `None` when PINs are checked, or when
+    /// nobody can say. It is asked after a [`VerifyError`], to tell the person why.
+    fn held_back_for(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// The prompt contexts in which a right PIN opens the user's unlock window: the login screen and the
@@ -273,6 +280,10 @@ impl PinVerifier for KeyAwareVerifier {
 
     fn stretched(&self, uid: u32, pin: &[u8]) -> Result<Auth, VerifyError> {
         self.inner.stretched(uid, pin)
+    }
+
+    fn held_back_for(&self) -> Option<u32> {
+        self.inner.held_back_for()
     }
 }
 
@@ -481,8 +492,13 @@ impl PinMethod {
                 Ok(seconds) => MethodEnd::LockedOut(u32::try_from(seconds).unwrap_or(u32::MAX)),
                 Err(_) => MethodEnd::Unavailable,
             },
-            // The TPM could not be asked: the try goes back when `attempt` is dropped.
-            Err(VerifyError) => MethodEnd::Unavailable,
+            // The TPM was not asked: the try goes back when `attempt` is dropped. When it was left
+            // alone on purpose the person hears for how long
+            // (`a_held_back_pin_is_not_reported_as_wrong`).
+            Err(VerifyError) => self
+                .verifier
+                .held_back_for()
+                .map_or(MethodEnd::Unavailable, MethodEnd::LockedOut),
         }
     }
 }

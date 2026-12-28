@@ -26,7 +26,10 @@ TestCase {
             property string fingerProgress: ""
             property string faceJson: "null"
             property string faceResult: ""
+            property string answerAddress: ""
             property var calls: []
+            function refresh() { calls.push("refresh"); }
+            function openAnswer(name) { calls.push("openAnswer " + name); }
             function setPin(pin) { calls.push("setPin " + pin); pinResult = "running"; }
             function testPin(pin) { calls.push("testPin " + pin); pinResult = "testing"; }
             function enrolFinger(finger, pin) { calls.push("enrolFinger " + finger + " " + pin); fingerResult = "recording"; }
@@ -60,6 +63,19 @@ TestCase {
         { window: "#000000", windowText: "#ffffff", base: "#000000", text: "#ffffff", button: "#000000", buttonText: "#ffffff", highlight: "#ffff00", highlightedText: "#000000" }
     ]
     function colour(text) { return Qt.color(text); }
+
+    function test_the_pin_step_says_on_the_website_why_a_pin_is_needed() {
+        var setup = show({}, "pin");
+        verify(part(setup, "new-pin").activeFocus, "typing the PIN stays the first thing");
+        verify(!part(setup, "why-pin-address").visible);
+        part(setup, "why-pin").clicked();
+        compare(setup.settings.calls, ["openAnswer why-pin"]);
+        setup.settings.answerAddress = "https://linuxhello.github.io/questions.html#why-pin";
+        verify(part(setup, "why-pin-address").visible);
+        verify(part(setup, "why-pin-address").text.indexOf(setup.settings.answerAddress) > 0);
+        setup.settings.pinJson = '{"set":true}';
+        verify(!part(setup, "why-pin").visible, "a person with a PIN is not asked to choose one");
+    }
 
     function test_the_window_takes_the_colours_of_the_desktop() {
         var setup = show({}, "pin");
@@ -300,7 +316,24 @@ TestCase {
         var setup = show({ pinJson: '{"set":true}' }, "done");
         verify(part(setup, "no-face").visible);
         verify(part(setup, "no-face").text.indexOf("Howdy") > 0);
-        verify(part(setup, "no-face").text.indexOf("open this window again") > 0);
+        verify(part(setup, "no-face").text.indexOf("sudo linuxhello-face install") > 0);
+        verify(part(setup, "no-face").text.indexOf("appears in this window") > 0);
+    }
+
+    function test_the_face_step_appears_by_itself_once_howdy_is_there() {
+        var setup = show({ pinJson: '{"set":true}' }, "done");
+        var clock = part(setup, "face-appears");
+        verify(clock.running);
+        clock.triggered();
+        compare(setup.settings.calls, ["refresh"]);
+        compare(setup.list.indexOf("face"), -1);
+        setup.settings.faceJson = '{"has":false}';
+        verify(!clock.running, "nothing is left to ask");
+        verify(setup.list.indexOf("face") > 0);
+        compare(setup.step, "done", "the person is not moved");
+        verify(!part(setup, "no-face").visible);
+        setup.settings.faceJson = "null"; setup.reachable = false;
+        verify(!clock.running);
     }
 
     function test_a_finger_and_the_face_can_be_skipped() {
@@ -340,6 +373,7 @@ TestCase {
     function test_the_end_says_what_is_set_up() {
         var both = show({ pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}' }, "done");
         compare(part(both, "summary").text, "Your PIN, a finger and your face are set up.");
+        verify(part(both, "login-order").words.indexOf("Type your PIN once. After that, until the next start, your finger and your face are enough.") === 0);
         verify(part(both, "login-order").words.indexOf("press Enter in the empty field first, then touch the sensor or look at the camera") > 0);
         verify(!part(show({ pinJson: '{"set":true}' }, "done"), "login-order").visible, "nothing to say with a PIN alone");
         var spy = createTemporaryObject(finishedSpy, test, { target: both });

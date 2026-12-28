@@ -42,12 +42,13 @@ use zbus::{connection, interface, Connection};
 use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName, PinStart, ResetStart};
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::{CredentialIndex, IndexError};
+use crate::methods::after_pin::{after_the_pin, PinTyped, QUICK_ANSWER};
 use crate::methods::face::FaceHelper;
 use crate::methods::fingerprint::{Fprintd, FINGERS};
 use crate::methods::pin::enrol::{
     run_change, run_check, run_set, run_set_passkey_file, CheckJob, Job, PasskeyFiles, PinEnrolment,
 };
-use crate::methods::pin::{KeyProbe, PinInbox, PinVerifier};
+use crate::methods::pin::{opens_window, KeyProbe, PinInbox, PinVerifier};
 use crate::orchestrator::{Method, Orchestrator, Reporter};
 use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
 use crate::passkey::NoGesture;
@@ -59,6 +60,7 @@ use crate::policy::schema::parse_layer;
 use crate::policy::user_store::{UserPolicyStore, MAX_POLICY_BYTES};
 use crate::promptpeer::PromptPeer;
 use crate::state::{Config, Outcome, Update};
+use crate::unlock::open::Openings;
 use crate::vkey::KeyHolders;
 use ctap::{admit, check_params, Command, CtapBackend, Fields, NoProvider, Pending};
 
@@ -154,6 +156,9 @@ pub struct AgentService {
     /// (ADR-0023, amendment of 2026-11-23). Without it nothing is asked and nothing is refused:
     /// that is for a service that is embedded in a test; the Agent's own `main` always sets it.
     session_probe: Option<Arc<dyn SessionProbe>>,
+    /// What tells whether the PIN was typed since the machine started, and opens the unlock window after a
+    /// match (ADR-0029, amendment of 2026-12-28).
+    openings: Option<Openings>,
     /// The callers' credentials, asked of the bus once per connection and dropped when it leaves
     /// (`credentials_are_looked_up_once_per_connection`, R-20, #362).
     callers: CallerCache,
@@ -233,6 +238,7 @@ impl AgentService {
             polkit: None,
             credential_index: None,
             session_probe: None,
+            openings: None,
             callers: CallerCache::new(),
             ctap_account: None,
             key_holders: None,
@@ -450,6 +456,7 @@ impl AgentService {
             polkit: None,
             credential_index: None,
             session_probe: None,
+            openings: None,
             callers: CallerCache::new(),
             ctap_account: None,
             key_holders: None,
@@ -759,6 +766,9 @@ pub struct Extras {
     /// What tells where the caller of a `sudo` or `session` prompt is; without it no caller is
     /// asked about, which only a test does.
     pub session_probe: Option<Arc<dyn SessionProbe>>,
+    /// What tells whether the PIN was typed since the machine started, and opens the unlock window after a
+    /// match; without it every match counts and opens nothing, which only a test does.
+    pub openings: Option<Openings>,
     /// What checks the caller's PIN before `SetUserPolicy` stores a layer (ADR-0018, amendment
     /// of 2026-12-06); without it `SetUserPolicy` is `Unavailable`.
     pub pin_verifier: Option<Arc<dyn PinVerifier>>,
@@ -800,6 +810,7 @@ pub async fn serve_with_extras(
     service.polkit = extras.polkit;
     service.credential_index = extras.credential_index;
     service.session_probe = extras.session_probe;
+    service.openings = extras.openings;
     service.pin_verifier = extras.pin_verifier;
     service.passkey_files = extras.passkey_files;
     service.ctap_account = extras.ctap_account;
@@ -1472,6 +1483,7 @@ impl AgentService {
             .then(|| self.session_probe.clone())
             .flatten()
             .map(|probe| (probe, self.api().audit_handle()));
+        let (openings, opens_the_window) = (self.openings.clone(), opens_window(context));
         self.spawn_job(&prompt, opener, move || {
             let mut methods = methods;
             if let Some((probe, audit)) = seat_check {
@@ -1489,12 +1501,29 @@ impl AgentService {
                 prompt: start.prompt.clone(),
                 generation: start.generation,
             };
+            // After a start of the machine a finger and a face count only once the PIN was typed.
+            let (methods, typed) = match openings.clone() {
+                Some(openings) => {
+                    let subject = start.subject;
+                    after_the_pin(methods, move || openings.pin_typed_since_start(subject))
+                }
+                None => (methods, None),
+            };
             let ran = catch_unwind(AssertUnwindSafe(|| {
                 Orchestrator::run(&start.rule, methods, &mut reporter, deadline, &start.stop)
             }));
-            if ran.is_err() {
+            match ran {
+                // The finger or the face stood in for the PIN, so it opens the window too.
+                Ok(outcome) if outcome.result == PromptResult::Success => {
+                    if let Some(openings) = openings
+                        .filter(|_| opens_the_window && typed.is_some_and(|typed| typed.matched()))
+                    {
+                        openings.after_match(start.subject);
+                    }
+                }
+                Ok(_) => {}
                 // Whatever went wrong, the prompt must not stay "running" for ever.
-                reporter.report(Update::Result(Outcome::new(PromptResult::Failure)));
+                Err(_) => reporter.report(Update::Result(Outcome::new(PromptResult::Failure))),
             }
         })
     }
@@ -2284,8 +2313,17 @@ impl AgentService {
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let subject = self.api().prompt_subject(&caller, prompt_id);
         let key = self.key_answer(subject).await;
+        // Waited for only a moment: the screen must not wait for a TPM that closes a window.
+        let typed = match (subject, self.openings.clone()) {
+            (Some(uid), Some(openings)) => off_thread(move || {
+                PinTyped::ask(move || openings.pin_typed_since_start(uid)).within(QUICK_ANSWER)
+            })
+            .await
+            .flatten(),
+            _ => None,
+        };
         self.api()
-            .get_prompt_status_with(caller, prompt_id, context, key)
+            .get_prompt_status_after_start(caller, prompt_id, context, key, typed)
             .map_err(to_bus)
     }
 

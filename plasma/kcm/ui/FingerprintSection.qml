@@ -29,6 +29,13 @@ ColumnLayout {
         visible: section.enrolled !== null && section.enrolled.length === 0
         text: "Choose a finger below and press Record; then touch the sensor until it is done."
     }
+    QQC2.Label {
+        objectName: "pin-first"
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        visible: section.enrolled !== null && section.enrolled.length > 0
+        text: Fingers.pinFirstText()
+    }
     Repeater {
         model: section.enrolled || []
         delegate: RowLayout {

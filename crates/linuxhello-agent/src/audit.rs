@@ -187,7 +187,7 @@ impl SensorsRefusal {
 /// and each is recorded so that an administrator can see why the PIN keeps being asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowNote {
-    /// The PIN was right, but writing 1 to the unlock index failed
+    /// The PIN was right, or a finger or the face opened the screen, but writing 1 to the unlock index failed
     /// (`a_failed_window_write_still_accepts_the_pin`).
     NotOpened,
     /// A PIN was set without the Agent's TPM key, so the record has no unlock index.
