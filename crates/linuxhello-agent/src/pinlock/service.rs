@@ -463,7 +463,7 @@ impl PinLockService {
 
     /// Reserves one of the tries that `uid` has during a pause ([`PinLock::reserve_pause_try`]), saved at once; `None`
     /// when there is none. Dropping it gives it back; [`PauseTry::failed`] keeps it counted.
-    pub fn reserve_pause_try(&self, uid: u32) -> Option<PauseTry<'_>> {
+    pub fn reserve_pause_try(self: &Arc<Self>, uid: u32) -> Option<PauseTry> {
         let mut state = self.state();
         let State::Trusted(lock) = &mut *state else {
             return None;
@@ -472,7 +472,11 @@ impl PinLockService {
             return None;
         }
         self.save(lock);
-        Some(PauseTry { service: self, uid })
+        Some(PauseTry {
+            service: Arc::clone(self),
+            uid,
+            spent: false,
+        })
     }
 
     /// The TPM's count is below half again ([`PinLock::pause_over`]); saved only when that changed anything.
@@ -564,23 +568,28 @@ impl<S: Deref<Target = PinLockService>> Drop for Attempt<S> {
 }
 
 /// One try during a pause that was reserved before the TPM was asked. Dropping it gives it back: the PIN was right,
-/// or it was not checked.
-pub struct PauseTry<'a> {
+/// or it was not checked. It owns its lock, so that a passkey request can carry it to the TPM's answer (#846).
+pub struct PauseTry {
     /// The lock the try was reserved in.
-    service: &'a PinLockService,
+    service: Arc<PinLockService>,
     /// The user whose try it is.
     uid: u32,
+    /// Whether the PIN was wrong, so that the try stays counted.
+    spent: bool,
 }
 
-impl PauseTry<'_> {
+impl PauseTry {
     /// The PIN was wrong: the try is spent. It was counted and saved when it was reserved.
-    pub fn failed(self) {
-        let _spent = ManuallyDrop::new(self);
+    pub fn failed(mut self) {
+        self.spent = true;
     }
 }
 
-impl Drop for PauseTry<'_> {
+impl Drop for PauseTry {
     fn drop(&mut self) {
+        if self.spent {
+            return;
+        }
         if let State::Trusted(lock) = &mut *self.service.state() {
             lock.give_back_pause_try(self.uid);
             self.service.save(lock);

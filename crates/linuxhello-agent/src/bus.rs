@@ -2305,7 +2305,7 @@ impl AgentService {
         let (caller, found) = self.window_request(&header, connection).await;
         let (_, process) = caller_and_process(connection, header.sender(), &self.callers).await;
         let announced = found.and_then(|(_, uid, waiting)| {
-            if waiting.request != request || !waiting.takes_gesture() {
+            if waiting.request != request || !waiting.takes_pin || !waiting.takes_gesture() {
                 return Err(ApiError::Denied);
             }
             let pid = process.ok_or(ApiError::Denied)?;

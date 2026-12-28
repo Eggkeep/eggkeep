@@ -470,7 +470,7 @@ impl TpmVerifier {
     /// the provider's own stop then decides
     /// (`an_unreadable_tpm_count_claims_no_pause`). Checks that run at the same time may each spend a
     /// try after they looked; that stop is behind them too.
-    fn unless_paused(&self, uid: u32) -> Result<Option<PauseTry<'_>>, VerifyError> {
+    fn unless_paused(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
         let Ok(limits) = self.client.limits() else {
             return Ok(None);
         };
@@ -559,10 +559,14 @@ impl PinVerifier for TpmVerifier {
             .is_some_and(|lock| lock.pause_ended(uid));
         paused_for(&self.client.limits().ok()?, ended)
     }
+
+    fn pause_try(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        self.unless_paused(uid)
+    }
 }
 
 /// A wrong PIN spends the try that was reserved during a pause, if there was a pause.
-fn spent(pause_try: Option<PauseTry<'_>>) {
+fn spent(pause_try: Option<PauseTry>) {
     if let Some(pause_try) = pause_try {
         pause_try.failed();
     }

@@ -31,7 +31,7 @@ use linuxhello_tpm_provider::wire::{Auth, TpmLimits};
 use zeroize::Zeroizing;
 
 use crate::orchestrator::{Cancel, Method, MethodEnd};
-use crate::pinlock::service::PinLockService;
+use crate::pinlock::service::{PauseTry, PinLockService};
 use crate::pinlock::{Pause, PinLockError};
 use crate::pinsocket::PinTarget;
 
@@ -93,6 +93,19 @@ pub trait PinVerifier: Send + Sync {
     /// nobody can say. It is asked after a [`VerifyError`], to tell the person why.
     fn held_back_for(&self, _uid: u32) -> Option<u32> {
         None
+    }
+
+    /// Asks whether a PIN of `uid` may go to the TPM now, for a caller that sends it there itself: a passkey
+    /// request, whose key operation checks the PIN (#846). `Ok(None)` when no PIN is paused, or when nobody can
+    /// say. `Ok(Some(_))` during a pause that `uid` has ended with the account password: one of their tries, which
+    /// a wrong PIN spends ([`PauseTry::failed`]) and a drop gives back. [`PinVerifier::verify`] asks this by itself.
+    ///
+    /// # Errors
+    ///
+    /// [`VerifyError`] while the PIN is paused: it must not be sent
+    /// (`a_pin_for_a_passkey_during_the_pause_is_never_sent_to_the_tpm`).
+    fn pause_try(&self, _uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        Ok(None)
     }
 }
 
@@ -333,6 +346,10 @@ impl PinVerifier for KeyAwareVerifier {
 
     fn held_back_for(&self, uid: u32) -> Option<u32> {
         self.inner.held_back_for(uid)
+    }
+
+    fn pause_try(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        self.inner.pause_try(uid)
     }
 }
 

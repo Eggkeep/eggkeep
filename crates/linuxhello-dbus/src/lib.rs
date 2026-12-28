@@ -116,6 +116,9 @@ pub mod passkey_notice {
     pub const SECOND_PASSKEY: &str = "second-passkey";
     /// The website wants to make a new passkey, and does not ask for one the person has.
     pub const NEW_PASSKEY: &str = "new-passkey";
+    /// The request takes no PIN, because every PIN on this computer is paused for this person (P-36,
+    /// ADR-0024, amendment of 2026-12-28).
+    pub const PIN_PAUSED: &str = "pin-paused";
 }
 
 /// What `GetStatus` reports (ADR-0024): conditions with a code from a closed set, a severity and

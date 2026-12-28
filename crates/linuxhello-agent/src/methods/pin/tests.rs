@@ -52,6 +52,11 @@ impl PinVerifier for Scripted {
             seconds => Some(seconds),
         }
     }
+
+    fn pause_try(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
+        self.held_back_for(uid)
+            .map_or(Ok(None), |_| Err(VerifyError))
+    }
 }
 
 /// Two wrong PINs start a lockout of ten minutes.
@@ -688,6 +693,8 @@ fn the_verifier_of_the_running_agent_passes_on_how_long_a_pin_is_held_back() {
     });
     let verifier = KeyAwareVerifier::new(inner, Arc::new(ProbeSays(Some(true))));
     assert_eq!(verifier.held_back_for(1000), Some(7200));
+    // Nor may a passkey request be told that it can send the PIN (#846).
+    assert!(verifier.pause_try(1000).is_err());
 }
 
 /// Counts how often the TPM's count is read.
