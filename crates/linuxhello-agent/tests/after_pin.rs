@@ -134,7 +134,7 @@ fn sign_in(typed: bool, context: &str, right: AuthMethod) -> (Vec<String>, Strin
             None => String::new(),
         };
         // The window is opened after the person was let in.
-        std::thread::sleep(Duration::from_millis(200));
+        async_io::Timer::after(Duration::from_millis(200)).await;
         let opened = tpm.opened.lock().unwrap().clone();
         (methods, result, opened)
     })
