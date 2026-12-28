@@ -134,6 +134,12 @@ impl Waiting {
     pub fn takes_gesture(&self) -> bool {
         self.accounts.is_empty() || self.chosen.is_some()
     }
+
+    /// Whether the PIN was paused for the person when the request came, so that none is taken (P-36).
+    #[must_use]
+    pub fn pin_paused(&self) -> bool {
+        self.notices.contains(&passkey_notice::PIN_PAUSED)
+    }
 }
 
 /// How a request ended, and the place of the account the person had picked for it.

@@ -2293,7 +2293,7 @@ impl AgentService {
 
     /// Announces that the prompt window is about to send one PIN on the PIN socket, for request
     /// `request`. Only the window the Agent started for that request may say so, not before the
-    /// account is picked, and the PIN
+    /// account is picked and not while the PIN is paused (P-36), and the PIN
     /// reaches that request alone (`a_pin_from_the_window_reaches_its_request`). The call carries
     /// the request's number and nothing secret (ADR-0021).
     async fn expect_passkey_pin(
@@ -2305,7 +2305,7 @@ impl AgentService {
         let (caller, found) = self.window_request(&header, connection).await;
         let (_, process) = caller_and_process(connection, header.sender(), &self.callers).await;
         let announced = found.and_then(|(_, uid, waiting)| {
-            if waiting.request != request || !waiting.takes_pin || !waiting.takes_gesture() {
+            if waiting.request != request || !waiting.takes_gesture() || waiting.pin_paused() {
                 return Err(ApiError::Denied);
             }
             let pid = process.ok_or(ApiError::Denied)?;
