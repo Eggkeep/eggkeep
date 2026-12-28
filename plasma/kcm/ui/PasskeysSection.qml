@@ -81,7 +81,7 @@ ColumnLayout {
             id: inside
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Kirigami.Units.gridUnit }
             spacing: Kirigami.Units.gridUnit
-            MethodPicture { kind: "pin"; Layout.alignment: Qt.AlignTop; implicitWidth: 90; implicitHeight: 90 }
+            MethodPicture { kind: "pin"; ink: Kirigami.Theme.highlightColor; Layout.alignment: Qt.AlignTop; implicitWidth: 90; implicitHeight: 90 }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing

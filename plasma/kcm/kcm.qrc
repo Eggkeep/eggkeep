@@ -1,5 +1,7 @@
-<RCC><qresource prefix="/kcm/kcm_linuxhello">
-<file alias="main.qml">ui/main.qml</file>
+<RCC><!-- build-kcm.sh puts a page's name for PAGE. Every page has all the sections: one list is easier to keep right. -->
+<qresource prefix="/kcm/PAGE">
+<file alias="main.qml">ui/PAGE.qml</file>
+<file alias="Page.qml">ui/Page.qml</file>
 <file alias="WhenBack.qml">ui/WhenBack.qml</file>
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
 <file alias="PinSection.qml">ui/PinSection.qml</file>

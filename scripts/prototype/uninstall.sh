@@ -72,9 +72,10 @@ if compgen -G '/usr/lib/udev/rules.d/7[012]-linuxhello-*.rules' >/dev/null; then
   if [[ -c /dev/uhid ]]; then sudo chown root:root /dev/uhid; sudo chmod 600 /dev/uhid; fi
 fi
 sudo rm -rf /usr/lib/linuxhello/qml /usr/share/linuxhello/greeter /usr/share/linuxhello/prompt
-# What install.sh --settings added: the System Settings page and the Agent Link in Qt's own folders.
+# What install.sh --settings added: the System Settings pages, their category and the Agent Link in Qt's own folders.
 if [[ -x /usr/lib/qt6/bin/qtpaths ]]; then
-  sudo rm -f "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_PLUGINS)/plasma/kcms/systemsettings/kcm_linuxhello.so"
+  sudo rm -f "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_PLUGINS)"/plasma/kcms/systemsettings/kcm_linuxhello*.so
+  sudo rm -f /usr/share/systemsettings/categories/settings-linuxhello.desktop
   sudo rm -rf "$(/usr/lib/qt6/bin/qtpaths --query QT_INSTALL_QML)/io/github/LinuxHello"
 fi
 sudo rm -f /usr/bin/linuxhello-greeter

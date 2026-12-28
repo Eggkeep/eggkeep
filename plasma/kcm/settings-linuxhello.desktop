@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Service
+X-KDE-System-Settings-Category=linuxhello
+X-KDE-System-Settings-Parent-Category=system-administration
+X-KDE-Weight=15
+Icon=preferences-desktop-user-password
+
+Name=Linux Hello

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Linux Hello's page in KDE's System Settings: the plugin that System Settings loads. It only
-// registers the page, whose QML is compiled into this plugin (qrc:/kcm/kcm_linuxhello/main.qml).
+// Linux Hello's pages in KDE's System Settings. build-kcm.sh compiles this file once per page, each time with another
+// description as page.json and other QML (qrc:/kcm/<page>/main.qml). It only registers the page.
 // Everything the page does is QML calling the Agent through the Agent Link; no logic belongs here
-// (ADR-0028, amendment of 2026-11-29; spike 0450).
+// (ADR-0028, amendments of 2026-11-29 and 2026-12-27; spike 0450).
 //
 // C4 component: `kcm` (workspace.dsl, container plasma)
 #include <KPluginFactory>
@@ -20,6 +20,6 @@ public:
     }
 };
 
-K_PLUGIN_CLASS_WITH_JSON(LinuxHelloKcm, "kcm_linuxhello.json")
+K_PLUGIN_CLASS_WITH_JSON(LinuxHelloKcm, "page.json")
 
 #include "kcm_linuxhello.moc"

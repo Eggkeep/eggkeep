@@ -23,7 +23,7 @@ This guide is for someone who wants to try Linux Hello on Ubuntu 24.04 or 26.04 
 | `libpam-linuxhello` | The part that `sudo`, the lock screen, SDDM and the text console ask, and the command `linuxhello-pam` that turns it on |
 | `linuxhello-passkeys` | The virtual security key that browsers see, and the window that asks you to confirm a passkey |
 | `linuxhello-greeter` | Linux Hello's own login screen, and the command `linuxhello-greetd` that turns it on |
-| `linuxhello-settings` | Linux Hello's page in KDE's System Settings. Ubuntu 26.04 only: it needs Plasma 6 |
+| `linuxhello-settings` | Linux Hello's pages in KDE's System Settings. Ubuntu 26.04 only: it needs Plasma 6 |
 | `linuxhello-setup` | A setup wizard: it opens once by itself at your next login, if you have no PIN, and leads you through the PIN, a finger and your face |
 | `linuxhello-qml` | A part that the four above share. It is installed with them |
 
@@ -31,7 +31,7 @@ This guide is for someone who wants to try Linux Hello on Ubuntu 24.04 or 26.04 
 
 - You need a TPM 2.0 (the chip that keeps your keys): `ls /dev/tpmrm0` must show it.
 - If you installed the prototype with `scripts/prototype/install.sh`, remove it first with `scripts/prototype/uninstall.sh`. Your PIN and your passkeys stay, as long as you do not add `--purge`.
-- Install the build tools and Rust as [the prototype guide](prototype.md#before-you-install) says, and `jq`, `dpkg-dev`, `qt6-base-dev`, `qt6-base-dev-tools` and `qt6-declarative-dev`. On Ubuntu 26.04 also install `libkf6kcmutils-dev` and `libkf6coreaddons-dev`, for the page in System Settings.
+- Install the build tools and Rust as [the prototype guide](prototype.md#before-you-install) says, and `jq`, `dpkg-dev`, `qt6-base-dev`, `qt6-base-dev-tools` and `qt6-declarative-dev`. On Ubuntu 26.04 also install `libkf6kcmutils-dev` and `libkf6coreaddons-dev`, for the pages in System Settings.
 
 ## Build and install
 
@@ -53,7 +53,7 @@ The setup wizard opens at your next login and leads you through the PIN, a finge
 - In a terminal that you open from Plasma's menu, `sudo` takes no finger while you are also signed in over the network (SSH), because Linux Hello cannot tell which of the two started it. The PIN works.
 - The setup wizard, the settings page and the passkey window have the colours of your desktop.
 - Passkeys work in your browser: [Try a passkey](prototype.md#try-a-passkey).
-- On Ubuntu 26.04 there is a page in System Settings under *System*, *Linux Hello*. There you can also see which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
+- On Ubuntu 26.04 System Settings has an entry *Linux Hello* under *System*, with a page each for the PIN, the fingerprint, the face, the passkeys and where each method works. The page *Passkeys* shows which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
 
 Keep a terminal open with `sudo -s` until you have seen `sudo -k; sudo true` work in another one.
 
@@ -68,7 +68,7 @@ If you install the packages without `linuxhello-desktop`, nothing about how you 
 Linux Hello recognises a face with [Howdy](https://github.com/boltgolt/howdy), a separate program, and an infrared camera, the kind that laptops made for Windows Hello have. Howdy does not come with Ubuntu, and Linux Hello installs it only when you ask for it.
 
 1. Run `sudo linuxhello-face install`. It looks for an infrared camera first and stops if there is none. Then it downloads version 3.0.2 of Howdy, the one that Linux Hello was tested with, from [Howdy's releases](https://github.com/boltgolt/howdy/releases), compares the file's checksum (a number that changes when the file does) with the one it knows, and installs it. This takes several minutes, because Howdy downloads its face-recognition library and builds it on your computer.
-2. Open *Linux Hello* in System Settings, or **Set up Linux Hello**, and record your face.
+2. Open *Linux Hello*, *Face* in System Settings, or **Set up Linux Hello**, and record your face.
 
 **What you decide with it.** Howdy is another project's program. While it installs, its scripts run as root and download more, such as the library dlib, and Linux Hello checks only Howdy's own file, not those downloads. If you do not want that, leave the command out: the PIN and the finger work without Howdy.
 

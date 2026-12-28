@@ -220,8 +220,12 @@ finish $p
 
 if [[ $settings == yes ]]; then
   p=linuxhello-settings
-  page=plasma/kcms/systemsettings/kcm_linuxhello.so
-  put $p 644 "$root/plasma/target/kcm/$page" "/usr/lib/x86_64-linux-gnu/qt6/plugins/$page"
+  pages=plasma/kcms/systemsettings
+  for f in "$root"/plasma/kcm/kcm_linuxhello*.json; do
+    page=$(basename "$f" .json).so
+    put $p 644 "$root/plasma/target/kcm/$pages/$page" "/usr/lib/x86_64-linux-gnu/qt6/plugins/$pages/$page"
+  done
+  put $p 644 "$root/plasma/kcm/settings-linuxhello.desktop" /usr/share/systemsettings/categories/settings-linuxhello.desktop
   finish $p
 fi
 

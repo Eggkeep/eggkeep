@@ -6,4 +6,14 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 runner=$(command -v qmltestrunner6 || command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
 [[ -x "$runner" ]] || { echo "qmltestrunner (Qt 6) not found: sudo apt install qt6-declarative-dev-tools qml6-module-qttest" >&2; exit 2; }
-QT_QPA_PLATFORM=offscreen "$runner" -input "$here/tests"
+# Stand-ins for the Agent Link: the tests say when the Agent is there and what it answers.
+link=$(mktemp -d); trap 'rm -rf "$link"' EXIT
+module="$link/io/github/LinuxHello/AgentLink"; mkdir -p "$module"
+printf '%s\n' 'module io.github.LinuxHello.AgentLink' 'AgentLink 1.0 AgentLink.qml' 'AgentSettings 1.0 AgentSettings.qml' > "$module/qmldir"
+printf 'import QtQuick\nQtObject { property bool reachable: false; function ping() {} }\n' > "$module/AgentLink.qml"
+{ printf 'import QtQuick\nQtObject {\n    property int refreshed: 0\n    function refresh() { refreshed++; }\n    function hidePasskeys() {}\n'
+  for name in statusJson pinJson rulesJson policyJson userPolicy error pinResult faceJson faceResult fingersJson websitesJson fingerResult fingerProgress resetResult policyResult passkeyFileJson passkeyFileResult passkeysJson passkeysResult; do
+    echo "    property string $name: \"\""
+  done
+  echo '}'; } > "$module/AgentSettings.qml"
+QT_QPA_PLATFORM=offscreen "$runner" -import "$link" -input "$here/tests"

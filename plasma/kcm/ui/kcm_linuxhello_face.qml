@@ -1,0 +1,11 @@
+// The page Face (#786): record, test and delete the face. Without a camera or Howdy it says what is missing.
+import QtQuick
+import QtQuick.Layouts
+
+Page {
+    id: page
+    picture: "face"
+
+    // Nothing while the answer is still on its way.
+    FaceSection { Layout.fillWidth: true; settings: page.settings; visible: hasFace !== null || unavailable }
+}

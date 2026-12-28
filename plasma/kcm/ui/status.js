@@ -12,8 +12,8 @@ function words(code, detail) {
     case "pin-lock-damaged": return "The record of wrong PINs is damaged, so the PIN is refused until an administrator repairs it.";
     case "pin-locked": return "The PIN is locked after too many wrong tries" + (detail ? " for " + Math.ceil(Number(detail) / 60) + " minutes" : "") + ".";
     case "tpm-dictionary-limit-low": return "The TPM allows only a few wrong PINs, so Linux Hello locks the PIN early to protect it.";
-    case "pin-expires-soon": return "Your PIN expires " + (detail === "0" ? "today" : detail === "1" ? "tomorrow" : "in " + detail + " days") + ". Change it below.";
-    case "pin-expired": return "Your PIN has expired. Change it below to use it again.";
+    case "pin-expires-soon": return "Your PIN expires " + (detail === "0" ? "today" : detail === "1" ? "tomorrow" : "in " + detail + " days") + ". Change it on the page PIN.";
+    case "pin-expired": return "Your PIN has expired. Change it on the page PIN to use it again.";
     default: return "Linux Hello reports a condition it has no words for here: " + code + ".";
     }
 }
@@ -34,5 +34,20 @@ function rows(statusJson) {
     });
     var rank = { severe: 0, warning: 1 };
     out.sort(function (a, b) { return (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2); });
+    return out;
+}
+
+// What the overview says about each way to sign in: [{kind, name, ready, text}]. `hasPin`, `fingers` and `hasFace` are null
+// while nothing is known; `noReader` and `noCamera` say that this computer cannot do it. An unknown one is left out.
+function summary(hasPin, fingers, noReader, hasFace, noCamera) {
+    var out = [];
+    function add(kind, name, ready, text) { out.push({ kind: kind, name: name, ready: ready, text: text }); }
+    if (hasPin !== null)
+        add("pin", "PIN", hasPin, hasPin ? "Your PIN is set." : "You have no PIN yet. Start here: a finger and your face work only once it is set.");
+    if (noReader) add("fingerprint", "Fingerprint", false, "This computer has no fingerprint reader that Linux Hello can use.");
+    else if (fingers !== null)
+        add("fingerprint", "Fingerprint", fingers.length > 0, fingers.length === 0 ? "No finger is recorded." : fingers.length === 1 ? "One finger is recorded." : fingers.length + " fingers are recorded.");
+    if (noCamera) add("face", "Face", false, "Your face cannot be used on this computer yet. The page Face says what is missing.");
+    else if (hasFace !== null) add("face", "Face", hasFace, hasFace ? "Your face is set up." : "Your face is not set up.");
     return out;
 }
