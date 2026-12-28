@@ -6,6 +6,7 @@
 #   linuxhello-pam enable sudo|unlock|login|sddm ...   add Linux Hello (once per file)
 #   linuxhello-pam disable sudo|unlock|login|sddm ...  remove it
 #   linuxhello-pam disable --all                       remove it from every file that has it
+#   linuxhello-pam complete                            add it to "sudo -i" where sudo has it already
 #   linuxhello-pam status                              show which files have it
 #
 # The contexts are the ones the Agent knows (ADR-0023): sudo is /etc/pam.d/sudo and,
@@ -41,7 +42,7 @@ sddm_lines() {
 }
 
 die() { echo "linuxhello-pam: $*" >&2; exit 1; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 file_of() {
   case "$1" in
@@ -60,6 +61,13 @@ replace() { chmod 644 "$2"; mv "$2" "$1"; }
 more_files() {
   if [[ $1 == sudo && -f $PAMDIR/sudo-i ]]; then echo "$PAMDIR/sudo-i"; fi
 }
+
+# Whether file $1 has the line of this command.
+has_line() { [[ -f $1 ]] && grep -qF "$MARK" "$1"; }
+
+# Whether sudo has Linux Hello and "sudo -i" does not: it was turned on by a version that did not know
+# the second file.
+sudo_is_half_on() { [[ -f $PAMDIR/sudo-i ]] && has_line "$PAMDIR/sudo" && ! has_line "$PAMDIR/sudo-i"; }
 
 enable_context() {
   local file
@@ -105,9 +113,9 @@ disable_file() {
 [[ $# -ge 1 ]] || { usage; exit 2; }
 command=$1; shift
 case "$command" in
-  enable|disable)
+  enable|disable|complete)
     [[ $EUID -eq 0 || -n ${LH_PAM_ETC_TEST:-} ]] || die "run as root (sudo linuxhello-pam $command ...)"
-    [[ $# -ge 1 ]] || die "name at least one context: sudo, unlock, login or sddm"
+    [[ $command == complete || $# -ge 1 ]] || die "name at least one context: sudo, unlock, login or sddm"
     ;;
 esac
 case "$command" in
@@ -124,10 +132,16 @@ case "$command" in
       done
     fi
     ;;
+  complete)
+    if sudo_is_half_on; then enable_file sudo "$PAMDIR/sudo-i"; fi
+    ;;
   status)
     for context in sudo unlock login sddm; do
       file=$(file_of "$context")
-      if [[ -f $file ]] && grep -qF "$MARK" "$file"; then state=enabled
+      if [[ $context == sudo ]] && sudo_is_half_on; then
+        # The second word stays "enabled": the package linuxhello-desktop reads it.
+        state='enabled (not for "sudo -i"; to add it: sudo linuxhello-pam enable sudo)'
+      elif has_line "$file"; then state=enabled
       elif [[ -f $file ]]; then state=disabled
       else state="no $file"; fi
       printf '%-7s %s\n' "$context" "$state"

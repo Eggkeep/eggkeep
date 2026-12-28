@@ -92,6 +92,16 @@ reset
 "$cmd" status > "$dir/status"
 check "status names what is enabled" 'grep -qx "sudo    enabled" "$dir/status" && grep -qx "login   disabled" "$dir/status"'
 
+# A version that did not know /etc/pam.d/sudo-i turned Linux Hello on.
+reset; cp "$dir/sudo-i" "$dir/before"
+"$cmd" enable sudo >/dev/null; cp "$dir/before" "$dir/sudo-i"; rm "$dir/sudo-i.linuxhello-orig"
+"$cmd" status > "$dir/status"
+check "status says that sudo -i is left out" 'grep -q "^sudo    enabled (not for .sudo -i.;" "$dir/status"'
+"$cmd" complete >/dev/null; "$cmd" complete >/dev/null; "$cmd" status > "$dir/status"
+check "complete adds sudo -i once where sudo is on" '[ "$(count "$dir/sudo-i")" = 1 ] && [ "$(count "$dir/sudo")" = 1 ] && grep -qx "sudo    enabled" "$dir/status"'
+reset; "$cmd" complete >/dev/null
+check "complete turns nothing on where sudo is off" '[ "$(count "$dir/sudo-i")" = 0 ] && [ "$(count "$dir/sudo")" = 0 ]'
+
 reset; rm -f "$dir"/kde*
 cat > "$dir/vendor/kde" <<'PAM'
 auth requisite pam_nologin.so
