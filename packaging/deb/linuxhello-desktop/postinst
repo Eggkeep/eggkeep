@@ -1,5 +1,5 @@
 #!/bin/sh
-# On the first installation: asks in a dialog (debconf) where to use Linux Hello: sudo and, where they are
+# On the first installation, and on one after a removal: asks in a dialog (debconf) where to use Linux Hello: sudo and, where they are
 # installed, the Plasma lock screen and the login screen SDDM. All are ticked, and without a person to ask
 # all are turned on. "dpkg-reconfigure linuxhello-desktop" asks again. Nothing is asked or changed on an upgrade, so that what the administrator turned off
 # stays off. The one exception is an upgrade from a version that could not do SDDM yet: there SDDM
@@ -29,8 +29,8 @@ next_step() {
     case "$on" in *sudo*|*"lock screen"*)
       echo
       echo '  IMPORTANT, once you have a PIN: sudo and the lock screen then want your PIN,'
-      echo '  NOT your password. To use your password there, press Enter without typing'
-      echo '  anything, until you are asked for the password.' ;;
+      echo '  NOT your password. To use your password there, type the word'
+      echo '  password and press Enter. Then type your password.' ;;
     esac
   else
     echo '  Linux Hello is installed, but cannot be used yet.'
@@ -72,8 +72,12 @@ ask() {
   done
 }
 
+# Installed for the first time, or again after a removal (see the preinst).
+new=no
+if [ "$1" = configure ] && { [ -z "$2" ] || [ -e /run/linuxhello-desktop.install ]; }; then new=yes; fi
+
 asked=no
-if [ "$1" = configure ] && { [ -z "$2" ] || [ -n "$DEBCONF_RECONFIGURE" ]; }; then
+if [ "$1" = configure ] && { [ $new = yes ] || [ -n "$DEBCONF_RECONFIGURE" ]; }; then
   # From here on the output goes to stderr: debconf talks over stdout.
   . /usr/share/debconf/confmodule
   asked=yes
@@ -81,8 +85,9 @@ fi
 
 if [ "$1" = configure ] && [ -n "$DEBCONF_RECONFIGURE" ]; then
   ask again
-elif [ "$1" = configure ] && [ -z "$2" ]; then
+elif [ $new = yes ]; then
   ask first
+  rm -f /run/linuxhello-desktop.install
   dpkg-trigger --no-await linuxhello-next-step
 elif [ "$1" = configure ] && dpkg --compare-versions "$2" lt "$before_sddm"; then
   if linuxhello-pam status | grep -Eq '^(sudo|unlock) +enabled$'; then sddm; fi

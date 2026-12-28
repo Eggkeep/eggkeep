@@ -8,9 +8,9 @@ Description: Use Linux Hello for:
  account password.
  .
  IMPORTANT: where you turn it on, type your PIN, not your password. A password
- typed there counts as a wrong PIN. To use your password instead, press Enter
- without typing anything, until you are asked for the password. The login
- screen takes both.
+ typed there counts as a wrong PIN. To use your password instead, type the
+ word "password" and press Enter, and then your password. The login screen
+ takes both.
  .
  Next step after this installation: choose your PIN. Open "Set up Linux Hello"
  from the application menu, or log out and in again: then it opens by itself.
