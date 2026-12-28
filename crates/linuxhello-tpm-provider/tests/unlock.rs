@@ -320,6 +320,58 @@ fn closing_an_unwritten_window_writes_nothing() {
 }
 
 #[test]
+fn a_match_opens_the_window_again_after_the_pin() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let mut tpm = soft.open();
+    let (root, agent, unlock) = made_with_agent(&mut tpm);
+    assert_eq!(tpm.close_window(&root, &unlock, &agent, &AGENT), Ok(true));
+    assert_eq!(tpm.window(&unlock), Ok(Some(0)));
+    assert_eq!(
+        tpm.open_window_by_match(&root, &unlock, &agent, &AGENT),
+        Ok(true)
+    );
+    assert_eq!(tpm.window(&unlock), Ok(Some(1)));
+    // A lock closes it again.
+    assert_eq!(tpm.close_window(&root, &unlock, &agent, &AGENT), Ok(true));
+    assert_eq!(tpm.window(&unlock), Ok(Some(0)));
+}
+
+#[test]
+fn a_match_opens_no_window_before_the_pin() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let mut tpm = soft.open();
+    let (root, agent, unlock) = made_with_agent(&mut tpm);
+    drop(tpm);
+    soft.reboot();
+    let mut tpm = soft.open();
+    assert_eq!(
+        tpm.open_window_by_match(&root, &unlock, &agent, &AGENT),
+        Ok(false)
+    );
+    assert_eq!(tpm.window(&unlock), Ok(None));
+    assert_eq!(tpm.open_window(&root, &unlock, &PIN), Ok(true));
+    assert_eq!(tpm.close_window(&root, &unlock, &agent, &AGENT), Ok(true));
+    assert_eq!(
+        tpm.open_window_by_match(&root, &unlock, &agent, &AGENT),
+        Ok(true)
+    );
+    assert_eq!(tpm.window(&unlock), Ok(Some(1)));
+}
+
+#[test]
+fn another_keys_signature_does_not_open_the_window() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let mut tpm = soft.open();
+    let (root, agent, unlock) = made_with_agent(&mut tpm);
+    assert_eq!(tpm.close_window(&root, &unlock, &agent, &AGENT), Ok(true));
+    let other = tpm.make_agent_key(&AGENT).unwrap();
+    assert!(tpm
+        .open_window_by_match(&root, &unlock, &other, &AGENT)
+        .is_err());
+    assert_eq!(tpm.window(&unlock), Ok(Some(0)));
+}
+
+#[test]
 fn the_pin_opens_the_window_again_after_it_was_closed() {
     let Some(soft) = SoftTpm::start() else { return };
     let mut tpm = soft.open();

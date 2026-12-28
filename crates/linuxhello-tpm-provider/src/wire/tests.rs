@@ -262,6 +262,15 @@ fn a_request_holding_an_auth_value_is_built_without_growing_its_buffer() {
         Request::WindowIsOpen {
             unlock: unlock(true),
         },
+        Request::OpenWindowByMatch {
+            root: blobs(),
+            unlock: unlock(true),
+            agent: blobs(),
+            agent_auth: auth(4),
+        },
+        Request::PinTypedSinceStart {
+            unlock: unlock(true),
+        },
         seal(None),
         seal(Some(unlock(true))),
         unseal(None),
@@ -454,6 +463,29 @@ fn the_unlock_requests_survive_the_wire() {
                 assert!(root == blobs() && u == unlock(with_match) && agent == blobs());
                 assert_eq!(*agent_auth, [4; AUTH_BYTES]);
             }
+            _ => panic!("another request"),
+        }
+        match roundtrip(&Request::OpenWindowByMatch {
+            root: blobs(),
+            unlock: unlock(with_match),
+            agent: blobs(),
+            agent_auth: auth(4),
+        }) {
+            Request::OpenWindowByMatch {
+                root,
+                unlock: u,
+                agent,
+                agent_auth,
+            } => {
+                assert!(root == blobs() && u == unlock(with_match) && agent == blobs());
+                assert_eq!(*agent_auth, [4; AUTH_BYTES]);
+            }
+            _ => panic!("another request"),
+        }
+        match roundtrip(&Request::PinTypedSinceStart {
+            unlock: unlock(with_match),
+        }) {
+            Request::PinTypedSinceStart { unlock: u } => assert!(u == unlock(with_match)),
             _ => panic!("another request"),
         }
         match roundtrip(&Request::WindowIsOpen {

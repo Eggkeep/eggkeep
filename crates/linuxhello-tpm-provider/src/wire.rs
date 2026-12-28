@@ -218,6 +218,25 @@ pub enum Request {
         /// The unlock index.
         unlock: Unlock,
     },
+    /// Open the unlock window after a fingerprint or face match at the login or lock screen: write 1 to
+    /// U with A's signature over a fresh nonce. [`STATUS_OK`] when it is open, [`STATUS_WRONG`] when the
+    /// PIN was not typed since the last start.
+    OpenWindowByMatch {
+        /// The root key.
+        root: Blobs,
+        /// Its unlock index.
+        unlock: Unlock,
+        /// The Agent's key A.
+        agent: Blobs,
+        /// A's password.
+        agent_auth: Auth,
+    },
+    /// Whether the PIN was typed since the last start: whether U has been written since then.
+    /// [`STATUS_OK`] when it was, [`STATUS_WRONG`] when not. It opens no key.
+    PinTypedSinceStart {
+        /// The unlock index.
+        unlock: Unlock,
+    },
     /// Change the PIN of a user enrolled with an unlock index: the password of the root key and of
     /// K, from `old` to `new`. The answer is [`encode_enrolled`]'s, with the new root key and the
     /// `Unlock` holding K's new blob.
@@ -423,6 +442,10 @@ const OP_MAKE_CREDENTIAL_BY_MATCH: u8 = 18;
 const OP_SIGN_WITH_CREDENTIAL_BY_MATCH: u8 = 19;
 /// The operation byte of [`Request::WindowIsOpen`].
 const OP_WINDOW_IS_OPEN: u8 = 23;
+/// The operation byte of [`Request::OpenWindowByMatch`].
+const OP_OPEN_WINDOW_BY_MATCH: u8 = 24;
+/// The operation byte of [`Request::PinTypedSinceStart`].
+const OP_PIN_TYPED_SINCE_START: u8 = 25;
 /// The operation byte of [`Request::SealPassword`].
 const OP_SEAL_PASSWORD: u8 = 20;
 /// The operation byte of [`Request::UnsealPassword`].
@@ -719,6 +742,12 @@ fn request_length(request: &Request) -> usize {
             agent,
             ..
         }
+        | Request::OpenWindowByMatch {
+            root,
+            unlock,
+            agent,
+            ..
+        }
         | Request::OpenByMatch {
             root,
             unlock,
@@ -732,7 +761,9 @@ fn request_length(request: &Request) -> usize {
                 + field(&agent.private)
                 + field(&[0; AUTH_BYTES])
         }
-        Request::WindowIsOpen { unlock } => unlock_length(unlock),
+        Request::WindowIsOpen { unlock } | Request::PinTypedSinceStart { unlock } => {
+            unlock_length(unlock)
+        }
     }
 }
 
@@ -856,16 +887,22 @@ pub fn encode_request(request: &Request) -> Option<Zeroizing<Vec<u8>>> {
             agent,
             agent_auth,
         }
+        | Request::OpenWindowByMatch {
+            root,
+            unlock,
+            agent,
+            agent_auth,
+        }
         | Request::OpenByMatch {
             root,
             unlock,
             agent,
             agent_auth,
         } => {
-            body.push(if matches!(request, Request::CloseWindow { .. }) {
-                OP_CLOSE_WINDOW
-            } else {
-                OP_OPEN_BY_MATCH
+            body.push(match request {
+                Request::CloseWindow { .. } => OP_CLOSE_WINDOW,
+                Request::OpenWindowByMatch { .. } => OP_OPEN_WINDOW_BY_MATCH,
+                _ => OP_OPEN_BY_MATCH,
             });
             put(&mut body, &root.public)?;
             put(&mut body, &root.private)?;
@@ -873,6 +910,10 @@ pub fn encode_request(request: &Request) -> Option<Zeroizing<Vec<u8>>> {
             put(&mut body, &agent.public)?;
             put(&mut body, &agent.private)?;
             put(&mut body, &**agent_auth)?;
+        }
+        Request::PinTypedSinceStart { unlock } => {
+            body.push(OP_PIN_TYPED_SINCE_START);
+            put_unlock(&mut body, unlock)?;
         }
         Request::WindowIsOpen { unlock } => {
             body.push(OP_WINDOW_IS_OPEN);
@@ -1068,6 +1109,15 @@ pub fn decode_request(body: &[u8]) -> Option<Request> {
             unlock: reader.unlock()?,
             agent: reader.blobs()?,
             agent_auth: reader.auth()?,
+        },
+        OP_OPEN_WINDOW_BY_MATCH => Request::OpenWindowByMatch {
+            root: reader.blobs()?,
+            unlock: reader.unlock()?,
+            agent: reader.blobs()?,
+            agent_auth: reader.auth()?,
+        },
+        OP_PIN_TYPED_SINCE_START => Request::PinTypedSinceStart {
+            unlock: reader.unlock()?,
         },
         OP_WINDOW_IS_OPEN => Request::WindowIsOpen {
             unlock: reader.unlock()?,
