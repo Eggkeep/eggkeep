@@ -85,6 +85,15 @@ Rectangle {
     onFinished: provenPin = ""
     Timer { objectName: "proof-ends"; interval: 300000; running: setup.provenPin !== "" && !setup.busy; onTriggered: setup.provenPin = "" }
 
+    // The Agent does not announce that Howdy was installed: while no face can be used the window asks again, so that the step
+    // "Your face" appears by itself (#784).
+    Timer {
+        objectName: "face-appears"
+        interval: 10000; repeat: true
+        running: setup.reachable && setup.visible && !setup.busy && Face.unavailable(setup.settings.faceJson)
+        onTriggered: setup.settings.refresh()
+    }
+
     // The PIN step.
     readonly property string pinProblem: newPin.text === "" || again.text === "" ? "" : Pin.problem(newPin.text, again.text, settings.rulesJson)
     function savePin() {
@@ -320,6 +329,11 @@ Rectangle {
                     words: "Your password still works. You can start over in System Settings, under Linux Hello, on the page PIN, but the passkeys kept in this computer are then lost."
                 }
                 Words { objectName: "pin-why"; text: setup.hasPin ? "" : "Your PIN always works, also when your finger or your face does not. It works on this computer only, so choose one that you use nowhere else." }
+                Column { // the answer on the website, or its address when the desktop cannot open it (#833)
+                    width: parent.width; spacing: 4; visible: !setup.hasPin
+                    Push { objectName: "why-pin"; text: "Why do I need a PIN?"; onClicked: setup.settings.openAnswer("why-pin") }
+                    Words { objectName: "why-pin-address"; text: setup.settings.answerAddress ? "Your browser could not be opened. The page is " + setup.settings.answerAddress : ""; wrapMode: Text.WrapAnywhere }
+                }
                 Todo { visible: !setup.hasPin; number: 1; words: "Type a PIN. " + Pin.rulesSentence(setup.settings.rulesJson) }
                 Secret { id: newPin; objectName: "new-pin"; visible: !setup.hasPin; placeholderText: "PIN"; onAccepted: again.forceActiveFocus() }
                 Todo { visible: !setup.hasPin; number: 2; words: "Type it again, so that a slip does not lock you out." }
@@ -408,7 +422,7 @@ Rectangle {
                     good: true; head: "Well done!"; words: summary.text
                 }
                 Words { id: summary; objectName: "summary"; visible: false; text: setup.fingers !== null && setup.fingers.length > 0 && setup.face ? "Your PIN, a finger and your face are set up." : setup.fingers !== null && setup.fingers.length > 0 ? "Your PIN and a finger are set up." : setup.face ? "Your PIN and your face are set up." : "Your PIN is set up." }
-                Words { objectName: "no-face"; visible: Face.unavailable(setup.settings.faceJson); text: "Your face: " + Face.unavailableText().replace("you can record your face here", "open this window again to record your face") }
+                Words { objectName: "no-face"; visible: Face.unavailable(setup.settings.faceJson); text: "Your face: " + Face.unavailableText().replace("you can record your face here", "the step \"Your face\" appears in this window") }
                 Note {
                     objectName: "pin-not-password"
                     head: "From now on: your PIN, not your password"
