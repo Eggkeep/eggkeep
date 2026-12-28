@@ -109,6 +109,7 @@ fn a_paused_pin_gives_one_notification_after_the_sign_in() {
         summary,
         body,
         urgent,
+        ..
     } = &notes[0];
     assert_eq!(summary, "Too many wrong PINs on this computer");
     assert!(body.contains("at most 45 minutes"), "{body}");
@@ -247,10 +248,13 @@ fn a_warning_the_desktop_did_not_take_is_said_at_the_next_unlock() {
 type Received = std::sync::Arc<std::sync::Mutex<Vec<(String, String, String, u8)>>>;
 
 /// A fake notification service that records each `Notify`.
-struct FakeService(Received);
+struct FakeService(Received, &'static [&'static str]);
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl FakeService {
+    async fn get_capabilities(&self) -> Vec<&'static str> {
+        self.1.to_vec()
+    }
     #[allow(clippy::too_many_arguments)]
     async fn notify(
         &self,
@@ -287,8 +291,8 @@ fn test_bus() -> (std::process::Child, String) {
     (daemon, address.trim().to_string())
 }
 
-#[test]
-fn the_session_notifier_calls_the_desktops_notification_service() {
+/// What the notification service of a desktop with `capabilities` receives for `note`.
+fn received(note: &Note, capabilities: &'static [&'static str]) -> (String, String, String, u8) {
     let (mut daemon, address) = test_bus();
     let seen: Received = std::sync::Arc::default();
     let _service = futures_lite::future::block_on(
@@ -296,30 +300,79 @@ fn the_session_notifier_calls_the_desktops_notification_service() {
             .name("org.freedesktop.Notifications")
             .serve_at(
                 "/org/freedesktop/Notifications",
-                FakeService(std::sync::Arc::clone(&seen)),
+                FakeService(std::sync::Arc::clone(&seen), capabilities),
             )
             .build(),
     )
     .expect("serve the fake service");
-    let mut notifier = SessionNotifier::on_bus(address.clone());
+    assert!(SessionNotifier::on_bus(address).show(note));
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    let mut seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    seen.remove(0)
+}
+
+#[test]
+fn the_session_notifier_calls_the_desktops_notification_service() {
     let note = Note {
         summary: "Linux Hello needs attention".into(),
         body: "The TPM no longer holds the key.".into(),
         urgent: true,
+        answer: None,
     };
-    assert!(notifier.show(&note));
-    let seen = seen.lock().unwrap().clone();
-    let _ = daemon.kill();
-    let _ = daemon.wait();
     assert_eq!(
-        seen,
-        [(
+        received(&note, &["body", SHOWS_LINKS]),
+        (
             "Linux Hello".to_string(),
             note.summary.clone(),
             note.body.clone(),
             2
-        )]
+        )
     );
+}
+
+#[test]
+fn a_notification_about_wrong_pins_links_to_its_answer() {
+    for code in ["pin-paused: 45", "pin-pause-near: 3"] {
+        let note = &notes_for(&[reported(code, "warning", "x")])[0];
+        let (_, _, body, _) = received(note, &["body", SHOWS_LINKS]);
+        assert_eq!(
+            body,
+            format!(
+                "{} <a href=\"https://linuxhello.github.io/questions.html#pin-paused\">More information</a>",
+                note.body
+            )
+        );
+    }
+}
+
+#[test]
+fn a_desktop_that_cannot_show_links_gets_the_text_alone() {
+    let note = &notes_for(&[reported("pin-paused: 45", "warning", "x")])[0];
+    assert_eq!(received(note, &["body", "body-markup"]).2, note.body);
+}
+
+#[test]
+fn other_notifications_have_no_link() {
+    for (code, severity) in [
+        ("pin-expires-soon: 5", "warning"),
+        ("pin-expired", "warning"),
+        ("tpm-cleared", "severe"),
+    ] {
+        let notes = notes_for(&[reported(code, severity, "The Agent's own sentence.")]);
+        assert_eq!(notes[0].answer, None, "{code}");
+    }
+}
+
+#[test]
+fn the_link_is_one_that_the_windows_open_too() {
+    let list = include_str!("../../../../../plasma/linuxhello-plasma/src/answers.rs");
+    let (page, name) = PIN_PAUSED_ANSWER
+        .split_once('#')
+        .expect("the address has an anchor");
+    assert!(list.contains(&format!("const PAGE: &str = \"{page}\";")));
+    assert!(list.contains(&format!("    \"{name}\",\n")));
 }
 
 /// Sends the screen locker's signal that the screen is `locked`, from `connection`.

@@ -9,7 +9,8 @@
 //! (`org.freedesktop.Notifications` on the session bus) in its own words, chosen by code: the
 //! number comes from the code's parameter, never from the Agent's sentence (ADR-0024, amendment of
 //! 2026-11-22). An unknown severe code shows the Agent's sentence. It starts no program
-//! (ADR-0026) and shows nothing when the Agent does not answer.
+//! (ADR-0026) and shows nothing when the Agent does not answer. A notification about wrong PINs ends with a
+//! link to its answer on the website, where the desktop shows links and opens them itself (#853).
 //!
 //! With `--stay`, as the autostart entry starts it, it then stays open and asks the Agent again each
 //! time the screen is unlocked, because that is when a person comes back to a computer at which somebody
@@ -38,6 +39,13 @@ const MAX_NOTIFICATIONS: usize = 3;
 /// How long the notification service may take to answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
+/// The answer on the website about a paused PIN: the page and the anchor that the settings page links to
+/// (`the_link_is_one_that_the_windows_open_too`).
+const PIN_PAUSED_ANSWER: &str = "https://linuxhello.github.io/questions.html#pin-paused";
+
+/// What a notification service that shows links in the text names among its capabilities.
+const SHOWS_LINKS: &str = "body-hyperlinks";
+
 /// The name and the interface of the desktop's screen locker on the session bus.
 const SCREEN_LOCKER: &str = "org.freedesktop.ScreenSaver";
 
@@ -50,6 +58,9 @@ pub struct Note {
     pub body: String,
     /// `true` for a severe condition, shown as critical.
     pub urgent: bool,
+    /// The page that answers what it asks, for a link after the text; only for a text that is ours,
+    /// never for the Agent's sentence (`other_notifications_have_no_link`).
+    pub answer: Option<&'static str>,
 }
 
 /// Where notifications go: the desktop's notification service, or a stand-in in a test.
@@ -88,6 +99,7 @@ fn note_for(condition: &Reported) -> Option<Note> {
                 "Your Linux Hello PIN expires {when}. It keeps working, but change it before then."
             ),
             urgent: false,
+            answer: None,
         });
     }
     if base == PIN_EXPIRED {
@@ -96,6 +108,7 @@ fn note_for(condition: &Reported) -> Option<Note> {
             body: "Your Linux Hello PIN has expired. It still works, but change it now."
                 .to_string(),
             urgent: false,
+            answer: None,
         });
     }
     if base == PIN_PAUSED {
@@ -106,6 +119,7 @@ fn note_for(condition: &Reported) -> Option<Note> {
                 "Your PIN is paused to protect the computer's security chip. You can use it again in at most {time}. {NOT_YOU}"
             ),
             urgent: false,
+            answer: Some(PIN_PAUSED_ANSWER),
         });
     }
     if base == PIN_PAUSE_NEAR {
@@ -114,12 +128,14 @@ fn note_for(condition: &Reported) -> Option<Note> {
             summary: "Many wrong PINs on this computer".to_string(),
             body: format!("After {tries} more, every PIN on it is paused for a while. {NOT_YOU}"),
             urgent: false,
+            answer: Some(PIN_PAUSED_ANSWER),
         });
     }
     (condition.severity == "severe").then(|| Note {
         summary: "Linux Hello needs attention".to_string(),
         body: condition.sentence.clone(),
         urgent: true,
+        answer: None,
     })
 }
 
@@ -300,6 +316,12 @@ impl SessionNotifier {
         let Ok(connection) = self.connect().await else {
             return false;
         };
+        let mut body = note.body.clone();
+        if let Some(answer) = note.answer {
+            if shows_links(&connection).await {
+                body = format!("{body} <a href=\"{answer}\">More information</a>");
+            }
+        }
         let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
         hints.insert(
             "urgency",
@@ -318,7 +340,7 @@ impl SessionNotifier {
                     0_u32,
                     "",
                     note.summary.as_str(),
-                    note.body.as_str(),
+                    body.as_str(),
                     actions,
                     hints,
                     -1_i32,
@@ -327,6 +349,23 @@ impl SessionNotifier {
             .await
             .is_ok()
     }
+}
+
+/// Whether the desktop's notification service shows a link in the text and opens it by itself
+/// (`a_desktop_that_cannot_show_links_gets_the_text_alone`). Without an answer it does not.
+async fn shows_links(connection: &Connection) -> bool {
+    let answer = connection
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "GetCapabilities",
+            &(),
+        )
+        .await;
+    answer
+        .and_then(|message| message.body().deserialize::<Vec<String>>())
+        .is_ok_and(|names| names.iter().any(|name| name == SHOWS_LINKS))
 }
 
 impl Notifier for SessionNotifier {
