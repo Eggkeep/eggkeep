@@ -2501,6 +2501,29 @@ mod tests {
     }
 
     #[test]
+    fn pin_first_is_not_said_for_a_locked_pin() {
+        let item = |code: &str| StatusItem {
+            code: code.to_string(),
+            severity: linuxhello_dbus::status::Severity::Warning,
+            sentence: String::new(),
+            detail: None,
+        };
+        let probe = Probe {
+            loads: Some(true),
+            at: SET,
+        };
+        let (api, _tmp) = prompt_api("", probe);
+        assert!(api.pin_first_helps(1000, "unlock", &[]));
+        for code in ["pin-locked", "pin-lock-damaged", "tpm-cleared"] {
+            assert!(
+                !api.pin_first_helps(1000, "unlock", &[item(code)]),
+                "{code}"
+            );
+        }
+        assert!(api.pin_first_helps(1000, "unlock", &[item("pin-expired")]));
+    }
+
+    #[test]
     fn status_tells_a_locked_user_the_minutes_left() {
         use crate::pinlock::service::{Limits, PinLockService};
         use crate::pinlock::store::PinLockFile;
@@ -2897,7 +2920,7 @@ mod tests {
     }
 
     #[test]
-    fn pin_first_is_not_said_for_a_pin_that_is_out_of_use() {
+    fn pin_first_is_not_said_for_a_pin_that_the_tpm_lost() {
         let codes = codes_after_start("", "unlock", Some(false), SET, false);
         assert_eq!(codes, ["tpm-cleared"]);
     }
