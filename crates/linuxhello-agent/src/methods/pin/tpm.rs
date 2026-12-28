@@ -497,6 +497,10 @@ impl PinVerifier for TpmVerifier {
     fn stretched(&self, uid: u32, pin: &[u8]) -> Result<Auth, VerifyError> {
         self.stretch_for(uid, pin).map(|(_, auth)| auth)
     }
+
+    fn held_back_for(&self) -> Option<u32> {
+        self.client.limits().ok()?.held_back_secs()
+    }
 }
 
 /// The authorisation value for `pin` of the user `uid`: stretched for that user, in a wiped buffer.
@@ -575,6 +579,10 @@ impl PinEnrolment for TpmVerifier {
             portable.start(uid, record.blobs, unlock, auth);
         }
         Ok(())
+    }
+
+    fn held_back_until_retry(&self) -> Option<u32> {
+        self.held_back_for()
     }
 }
 
