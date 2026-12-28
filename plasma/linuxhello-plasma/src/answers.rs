@@ -31,6 +31,7 @@ const ANSWERS: &[&str] = &[
     "no-face",
     "other-computers",
     "pin-locked",
+    "pin-paused",
     "sudo-face",
     "why-pin",
 ];

@@ -245,5 +245,9 @@ TestCase {
         var page = open("kcm_linuxhello_pin", everything);
         page.settings.statusJson = "[]";
         verify(!findChild(page, "answer-pin-locked").visible);
+        // A paused PIN has an answer of its own, and only one link is shown.
+        page.settings.statusJson = '[["pin-paused: 120","warning","Your PIN is locked for your protection."]]';
+        verify(findChild(page, "answer-pin-paused").visible);
+        verify(!findChild(page, "answer-pin-locked").visible);
     }
 }
