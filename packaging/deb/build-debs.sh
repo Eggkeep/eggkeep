@@ -181,6 +181,13 @@ put $p 755 "$musl/linuxhello-ctap" /usr/libexec/linuxhello/linuxhello-ctap
 put $p 755 "$plasma/linuxhello-prompt" /usr/libexec/linuxhello/linuxhello-prompt
 for f in "$window"/qml/*.qml; do put $p 644 "$f" "/usr/share/linuxhello/prompt/$(basename "$f")"; done
 put $p 644 "$window/linuxhello-prompt.desktop" /usr/share/applications/linuxhello-prompt.desktop
+# The desktop's colours for that window: run when a desktop starts and when its colours change.
+put $p 755 "$root/plasma/colours/linuxhello-colours" /usr/libexec/linuxhello/linuxhello-colours
+mkdir -p "$work/$p/usr/lib/systemd/user/graphical-session.target.wants"
+for f in service path; do
+  put $p 644 "$root/plasma/colours/linuxhello-colours.$f" "/usr/lib/systemd/user/linuxhello-colours.$f"
+  ln -s "../linuxhello-colours.$f" "$work/$p/usr/lib/systemd/user/graphical-session.target.wants/linuxhello-colours.$f"
+done
 put $p 644 "$sec/dbus/io.github.LinuxHello.Ctap1.conf" /usr/share/dbus-1/system.d/io.github.LinuxHello.Ctap1.conf
 put $p 644 "$rules/51-linuxhello-prompt.rules" $polkit/rules.d/51-linuxhello-prompt.rules
 for f in ctap prompt; do put $p 644 "$sec/apparmor/linuxhello-$f" "/etc/apparmor.d/linuxhello-$f"; done

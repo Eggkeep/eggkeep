@@ -562,8 +562,10 @@ dependencies = [
  "cxx-qt-lib",
  "futures-lite",
  "linuxhello-dbus",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "zbus",
  "zeroize",
 ]

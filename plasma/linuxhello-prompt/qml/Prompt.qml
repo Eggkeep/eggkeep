@@ -17,7 +17,7 @@ Rectangle {
     id: prompt
     objectName: "prompt"
 
-    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey; load(), choose(number),
+    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey, coloursJson; load(), choose(number),
     // askMethods(), refuse(), sendPin(pin).
     required property var request
 
@@ -47,7 +47,19 @@ Rectangle {
         return other && other !== account.name ? other + " · " + made : made;
     }
 
-    color: "#1f2e45"
+    // The colours of the person's desktop, or Linux Hello's own when there are none to use (ADR-0034, amendment of
+    // 2026-12-28). The Agent Link has checked them.
+    property Colours colours: Colours { system: prompt.palettes(prompt.request.coloursJson) }
+    function palettes(json) {
+        var from = json ? JSON.parse(json) : {
+            window: "#1f2e45", windowText: "#ffffff", base: "#ffffff", text: "#1f2e45", button: "#263a53", buttonText: "#ffffff",
+            highlight: "#f8982a", highlightedText: "#1f2e45"
+        };
+        var made = {};
+        for (var name in from) made[name] = Qt.color(from[name]);
+        return made;
+    }
+    color: colours.window
     implicitWidth: 480
     // The height of the cards, and what the account's name may take of the list's room.
     readonly property int waysRoom: 206
@@ -121,7 +133,7 @@ Rectangle {
             width: parent.width
             height: who.implicitHeight + 24
             radius: 8
-            color: "#263a53"
+            color: prompt.colours.raised
             Column {
                 id: who
                 anchors { left: parent.left; right: parent.right; margins: 14; verticalCenter: parent.verticalCenter }
@@ -129,7 +141,7 @@ Rectangle {
                 Text {
                     objectName: "what"
                     text: prompt.request.newPasskey ? "A website wants to make a new passkey for you" : "A website asks for your passkey"
-                    color: "#e5e9ed"
+                    color: prompt.colours.text
                     font.pixelSize: 13
                 }
                 Text {
@@ -140,7 +152,7 @@ Rectangle {
                     elide: Text.ElideNone
                     wrapMode: Text.WrapAnywhere
                     width: parent.width
-                    color: "#ffffff"
+                    color: prompt.colours.text
                     font.pixelSize: 22
                     font.bold: true
                 }
@@ -155,7 +167,7 @@ Rectangle {
                     maximumLineCount: 2
                     elide: Text.ElideRight
                     width: parent.width
-                    color: "#ffffff"
+                    color: prompt.colours.text
                     font.pixelSize: 15
                 }
             }
@@ -167,7 +179,7 @@ Rectangle {
             width: parent.width
             height: reminder.implicitHeight + 16
             color: "transparent"
-            border.color: "#85c0ee"
+            border.color: prompt.colours.accent
             radius: 8
             Text {
                 id: reminder
@@ -176,7 +188,7 @@ Rectangle {
                 text: "Make a second passkey for this website on another device too, such as your phone. If this computer is lost or reset, you can then still sign in."
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
-                color: "#ffffff"
+                color: prompt.colours.text
                 font.pixelSize: 13
             }
         }
@@ -186,7 +198,7 @@ Rectangle {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            color: "#ffffff"
+            color: prompt.colours.text
             font.pixelSize: 17
             font.bold: true
         }
@@ -222,9 +234,9 @@ Rectangle {
                     Keys.onReturnPressed: prompt.choose(index)
                     Keys.onEnterPressed: prompt.choose(index)
                     background: Rectangle {
-                        color: row.hovered || row.ListView.isCurrentItem ? "#34506f" : "#263a53"
+                        color: row.hovered || row.ListView.isCurrentItem ? prompt.colours.hover : prompt.colours.raised
                         border.width: row.ListView.isCurrentItem ? 2 : 1
-                        border.color: row.ListView.isCurrentItem ? "#f8982a" : "#5c6f89"
+                        border.color: row.ListView.isCurrentItem ? prompt.colours.accent : prompt.colours.line
                         radius: 8
                     }
                     contentItem: Item {
@@ -234,12 +246,12 @@ Rectangle {
                             x: 6
                             anchors.verticalCenter: parent.verticalCenter
                             width: 36; height: 36; radius: 18
-                            color: "#85c0ee"
+                            color: prompt.colours.accent
                             Text {
                                 anchors.centerIn: parent
                                 text: (row.modelData.name || row.modelData.displayName || "?").charAt(0).toUpperCase()
                                 textFormat: Text.PlainText
-                                color: "#1f2e45"
+                                color: prompt.colours.accentText
                                 font { pixelSize: 18; bold: true }
                             }
                         }
@@ -251,7 +263,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 elide: Text.ElideMiddle
                                 width: parent.width
-                                color: "#ffffff"
+                                color: prompt.colours.text
                                 font { pixelSize: 15; bold: true }
                             }
                             Text {
@@ -260,7 +272,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 elide: Text.ElideMiddle
                                 width: parent.width
-                                color: "#e5e9ed"
+                                color: prompt.colours.text
                                 font.pixelSize: 12
                             }
                         }
@@ -281,8 +293,8 @@ Rectangle {
                     visible: prompt.request.fingerprint || prompt.request.fingerprintStarting
                     width: 194; height: prompt.waysRoom
                     radius: 10
-                    color: "#263a53"
-                    border { width: prompt.request.fingerprint ? 2 : 1; color: prompt.request.fingerprint ? "#f8982a" : "#5c6f89" }
+                    color: prompt.colours.raised
+                    border { width: prompt.request.fingerprint ? 2 : 1; color: prompt.request.fingerprint ? prompt.colours.accent : prompt.colours.line }
                     Column {
                         anchors.centerIn: parent
                         spacing: 14
@@ -293,12 +305,12 @@ Rectangle {
                             width: 130; height: 130
                             // Grey under a turning ring while the reader starts, when a touch is still lost. Then
                             // in colour, and breathing slowly: the reader waits.
-                            ink: prompt.request.fingerprint ? "#f8982a" : "#5c6f89"
+                            ink: prompt.request.fingerprint ? prompt.colours.accent : prompt.colours.line
                             BusyIndicator {
                                 objectName: "readerStarts"
                                 anchors.centerIn: parent
                                 width: 84; height: 84
-                                palette.dark: "#ffffff"
+                                palette.dark: prompt.colours.text
                                 running: visible
                                 visible: !prompt.request.fingerprint
                                 Accessible.name: "The fingerprint sensor is starting"
@@ -311,14 +323,14 @@ Rectangle {
                                 NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
                             }
                         }
-                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Fingerprint"; color: "#ffffff"; font { pixelSize: 15; bold: true } }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Fingerprint"; color: prompt.colours.text; font { pixelSize: 15; bold: true } }
                     }
                 }
                 Text {
                     visible: ways.both
                     anchors.verticalCenter: parent.verticalCenter
                     text: "or"
-                    color: "#e5e9ed"
+                    color: prompt.colours.text
                     font.pixelSize: 15
                 }
                 Rectangle {
@@ -327,8 +339,8 @@ Rectangle {
                     visible: prompt.request.pin
                     width: 194; height: prompt.waysRoom
                     radius: 10
-                    color: "#263a53"
-                    border { width: field.activeFocus ? 2 : 1; color: field.activeFocus ? "#f8982a" : "#5c6f89" }
+                    color: prompt.colours.raised
+                    border { width: field.activeFocus ? 2 : 1; color: field.activeFocus ? prompt.colours.accent : prompt.colours.line }
                     Column {
                         anchors { left: parent.left; right: parent.right; margins: 14; verticalCenter: parent.verticalCenter }
                         spacing: 10
@@ -336,6 +348,7 @@ Rectangle {
                             objectName: "pinPicture"
                             anchors.horizontalCenter: parent.horizontalCenter
                             kind: "pin"
+                            ink: prompt.colours.accent
                             width: 96; height: 96
                         }
                         TextField {
@@ -348,10 +361,12 @@ Rectangle {
                             echoMode: TextInput.Password
                             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                             placeholderText: "Your PIN"
-                            placeholderTextColor: "#5c6f89"
-                            color: "#1f2e45"
+                            placeholderTextColor: prompt.colours.quiet
+                            color: prompt.colours.fieldText
+                            selectionColor: prompt.colours.accent
+                            selectedTextColor: prompt.colours.accentText
                             font.pixelSize: 16
-                            background: Rectangle { color: "#ffffff"; radius: 6 }
+                            background: Rectangle { color: prompt.colours.field; border { width: 1; color: prompt.colours.line } radius: 6 }
                             onAccepted: prompt.submit()
                         }
                         Button {
@@ -364,8 +379,8 @@ Rectangle {
                             width: parent.width
                             height: 36
                             onClicked: prompt.submit()
-                            background: Rectangle { color: send.down ? "#155c95" : "#1c7ac5"; radius: 6 }
-                            contentItem: Text { text: send.text; color: "#ffffff"; font { pixelSize: 15; bold: true } horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            background: Rectangle { color: send.down ? prompt.colours.mix(prompt.colours.accent, prompt.colours.text, 0.2) : prompt.colours.accent; radius: 6 }
+                            contentItem: Text { text: send.text; color: prompt.colours.accentText; font { pixelSize: 15; bold: true } horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         }
                     }
                 }
@@ -375,7 +390,7 @@ Rectangle {
                 objectName: "busy"
                 anchors.centerIn: parent
                 width: 72; height: 72
-                palette.dark: "#f8982a"
+                palette.dark: prompt.colours.accent
                 running: visible
                 visible: prompt.request.phase === "sending" || prompt.request.phase === "sent"
                          || (ways.visible && !fingerCard.visible && !prompt.request.pin)
@@ -391,8 +406,8 @@ Rectangle {
             width: 130
             height: 34
             onClicked: prompt.refuse()
-            background: Rectangle { color: refusal.hovered ? "#263a53" : "transparent"; border.color: "#5c6f89"; radius: 6 }
-            contentItem: Text { text: refusal.text; color: "#e5e9ed"; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            background: Rectangle { color: refusal.hovered ? prompt.colours.hover : "transparent"; border.color: prompt.colours.line; radius: 6 }
+            contentItem: Text { text: refusal.text; color: prompt.colours.text; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         }
     }
 }

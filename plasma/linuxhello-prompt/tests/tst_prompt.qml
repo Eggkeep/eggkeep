@@ -24,6 +24,7 @@ TestCase {
             property int chosen: -1
             property bool secondPasskey: false
             property bool newPasskey: false
+            property string coloursJson: ""
             property var calls: []
             property int asked: 0
             function choose(number) { calls.push("choose " + number); }
@@ -190,6 +191,32 @@ TestCase {
         var prompt = show({ accountsJson: JSON.stringify(two) });
         prompt.refuse();
         compare(prompt.request.calls, ["refuse"]);
+    }
+
+    function test_the_window_takes_the_colours_of_the_desktop_or_its_own() {
+        var prompt = show({ pin: true, fingerprint: true });
+        compare(prompt.color, "#1f2e45");
+        compare(findChild(prompt, "website").color, "#ffffff");
+        // Plasma's Breeze, light and dark, and a high-contrast scheme.
+        for (var scheme of [["#eff0f1", "#232629", "#ffffff", "#232629", "#fcfcfc", "#232629", "#3daee9", "#ffffff"],
+                            ["#202326", "#fcfcfc", "#141618", "#fcfcfc", "#292c30", "#fcfcfc", "#3daee9", "#fcfcfc"],
+                            ["#000000", "#ffffff", "#000000", "#ffffff", "#000000", "#ffffff", "#ffff00", "#000000"], null]) {
+            if (scheme) {
+                var names = ["window", "windowText", "base", "text", "button", "buttonText", "highlight", "highlightedText"], colours = {};
+                names.forEach(function (name, i) { colours[name] = scheme[i]; });
+                prompt.request.coloursJson = JSON.stringify(colours);
+                compare(prompt.color, scheme[0]);
+                compare(findChild(prompt, "website").color, scheme[1]);
+                compare(findChild(prompt, "field").color, scheme[3]);
+                compare(findChild(prompt, "send").background.color, scheme[6]);
+            } else {
+                prompt.request.coloursJson = "";
+                compare(prompt.color, "#1f2e45");
+            }
+            var c = prompt.colours;
+            for (var pair of [[c.text, c.window], [c.text, c.raised], [c.text, c.hover], [c.fieldText, c.field], [c.quiet, c.field], [c.accentText, c.accent]])
+                verify(c.contrast(pair[0], pair[1]) >= 4.5, scheme + ": " + pair[0] + " on " + pair[1]);
+        }
     }
 
     function test_a_new_passkey_is_not_called_one_the_person_has() {

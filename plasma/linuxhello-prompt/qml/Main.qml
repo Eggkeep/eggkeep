@@ -20,7 +20,7 @@ Window {
     height: prompt.implicitHeight
     minimumWidth: 480
     minimumHeight: prompt.implicitHeight
-    color: "#1f2e45"
+    color: prompt.colours.window
 
     KeepsKeyboard { id: keeper; window: window; open: prompt.open }
     // For the tests.

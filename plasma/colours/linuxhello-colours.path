@@ -1,0 +1,8 @@
+# Runs linuxhello-colours.service again when Plasma changes the person's colours.
+[Unit]
+Description=Linux Hello: watches the desktop's colours
+Documentation=https://github.com/LinuxHello/linux-hello
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=%h/.config/kdeglobals

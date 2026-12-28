@@ -275,6 +275,12 @@ fn the_prompt_profile_reaches_only_the_compositor_the_bus_and_the_pin_socket() {
     // Of the settings in /etc it reads only what Qt needs to draw the mouse pointer.
     let settings: Vec<&String> = allowed.iter().filter(|r| r.starts_with("/etc/")).collect();
     assert_eq!(settings, ["/etc/X11/cursors/*.theme r"]);
+    // Of the person's own files it reads one, with the desktop's colours, and never writes it.
+    let own: Vec<&String> = allowed
+        .iter()
+        .filter(|r| r.contains("/user/") && !r.contains("wayland"))
+        .collect();
+    assert_eq!(own, ["owner @{run}/user/@{uid}/linuxhello-colours r"]);
     // Any program of the person answers on the session bus.
     assert!(denied.contains(&"deny @{run}/user/*/bus rw".to_string()));
     let includes: Vec<&String> = allowed.iter().filter(|r| r.contains("include")).collect();

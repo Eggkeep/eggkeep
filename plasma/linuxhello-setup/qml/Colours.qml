@@ -1,12 +1,13 @@
-// The wizard's colours: those of the person's desktop, light or dark, as the brand guide asks
+// The colours of the setup wizard and the passkey window (the file is the same in both): those of the person's desktop, light or dark, as the brand guide asks
 // (linux-hello-branding, applications.md). Qt takes them from Plasma's colour scheme and changes them while the window
-// is open. Only the blue field behind the penguin keeps the brand's colour. Qt knows no colours for "good" and "bad", so
-// those are two fixed sets, for light and for dark windows. Part of the setup wizard (C4 component wizard).
+// is open. Only the blue field behind the penguin keeps the brand's colour. The passkey window cannot ask Qt, because it
+// may not read the person's settings; it puts the eight colours here that the Agent Link read for it. Qt knows no colours for "good" and "bad", so
+// those are two fixed sets, for light and for dark windows. C4 components wizard and promptUi.
 import QtQuick
 
 QtObject {
     id: colours
-    // The tests put palettes of their own here.
+    // The passkey window and the tests put palettes of their own here.
     property var system: SystemPalette { }
 
     readonly property color window: system.window

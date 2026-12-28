@@ -40,6 +40,8 @@ use zeroize::Zeroizing;
 use crate::bridge::qobject::PasskeyRequest;
 use crate::settings::{call, error_name, send_pin, PIN_SOCKET};
 
+mod colours;
+
 /// The Rust side of `PasskeyRequest`.
 pub struct PasskeyRequestRust {
     /// The website of the shown request, as the Agent names it; empty when none is shown.
@@ -61,6 +63,9 @@ pub struct PasskeyRequestRust {
     pub(crate) second_passkey: bool,
     /// Whether the website wants to make a new passkey, and not to use one.
     pub(crate) new_passkey: bool,
+    /// The colours of the person's desktop, as a JSON object by the names of Qt's `SystemPalette`; empty when
+    /// the window must use its own (ADR-0034, amendment of 2026-12-28).
+    pub(crate) colours_json: QString,
     /// The number of the shown request, which every answer names.
     request: Option<u64>,
 }
@@ -78,6 +83,7 @@ impl Default for PasskeyRequestRust {
             chosen: -1,
             second_passkey: false,
             new_passkey: false,
+            colours_json: QString::default(),
             request: None,
         }
     }
@@ -249,6 +255,7 @@ impl PasskeyRequest {
                 let notices = notices(connection, request).await;
                 Ok((request, website, accounts, notices))
             });
+            let desktop = colours::desktop();
             let _ = qt.queue(move |mut object| {
                 let (request, website, accounts, (new, second), phase) = match found {
                     Ok((request, website, accounts, notices)) => {
@@ -261,6 +268,7 @@ impl PasskeyRequest {
                 object.as_mut().set_accounts_json(QString::from(&accounts));
                 object.as_mut().set_second_passkey(second);
                 object.as_mut().set_new_passkey(new);
+                object.as_mut().set_colours_json(QString::from(&desktop));
                 object.as_mut().set_phase(QString::from(phase));
             });
         });

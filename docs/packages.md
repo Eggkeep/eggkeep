@@ -51,6 +51,7 @@ The setup wizard opens at your next login and leads you through the PIN, a finge
 - The field on the lock screen still says "Password", because KDE's lock screen before Plasma 6.8 has no other text there. Type your PIN in it; a message above or below it says what else it takes. To use your finger, touch the reader and press Enter; if the screen woke more than a minute ago, press Enter first and then touch it. For your account password, type the word `password` and press Enter, clear the field, and type your password.
 - SDDM, the login screen of Kubuntu, takes your account password, your PIN or your finger in the one field it has. For the finger, press Enter in the empty field and then touch the reader. [What to know about SDDM](#what-to-know-about-sddm) has the details.
 - In a terminal that you open from Plasma's menu, `sudo` takes no finger while you are also signed in over the network (SSH), because Linux Hello cannot tell which of the two started it. The PIN works.
+- The setup wizard, the settings page and the passkey window have the colours of your desktop.
 - Passkeys work in your browser: [Try a passkey](prototype.md#try-a-passkey).
 - On Ubuntu 26.04 there is a page in System Settings under *System*, *Linux Hello*. There you can also see which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
 
