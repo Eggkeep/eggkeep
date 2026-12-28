@@ -1,6 +1,7 @@
 // A rounded box that says by its colour how things stand (the maintainer's wish, #786): pale green with a dark green border
 // for what works, pale amber for what is not set up yet, and pale red for what does not work. A sign says the same for
-// people who do not see the colours. They come from the person's own colour scheme.
+// people who do not see the colours. One box is enough for a page: with `plain` there is no box, and only the picture and
+// the sign have the colour. They come from the person's own colour scheme.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -13,19 +14,21 @@ Rectangle {
     property string detail: ""
     property string picture: ""  // a kind of MethodPicture, in place of the sign
     property int level: 2        // of the headline
+    property bool plain: false   // no box: only the picture and the sign have the colour
     default property alias extra: words.data
 
     readonly property color accent: mood === "good" ? Kirigami.Theme.positiveTextColor : mood === "bad" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
+    readonly property color strong: onDark ? accent : Qt.darker(accent, 1.5)
     readonly property bool onDark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
     Accessible.role: Accessible.StaticText
     Accessible.name: (mood === "good" ? "Works: " : mood === "bad" ? "Does not work: " : "Not set up: ") + headline
 
     visible: headline !== ""
     Layout.fillWidth: true
-    implicitHeight: line.implicitHeight + Kirigami.Units.gridUnit * 1.5
+    implicitHeight: line.implicitHeight + Kirigami.Units.gridUnit * (plain ? 0.5 : 1.5)
     radius: 10
-    color: Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(accent, 0.18))
-    border { width: 2; color: onDark ? accent : Qt.darker(accent, 1.5) }
+    color: plain ? "transparent" : Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(accent, 0.18))
+    border { width: plain ? 0 : 2; color: strong }
 
     RowLayout {
         id: line
@@ -36,12 +39,12 @@ Rectangle {
             Layout.preferredWidth: Kirigami.Units.gridUnit * 3
             Layout.preferredHeight: Kirigami.Units.gridUnit * 3
             kind: box.picture || "pin"
-            ink: box.border.color
+            ink: box.strong
         }
         QQC2.Label {
             objectName: "sign"
             text: box.mood === "good" ? "✓" : box.mood === "bad" ? "!" : "+"
-            color: box.border.color
+            color: box.strong
             font { bold: true; pointSize: Kirigami.Theme.defaultFont.pointSize * 2 }
             Layout.preferredWidth: Kirigami.Units.gridUnit * 1.5
             horizontalAlignment: Text.AlignHCenter

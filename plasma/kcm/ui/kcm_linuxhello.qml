@@ -23,6 +23,7 @@ Page {
             required property var modelData
             readonly property string where: modelData.now.mood === "good" ? Methods.worksFor(page.settings.policyJson, modelData.kind) : ""
             objectName: "way-" + modelData.kind
+            plain: true
             picture: modelData.kind
             mood: modelData.now.mood
             level: 3

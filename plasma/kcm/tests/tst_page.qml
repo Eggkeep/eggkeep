@@ -69,8 +69,13 @@ TestCase {
         compare(findChild(page, "way-fingerprint").mood, "good");
         compare(findChild(page, "way-face").mood, "bad");
         verify(findChild(page, "way-face").detail.indexOf("cannot be used") > 0);
-        // Each colour is another one, and the text keeps the colour of all text.
-        verify(!Qt.colorEqual(findChild(page, "way-pin").color, findChild(page, "way-face").color));
+        // One coloured box, at the top; below it only the pictures and the signs have a colour.
+        verify(!findChild(page, "state").plain);
+        for (var way of ["way-pin", "way-fingerprint", "way-face"]) {
+            compare(findChild(page, way).color.a, 0, way);
+            compare(findChild(page, way).border.width, 0, way);
+        }
+        verify(!Qt.colorEqual(findChild(page, "way-pin").strong, findChild(page, "way-face").strong));
         page.settings.fingersJson = "[]";
         compare(findChild(page, "way-fingerprint").mood, "todo");
     }
