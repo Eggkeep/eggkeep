@@ -4,10 +4,10 @@
 //!
 //! The desktop starts it once per session from its autostart entry
 //! (`plasma/autostart/linuxhello-notify.desktop`); no screen part starts it. It asks the Agent for
-//! the caller's conditions (`GetStatus`, ADR-0024), picks `pin-expires-soon`, `pin-expired` and every
-//! `severe` condition, and hands each to the desktop's notification service
+//! the caller's conditions (`GetStatus`, ADR-0024), picks `pin-expires-soon`, `pin-expired`,
+//! `pin-paused`, `pin-pause-near` (#848) and every `severe` condition, and hands each to the desktop's notification service
 //! (`org.freedesktop.Notifications` on the session bus) in its own words, chosen by code: the
-//! days come from the code's parameter, never from the Agent's sentence (ADR-0024, amendment of
+//! number comes from the code's parameter, never from the Agent's sentence (ADR-0024, amendment of
 //! 2026-11-22). An unknown severe code shows the Agent's sentence. It starts no program
 //! (ADR-0026) and shows nothing when the Agent does not answer.
 
@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use linuxhello_dbus::status::{
-    days_of_pin_expires_soon, split_code, PIN_EXPIRED, PIN_EXPIRES_SOON,
+    days_of_pin_expires_soon, minutes_of_pin_paused, split_code, tries_of_pin_pause_near,
+    PIN_EXPIRED, PIN_EXPIRES_SOON, PIN_PAUSED, PIN_PAUSE_NEAR,
 };
 use zbus::Variant;
 
@@ -45,6 +46,20 @@ pub trait Notifier {
     fn show(&mut self, note: &Note) -> bool;
 }
 
+/// What a notification about wrong PINs asks at its end. It names nobody: the TPM counts for everybody
+/// on the computer together (ADR-0024, amendment of 2026-12-28).
+const NOT_YOU: &str = "Was that not you? Then somebody may have tried your PIN.";
+
+/// A pause of `minutes` in words: whole minutes, or from two hours on whole hours, rounded up, because
+/// the time is the longest it can take (`a_long_pause_is_said_in_hours`).
+fn pause_in_words(minutes: u64) -> String {
+    match minutes {
+        1 => "1 minute".to_string(),
+        2..=119 => format!("{minutes} minutes"),
+        _ => format!("{} hours", minutes.div_ceil(60)),
+    }
+}
+
 /// The notification for `condition`, or `None` when it is not one to show after login.
 fn note_for(condition: &Reported) -> Option<Note> {
     let (base, _) = split_code(&condition.code);
@@ -71,6 +86,24 @@ fn note_for(condition: &Reported) -> Option<Note> {
             urgent: false,
         });
     }
+    if base == PIN_PAUSED {
+        let time = pause_in_words(minutes_of_pin_paused(&condition.code)?);
+        return Some(Note {
+            summary: "Too many wrong PINs on this computer".to_string(),
+            body: format!(
+                "Your PIN is paused to protect the computer's security chip. You can use it again in at most {time}. {NOT_YOU}"
+            ),
+            urgent: false,
+        });
+    }
+    if base == PIN_PAUSE_NEAR {
+        let tries = tries_of_pin_pause_near(&condition.code)?;
+        return Some(Note {
+            summary: "Many wrong PINs on this computer".to_string(),
+            body: format!("After {tries} more, every PIN on it is paused for a while. {NOT_YOU}"),
+            urgent: false,
+        });
+    }
     (condition.severity == "severe").then(|| Note {
         summary: "Linux Hello needs attention".to_string(),
         body: condition.sentence.clone(),
@@ -79,7 +112,8 @@ fn note_for(condition: &Reported) -> Option<Note> {
 }
 
 /// The notifications for `conditions`, at most three, severe ones first
-/// (`a_pin_that_expires_soon_gives_one_notification`, `only_what_to_act_on_is_notified`).
+/// (`a_pin_that_expires_soon_gives_one_notification`, `only_what_to_act_on_is_notified`,
+/// `a_paused_pin_gives_one_notification_after_the_sign_in`).
 pub fn notes_for(conditions: &[Reported]) -> Vec<Note> {
     let mut notes: Vec<Note> = conditions.iter().filter_map(note_for).collect();
     notes.sort_by_key(|note| !note.urgent);

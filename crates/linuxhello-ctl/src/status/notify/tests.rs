@@ -98,6 +98,60 @@ fn only_what_to_act_on_is_notified() {
 }
 
 #[test]
+fn a_paused_pin_gives_one_notification_after_the_sign_in() {
+    let notes = notes_for(&[reported(
+        "pin-paused: 45",
+        "warning",
+        "The Agent's own sentence.",
+    )]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let Note {
+        summary,
+        body,
+        urgent,
+    } = &notes[0];
+    assert_eq!(summary, "Too many wrong PINs on this computer");
+    assert!(body.contains("at most 45 minutes"), "{body}");
+    assert!(body.contains("may have tried"), "{body}");
+    assert!(!body.contains("The Agent's own sentence."), "{body}");
+    assert!(!urgent);
+
+    let one = notes_for(&[reported("pin-paused: 1", "warning", "x")]);
+    assert!(one[0].body.contains("at most 1 minute."), "{one:?}");
+}
+
+#[test]
+fn a_long_pause_is_said_in_hours() {
+    for (minutes, said) in [
+        (119, "at most 119 minutes."),
+        (120, "at most 2 hours."),
+        (121, "at most 3 hours."),
+        (1920, "at most 32 hours."),
+    ] {
+        let notes = notes_for(&[reported(&format!("pin-paused: {minutes}"), "warning", "x")]);
+        assert!(notes[0].body.contains(said), "{minutes}: {notes:?}");
+    }
+}
+
+#[test]
+fn few_tries_left_before_the_pause_are_notified_with_their_number() {
+    let notes = notes_for(&[reported("pin-pause-near: 3", "warning", "x")]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].summary, "Many wrong PINs on this computer");
+    assert!(notes[0].body.contains("After 3 more"), "{notes:?}");
+    assert!(notes[0].body.contains("may have tried"), "{notes:?}");
+    assert!(!notes[0].urgent);
+}
+
+#[test]
+fn a_pause_code_without_its_number_is_not_notified() {
+    for code in ["pin-paused", "pin-paused: soon", "pin-pause-near"] {
+        let notes = notes_for(&[reported(code, "warning", "x")]);
+        assert!(notes.is_empty(), "{code}: {notes:?}");
+    }
+}
+
+#[test]
 fn nothing_is_shown_without_an_answer_or_without_conditions() {
     let mut shown = Shown::default();
     assert_eq!(run(&Scripted(None), &mut shown), 1);
