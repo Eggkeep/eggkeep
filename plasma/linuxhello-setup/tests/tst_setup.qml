@@ -28,6 +28,7 @@ TestCase {
             property string faceResult: ""
             property string answerAddress: ""
             property var calls: []
+            function refresh() { calls.push("refresh"); }
             function openAnswer(name) { calls.push("openAnswer " + name); }
             function setPin(pin) { calls.push("setPin " + pin); pinResult = "running"; }
             function testPin(pin) { calls.push("testPin " + pin); pinResult = "testing"; }
@@ -315,7 +316,24 @@ TestCase {
         var setup = show({ pinJson: '{"set":true}' }, "done");
         verify(part(setup, "no-face").visible);
         verify(part(setup, "no-face").text.indexOf("Howdy") > 0);
-        verify(part(setup, "no-face").text.indexOf("open this window again") > 0);
+        verify(part(setup, "no-face").text.indexOf("sudo linuxhello-face install") > 0);
+        verify(part(setup, "no-face").text.indexOf("appears in this window") > 0);
+    }
+
+    function test_the_face_step_appears_by_itself_once_howdy_is_there() {
+        var setup = show({ pinJson: '{"set":true}' }, "done");
+        var clock = part(setup, "face-appears");
+        verify(clock.running);
+        clock.triggered();
+        compare(setup.settings.calls, ["refresh"]);
+        compare(setup.list.indexOf("face"), -1);
+        setup.settings.faceJson = '{"has":false}';
+        verify(!clock.running, "nothing is left to ask");
+        verify(setup.list.indexOf("face") > 0);
+        compare(setup.step, "done", "the person is not moved");
+        verify(!part(setup, "no-face").visible);
+        setup.settings.faceJson = "null"; setup.reachable = false;
+        verify(!clock.running);
     }
 
     function test_a_finger_and_the_face_can_be_skipped() {
