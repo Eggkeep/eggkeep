@@ -57,6 +57,7 @@ hygiene:
 	bash packaging/deb/test-linuxhello-pam.sh
 	bash packaging/deb/test-linuxhello-greetd.sh
 	bash packaging/deb/test-linuxhello-face.sh
+	bash packaging/deb/test-linuxhello-chrome.sh
 	bash scripts/ci/test-dco-check.sh
 
 no-tpm-in-agent:
