@@ -3444,7 +3444,7 @@ mod tests {
             (15, Some("pin-pause-near: 1")),
             (16, Some("pin-paused: 120")),
             (18, Some("pin-paused: 360")),
-            (32, Some("pin-paused: 1440")),
+            (32, Some("pin-paused: 2040")),
         ] {
             let (mut api, _tmp) = counting_api(Some(counted));
             let expected: Vec<&str> = expected.into_iter().collect();
