@@ -23,7 +23,7 @@
 //! in `fingerProgress` (`each_touch_of_a_finger_recording_reaches_the_page`);
 //! `deleteFinger(finger, pin)` calls `DeleteFingerprint` with it. "I forgot my PIN" is `reset()`: `Reset` on a
 //! prompt, which makes polkit ask the person for the account password (ADR-0003, ADR-0027 point 5);
-//! no PIN is sent (`a_reset_sends_no_pin`). So that the page can name what a reset takes away,
+//! no PIN is sent (`a_reset_and_the_end_of_a_pin_lock_send_no_pin`). So that the page can name what a reset takes away,
 //! `refresh()` also asks `ListPasskeyWebsites` (ADR-0027, amendment of 2026-12-22); a list that
 //! cannot be read is `null`, never empty (`a_website_list_that_cannot_be_read_is_null_never_empty`).
 //!
@@ -111,6 +111,8 @@ pub struct AgentSettingsRust {
     pub(crate) finger_progress: QString,
     /// The last reset: empty, `resetting`, `reset`, or why not (`cancelled: `, `failure: …`).
     pub(crate) reset_result: QString,
+    /// How ending the PIN lock early is going or ended: empty, `unlocking`, `unlocked`, or why not (#792).
+    pub(crate) lock_result: QString,
     /// The last save of the user's layer: empty, `saving`, `saved`, or why not
     /// (`failure: not-recognised` for a wrong PIN, `InvalidPolicy`, …).
     pub(crate) policy_result: QString,
@@ -566,6 +568,31 @@ pub(crate) async fn reset_flow(
         uid,
         "reset",
         ("Reset", None),
+        &[],
+        &mut |_, _, _| {},
+    )
+    .await
+}
+
+/// Ends the caller's PIN lock before its time: `EndPinLock` on a prompt; polkit asks the person for the account password
+/// in its own dialog, and the page sends no PIN (ADR-0027, amendment of 2026-12-27, second part).
+///
+/// # Errors
+///
+/// As for [`reset_flow`]; besides, `InvalidArgument` when the PIN is not locked any more and `LimitReached` when a lock
+/// was ended early before and the right PIN was not used since.
+pub(crate) async fn end_pin_lock_flow(
+    connection: &Connection,
+    socket: &Path,
+    uid: u32,
+) -> Result<(), String> {
+    let member = ("EndPinLock", None);
+    prompt_flow(
+        connection,
+        socket,
+        uid,
+        "lock",
+        member,
         &[],
         &mut |_, _, _| {},
     )
@@ -1139,6 +1166,18 @@ impl AgentSettings {
             "reset",
             |connection, socket| {
                 Box::pin(async move { reset_flow(connection, socket, my_uid()).await })
+            },
+        );
+    }
+
+    /// Ends the PIN lock early; `lockResult` becomes `unlocked`, or why not.
+    pub fn end_pin_lock(self: Pin<&mut Self>) {
+        self.run_action(
+            Self::set_lock_result,
+            "unlocking",
+            "unlocked",
+            |connection, socket| {
+                Box::pin(async move { end_pin_lock_flow(connection, socket, my_uid()).await })
             },
         );
     }

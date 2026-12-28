@@ -58,6 +58,7 @@ pub mod qobject {
         #[qproperty(QString, finger_result)]
         #[qproperty(QString, finger_progress)]
         #[qproperty(QString, reset_result)]
+        #[qproperty(QString, lock_result)]
         #[qproperty(QString, policy_result)]
         #[qproperty(QString, passkey_file_json)]
         #[qproperty(QString, passkey_file_result)]
@@ -109,6 +110,9 @@ pub mod qobject {
 
         #[qinvokable]
         fn reset(self: Pin<&mut AgentSettings>);
+
+        #[qinvokable]
+        fn end_pin_lock(self: Pin<&mut AgentSettings>);
     }
 
     impl cxx_qt::Threading for AgentSettings {}

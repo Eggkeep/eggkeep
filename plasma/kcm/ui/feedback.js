@@ -2,8 +2,8 @@
 // "busy" while something runs, "good" when it worked, "bad" when it did not, "info" for the rest, "" for nothing.
 .pragma library
 
-var BUSY = ["running", "testing", "recording", "deleting", "saving", "opening", "resetting"];
-var GOOD = ["success", "right", "recorded", "recognised", "deleted", "saved", "ready", "reset"];
+var BUSY = ["running", "testing", "recording", "deleting", "saving", "opening", "resetting", "unlocking"];
+var GOOD = ["success", "right", "recorded", "recognised", "deleted", "saved", "ready", "reset", "unlocked"];
 
 function kind(result) {
     if (result === "" || result === "open") return "";

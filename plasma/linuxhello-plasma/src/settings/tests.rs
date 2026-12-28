@@ -175,6 +175,9 @@ impl FakeAgent {
             .unwrap()
             .push(format!("DeleteFingerprint {id} {finger}"));
     }
+    async fn end_pin_lock(&self, id: &str) {
+        self.calls.lock().unwrap().push(format!("EndPinLock {id}"));
+    }
     async fn reset(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("Reset {id}"));
     }
@@ -777,22 +780,28 @@ fn each_touch_of_a_finger_recording_reaches_the_page() {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn a_reset_sends_no_pin() {
+fn a_reset_and_the_end_of_a_pin_lock_send_no_pin() {
     let daemon = Daemon::start();
-    futures_lite::future::block_on(async {
-        let (agent, calls, client) = setup(&daemon, false).await;
-        let answer = answer_when_called(agent, Arc::clone(&calls), "Reset", ("cancelled", ""));
-        let outcome = reset_flow(&client, Path::new("/nonexistent/pin.sock"), 1000).await;
-        let _agent = answer.join().unwrap();
-        assert_eq!(outcome, Err("cancelled: ".to_string()));
-        let members: Vec<String> = calls
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|c| c.split(' ').next().unwrap().to_string())
-            .collect();
-        assert_eq!(members, ["OpenPrompt", "Subscribe", "Reset", "ClosePrompt"]);
-    });
+    for member in ["Reset", "EndPinLock"] {
+        futures_lite::future::block_on(async {
+            let (agent, calls, client) = setup(&daemon, false).await;
+            let answer = answer_when_called(agent, Arc::clone(&calls), member, ("cancelled", ""));
+            let socket = Path::new("/nonexistent/pin.sock");
+            let outcome = match member {
+                "Reset" => reset_flow(&client, socket, 1000).await,
+                _ => end_pin_lock_flow(&client, socket, 1000).await,
+            };
+            let _agent = answer.join().unwrap();
+            assert_eq!(outcome, Err("cancelled: ".to_string()));
+            let members: Vec<String> = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|c| c.split(' ').next().unwrap().to_string())
+                .collect();
+            assert_eq!(members, ["OpenPrompt", "Subscribe", member, "ClosePrompt"]);
+        });
+    }
 }
 
 #[test]

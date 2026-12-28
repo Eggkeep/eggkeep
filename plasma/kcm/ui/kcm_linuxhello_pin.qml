@@ -6,6 +6,7 @@ Page {
     id: page
     picture: "pin"
 
+    LockSection { Layout.fillWidth: true; settings: page.settings }
     PinSection { Layout.fillWidth: true; settings: page.settings }
     // Also after a reset, when no PIN is set: it then says what is lost.
     ResetSection { Layout.fillWidth: true; settings: page.settings; visible: pinSet || page.settings.resetResult === "reset" }

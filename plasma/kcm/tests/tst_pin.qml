@@ -43,4 +43,17 @@ TestCase {
         compare(Pin.resultText("success"), "Done. Your PIN is saved.");
         compare(Pin.resultText(""), "");
     }
+
+    function test_the_words_for_the_end_of_a_lock_never_say_it_worked_when_it_did_not() {
+        compare(Pin.lockText("unlocked"), "Done. You can use your PIN again.");
+        for (var result of ["cancelled: ", "LimitReached", "failure: not-recognised", "failure: ", "Unavailable"])
+            verify(!/Done/.test(Pin.lockText(result)), result);
+        verify(Pin.lockText("LimitReached").indexOf("only once") > 0);
+    }
+
+    function test_the_page_shows_the_agents_sentence_for_a_locked_pin() {
+        compare(Pin.lockedSentence('[["pin-expired","warning","x"],["pin-locked","warning","Your PIN is locked for 3 minutes."]]'), "Your PIN is locked for 3 minutes.");
+        compare(Pin.lockedSentence("[]"), "");
+        compare(Pin.lockedSentence("null"), "");
+    }
 }

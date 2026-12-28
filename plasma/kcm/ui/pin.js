@@ -73,3 +73,23 @@ function resultText(pinResult) {
     if (pinResult === "Refused" || pinResult === "InvalidArgument") return "Linux Hello refused the PIN. Nothing was changed.";
     return "The PIN was not changed (" + pinResult + ").";
 }
+
+// What the Agent says about a locked PIN, such as "Your PIN is locked for 3 minutes."; empty when it is not locked.
+function lockedSentence(statusJson) {
+    try {
+        var found = JSON.parse(statusJson).filter(function (item) { return item[0] === "pin-locked"; })[0];
+        return found ? String(found[2]) : "";
+    } catch (e) { return ""; }
+}
+
+// The words for lockResult: how ending the lock with the account password is going, or ended (#792).
+function lockText(lockResult) {
+    if (lockResult === "") return "";
+    if (lockResult === "unlocking") return "Type your account password in the window that opens.";
+    if (lockResult === "unlocked") return "Done. You can use your PIN again.";
+    if (lockResult.indexOf("cancelled") === 0) return "Your PIN is still locked.";
+    if (lockResult === "LimitReached") return "This works only once until you have used the right PIN. Please wait until the time is over; your account password works meanwhile.";
+    if (lockResult === "InvalidArgument") return "Your PIN is not locked any more.";
+    if (lockResult.indexOf("failure: not-recognised") === 0) return "The account password was not right. Your PIN is still locked.";
+    return "Linux Hello could not do that. Your PIN is still locked.";
+}

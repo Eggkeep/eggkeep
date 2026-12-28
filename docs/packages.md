@@ -122,6 +122,10 @@ It sets one of Chrome's policies, the settings that Chrome takes from the admini
 SDDM has one field and never shows what Linux Hello asks or answers. Linux Hello therefore first tries what you typed as your account password, and only then as your PIN.
 
 - **Your account password always works,** also when you have forgotten the PIN or it is locked.
+- **The PIN is locked. What now?** After five wrong PINs Linux Hello takes no PIN for 3 minutes, then for 5, 10 and 15, and longer after that. Nothing is lost, and it also happens when somebody else types wrong PINs.
+  - Your finger, your face and your account password work meanwhile. The lock screen and `sudo` ask for the password by themselves.
+  - To use the PIN at once, open *Linux Hello*, *PIN* in System Settings and press **Unlock the PIN now**. It asks for your account password and deletes nothing. It works once, until you have used the right PIN: the account password must not give somebody endless guesses at your PIN. This page exists on Ubuntu 26.04 only.
+  - Do not use **I forgot my PIN** for this. It deletes your passkeys.
 - **SDDM only ever says "Login Failed",** whatever the reason. A mistyped account password also counts as a wrong PIN; after several of them the PIN is locked for a while. The password still works then.
 - **After a sign-in with the PIN or a finger, KDE Wallet stays closed.** It opens with your account password, which nobody typed, so it asks for it when a program first needs the wallet.
 - An account that does not come from this computer's own user list, such as one from a company directory, signs in with its password only.

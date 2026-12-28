@@ -81,4 +81,18 @@ TestCase {
         verify(!findChild(page, "pin-first").visible);
         verify(findChild(page, "on-this-computer").visible && findChild(page, "to-copy").visible);
     }
+
+    function test_a_locked_pin_can_be_unlocked_on_its_page() {
+        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}' });
+        verify(!findChild(page, "unlock").visible);
+        page.settings.statusJson = '[["pin-locked","warning","Your PIN is locked for 3 minutes."]]';
+        compare(findChild(page, "locked").text, "Your PIN is locked for 3 minutes.");
+        findChild(page, "unlock").clicked();
+        compare(page.settings.lockResult, "unlocking");
+        verify(!findChild(page, "unlock").enabled);
+        page.settings.lockResult = "unlocked"; page.settings.statusJson = "[]";
+        verify(!findChild(page, "unlock").visible);
+        verify(findChild(page, "lock-feedback").visible);
+        compare(findChild(page, "lock-feedback").kind, "good");
+    }
 }
