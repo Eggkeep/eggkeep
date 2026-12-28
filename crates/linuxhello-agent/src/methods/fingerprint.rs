@@ -107,6 +107,15 @@ impl Fprintd {
         }
     }
 
+    /// The method that recognises a finger of `username` with the same `fprintd`.
+    pub fn method(&self, username: &str) -> FingerprintMethod {
+        let method = FingerprintMethod::new(username);
+        match &self.address {
+            Some(address) => method.on_bus(address.clone()),
+            None => method,
+        }
+    }
+
     /// The default reader's device proxy on a new connection.
     async fn device(&self) -> Result<(Connection, OwnedObjectPath), FprintdUnavailable> {
         let builder = match &self.address {

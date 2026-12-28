@@ -117,6 +117,11 @@ pub enum Action {
     PolicyChange,
     /// The person's list of passkeys was opened with the PIN (ADR-0027, amendment of 2026-12-26).
     PasskeyList,
+    /// A round of changes to fingers and the face was opened with the PIN (ADR-0027, amendment of
+    /// 2026-12-28; #827).
+    EnrolmentRound,
+    /// The settings page's finger test: one recognition attempt that signs nobody in.
+    FingerTest,
 }
 
 impl Action {
@@ -137,6 +142,8 @@ impl Action {
             Self::PasskeyFile => "passkey_file",
             Self::PolicyChange => "policy_change",
             Self::PasskeyList => "passkey_list",
+            Self::EnrolmentRound => "enrolment_round",
+            Self::FingerTest => "finger_test",
         }
     }
 
@@ -157,6 +164,8 @@ impl Action {
             Self::PasskeyFile => "passkey file set-up ended",
             Self::PolicyChange => "policy change ended",
             Self::PasskeyList => "passkey list request ended",
+            Self::EnrolmentRound => "request for a round of changes ended",
+            Self::FingerTest => "finger test ended",
         }
     }
 }

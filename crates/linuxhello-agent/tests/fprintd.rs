@@ -14,6 +14,7 @@ use linuxhello_agent::bus::{serve_with_extras, Extras, Fingerprints};
 use linuxhello_agent::methods::fingerprint::{FingerprintMethod, Fprintd};
 use linuxhello_agent::methods::pin::{PinVerifier, VerifyError};
 use linuxhello_agent::orchestrator::{Cancel, Method, MethodEnd};
+use linuxhello_agent::passkeylist::Locks;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::Config;
 use linuxhello_dbus::{EnrolStep, PromptReason, PromptResult};
@@ -1046,4 +1047,216 @@ async fn claimed_reader(fprintd: &zbus::Connection) -> Arc<Mutex<bool>> {
     let claimed = device.get().await.claimed.clone();
     *claimed.lock().unwrap() = true;
     claimed
+}
+
+/// A prompt of the caller's own, open and subscribed to.
+async fn open_prompt(client: &zbus::Connection, name: &str) -> String {
+    let id = pid(name).to_string();
+    call(client, "OpenPrompt", &(id.as_str(), i64::from(my_uid())))
+        .await
+        .expect("open");
+    call(client, "Subscribe", &(id.as_str(),))
+        .await
+        .expect("subscribe");
+    id
+}
+
+/// Calls `member` on the prompt `id`, sends `pin` when there is one, and returns the word and the reason of
+/// the `Result`; `None` when nothing ends within half a second, because the Agent waits for a PIN.
+async fn change(
+    client: &zbus::Connection,
+    socket: &Path,
+    id: &str,
+    (member, finger): (&str, Option<&str>),
+    pin: Option<&[u8]>,
+) -> Option<(String, String)> {
+    let mut results = signals(client, "Result").await;
+    match finger {
+        Some(finger) => call(client, member, &(id, finger)).await,
+        None => call(client, member, &(id,)).await,
+    }
+    .expect("the call starts");
+    if let Some(pin) = pin {
+        call(client, "ExpectPin", &(id,))
+            .await
+            .expect("expect a PIN");
+        send_pin(socket, pin);
+    }
+    let signal = next_within(&mut results, 1_000).await?;
+    let (_p, result, reason, _s): (String, String, String, u32) =
+        signal.body().deserialize().unwrap();
+    Some((result, reason))
+}
+
+/// Runs `test` with an Agent whose `fprintd` has two fingers and answers a touch with `script`, a client and
+/// the locks the Agent counts.
+fn in_a_round(
+    script: Vec<(&'static str, bool)>,
+    test: impl AsyncFnOnce(zbus::Connection, std::path::PathBuf, Arc<Locks>, Log, String),
+) {
+    let daemon = Daemon::start();
+    run(async {
+        let mut setup = Setup::with(script);
+        setup.enrolled.push("left-thumb");
+        let (_fprintd, log) = fake_fprintd(&daemon, setup).await;
+        let dir = private_dir();
+        let (extras, socket) = pin_extras(dir.path());
+        let locks = Arc::new(Locks::default());
+        let extras = Extras {
+            locks: Some(Arc::clone(&locks)),
+            ..extras
+        };
+        let _agent = agent_with(&daemon, Some(dir.path()), extras).await;
+        let client = connect(&daemon).await;
+        test(client, socket, locks, log, daemon.address.clone()).await;
+    });
+}
+
+const DELETE_THUMB: (&str, Option<&str>) = ("DeleteFingerprint", Some("left-thumb"));
+const DELETE_INDEX: (&str, Option<&str>) = ("DeleteFingerprint", Some("right-index-finger"));
+const OPEN: (&str, Option<&str>) = ("OpenEnrolment", None);
+
+/// The word and no reason.
+fn word(result: &str) -> Option<(String, String)> {
+    Some((result.to_string(), String::new()))
+}
+
+#[test]
+fn in_an_open_round_no_change_asks_for_the_pin() {
+    let touches = vec![("enroll-stage-passed", false), ("enroll-completed", true)];
+    in_a_round(touches, async |client, socket, _locks, log, _| {
+        let id = open_prompt(&client, "round").await;
+        let opened = change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        assert_eq!(opened, word("success"));
+        for finger in [DELETE_THUMB, DELETE_INDEX] {
+            assert_eq!(
+                change(&client, &socket, &id, finger, None).await,
+                word("success")
+            );
+        }
+        let record = ("EnrolFingerprint", Some("left-thumb"));
+        assert_eq!(
+            change(&client, &socket, &id, record, None).await,
+            word("success")
+        );
+        let lines = log.lines();
+        assert!(lines.contains(&"DeleteEnrolledFinger left-thumb".to_string()));
+        assert!(lines.contains(&"EnrollStart left-thumb".to_string()));
+    });
+}
+
+#[test]
+fn a_round_opens_only_after_the_pin() {
+    in_a_round(vec![], async |client, socket, _locks, log, _| {
+        let id = open_prompt(&client, "round").await;
+        // No PIN yet, then a wrong one.
+        assert_eq!(change(&client, &socket, &id, OPEN, None).await, None);
+        call(&client, "ClosePrompt", &(id.as_str(),)).await.unwrap();
+        let id = open_prompt(&client, "round-2").await;
+        let wrong = change(&client, &socket, &id, OPEN, Some(b"0000")).await;
+        assert_eq!(wrong.unwrap().0, "failure");
+        assert_eq!(
+            change(&client, &socket, &id, DELETE_THUMB, None).await,
+            None
+        );
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
+    });
+}
+
+#[test]
+fn a_round_is_only_for_the_prompt_that_opened_it() {
+    in_a_round(vec![], async |client, socket, _locks, log, address| {
+        let id = open_prompt(&client, "round").await;
+        change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        // Another prompt of the same program asks for the PIN.
+        let other = open_prompt(&client, "other").await;
+        assert_eq!(
+            change(&client, &socket, &other, DELETE_THUMB, None).await,
+            None
+        );
+        // Another program of the same person cannot use the prompt of the round.
+        let stranger = Builder::address(address.as_str()).build().await.unwrap();
+        let refused = call(&stranger, "DeleteFingerprint", &(id.as_str(), "left-thumb")).await;
+        assert!(
+            is_error(&refused, "io.github.LinuxHello.Error.Denied"),
+            "{refused:?}"
+        );
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
+    });
+}
+
+#[test]
+fn a_round_closes_at_a_lock_and_with_its_prompt() {
+    in_a_round(vec![], async |client, socket, locks, log, _| {
+        let id = open_prompt(&client, "round").await;
+        change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        locks.note();
+        // The page sends no PIN in a round, so it hears at once that the round is over.
+        let late = call(&client, "DeleteFingerprint", &(id.as_str(), "left-thumb")).await;
+        assert!(
+            is_error(&late, "io.github.LinuxHello.Error.Denied"),
+            "{late:?}"
+        );
+        // One more PIN on the same prompt opens the next round.
+        let again = change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        assert_eq!(again, word("success"));
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
+        // A prompt of the same id that is opened again starts without a round.
+        let id = open_prompt(&client, "round-2").await;
+        change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        call(&client, "ClosePrompt", &(id.as_str(),)).await.unwrap();
+        let id = open_prompt(&client, "round-2").await;
+        assert_eq!(
+            change(&client, &socket, &id, DELETE_THUMB, None).await,
+            None
+        );
+        assert!(log.lines().is_empty(), "{:?}", log.lines());
+    });
+}
+
+#[test]
+fn a_round_does_not_stand_in_for_the_pin_of_another_call() {
+    in_a_round(vec![], async |client, socket, _locks, _log, _| {
+        let id = open_prompt(&client, "round").await;
+        change(&client, &socket, &id, OPEN, Some(b"1234")).await;
+        let policy = (
+            "SetUserPolicy",
+            Some("[methods]\nbiometrics_allowed = false\n"),
+        );
+        assert_eq!(change(&client, &socket, &id, policy, None).await, None);
+    });
+}
+
+#[test]
+fn a_finger_test_signs_nobody_in() {
+    for (script, end) in [
+        (vec![("verify-match", true)], ("success", "")),
+        (
+            vec![("verify-no-match", true)],
+            ("failure", "not-recognised"),
+        ),
+    ] {
+        in_a_round(script, async |client, socket, _locks, log, address| {
+            // It needs no PIN, and it opens no round.
+            let id = open_prompt(&client, "test").await;
+            let test = ("TestFingerprint", None);
+            let ended = change(&client, &socket, &id, test, None).await;
+            assert_eq!(ended, Some((end.0.to_string(), end.1.to_string())));
+            assert_eq!(
+                change(&client, &socket, &id, DELETE_THUMB, None).await,
+                None
+            );
+            let lines = log.lines();
+            assert!(lines.contains(&"VerifyStart any".to_string()));
+            assert!(lines.contains(&"Release".to_string()), "{lines:?}");
+            assert!(!lines.iter().any(|line| line.starts_with("Delete")));
+            // Nobody else can start one on this prompt.
+            let stranger = Builder::address(address.as_str()).build().await.unwrap();
+            let refused = call(&stranger, "TestFingerprint", &(id.as_str(),)).await;
+            assert!(
+                is_error(&refused, "io.github.LinuxHello.Error.Denied"),
+                "{refused:?}"
+            );
+        });
+    }
 }
