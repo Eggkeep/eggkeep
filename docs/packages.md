@@ -99,13 +99,13 @@ A passkey is a key that signs you in to a website instead of a password. Linux H
 
 When you are signed in to Chrome with a Google account and a website offers you a passkey, both ask at the same time: Chrome's window says that the passkey will be saved to Google Password Manager, and Linux Hello's window asks for your finger or PIN. It is then easy to end up with two passkeys for one account. If you cancel Chrome's window, Linux Hello can be left with a passkey that the website does not know and that never signs you in.
 
-To have only Linux Hello ask, run this and restart Chrome:
+If Google Chrome is installed, the installation of `linuxhello-desktop` asks whether only Linux Hello should save new passkeys. The answer is no unless you choose yes. To change it later, run this and restart Chrome:
 
 ```sh
 sudo linuxhello-chrome enable
 ```
 
-It sets one of Chrome's policies, the settings that Chrome takes from the administrator of a computer. The policy is called `PasswordManagerPasskeysEnabled`, and the file is `/etc/opt/chrome/policies/managed/linuxhello-passkeys.json`. Nothing sets it unless you run the command.
+It sets one of Chrome's policies, the settings that Chrome takes from the administrator of a computer. The policy is called `PasswordManagerPasskeysEnabled`, and the file is `/etc/opt/chrome/policies/managed/linuxhello-passkeys.json`. Nothing sets it unless you said yes or run the command.
 
 **What changes with it:**
 

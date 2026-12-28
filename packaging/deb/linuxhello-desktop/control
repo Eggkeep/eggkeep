@@ -16,7 +16,7 @@ Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (all o
  consists of, turns Linux Hello on: it asks whether to use it for sudo, the lock
  screen and the login screen SDDM when it is first installed. The setup wizard then opens at your
  next login. Your account password keeps working: type it at SDDM as before,
- elsewhere press Enter at the PIN first. Removing the package turns Linux Hello
+ elsewhere type the word "password" first. Removing the package turns Linux Hello
  off again.
  .
  Pre-alpha software that has not been audited.

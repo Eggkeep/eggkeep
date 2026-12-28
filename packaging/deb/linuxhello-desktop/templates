@@ -14,3 +14,16 @@ Description: Use Linux Hello for:
  .
  Next step after this installation: choose your PIN. Open "Set up Linux Hello"
  from the application menu, or log out and in again: then it opens by itself.
+
+Template: linuxhello-desktop/chrome-passkeys
+Type: boolean
+Default: false
+Description: Let only Linux Hello save new passkeys, and not Google Chrome too?
+ Google Chrome is installed here. When a website offers you a passkey, Chrome
+ and Linux Hello can both open a window for it, and you can end up with two
+ passkeys for one account, or with one that does not work.
+ .
+ If you say yes, Chrome no longer offers to save a new passkey. This is for
+ everybody on this computer, and Chrome then says that it is managed by your
+ organisation. Your passwords and passkeys in Chrome stay. To go back, run:
+ sudo linuxhello-chrome disable

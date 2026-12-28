@@ -4,6 +4,6 @@
 # note: the postinst then asks its question again instead of leaving everything off.
 set -e
 
-if [ "$1" = install ]; then : > /run/linuxhello-desktop.install; fi
+if [ "$1" = install ]; then : > "${LH_RUN:-/run}/linuxhello-desktop.install"; fi
 
 exit 0
