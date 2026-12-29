@@ -54,7 +54,9 @@ use linuxhello_agent::pinsocket::{PinSocket, PinTarget};
 use linuxhello_agent::policy::load;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::{prompt_hosts_from, Config};
-use linuxhello_agent::unlock::loginline::{pin_needed_first, pin_paused, LoginLine, LOGIN_LINE};
+use linuxhello_agent::unlock::loginline::{
+    pin_needed_first, pin_paused, pin_refused, LoginLine, LOGIN_LINE,
+};
 use linuxhello_agent::unlock::open::{Opener, Openings};
 use linuxhello_agent::unlock::{Closer, UnlockEvent, UnlockState};
 use linuxhello_agent::vkey::{CtapHelper, HeldKeys, VirtualKeys};
@@ -245,14 +247,19 @@ fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
     });
 }
 
-/// How often the Agent looks whether the PIN is paused while the login screen says that it is needed first.
+/// How often the Agent looks whether the PIN is paused or locked while the login screen says that it is needed first.
 const PAUSE_POLL: Duration = Duration::from_secs(10);
 
 /// Writes `line` for the login screen on a thread of its own, once the TPM provider answers, when the PIN is
 /// needed first (ADR-0016, amendment of 2026-12-28): nobody typed it since the start, and somebody has a
 /// finger or a face that the policy from `policies` takes at the login screen. The line then follows the
-/// pause of the PIN until the first right one ([`pin_paused`]).
-fn say_pin_first(line: Arc<LoginLine>, tpm: Arc<TpmVerifier>, policies: UserPolicyStore) {
+/// pause of the PIN and each account's own `lock` until the first right one ([`pin_paused`]).
+fn say_pin_first(
+    line: Arc<LoginLine>,
+    tpm: Arc<TpmVerifier>,
+    lock: Arc<PinLockService>,
+    policies: UserPolicyStore,
+) {
     std::thread::spawn(move || {
         wait_for_the_provider(PROVIDER_WAIT);
         let holders = tpm.holders();
@@ -265,7 +272,10 @@ fn say_pin_first(line: Arc<LoginLine>, tpm: Arc<TpmVerifier>, policies: UserPoli
             return;
         }
         line.follow(
-            || pin_paused(&holders, |uid| tpm.held_back_for(uid).is_some()),
+            || {
+                let now = wall_clock_seconds();
+                pin_paused(&holders, |uid| pin_refused(uid, &lock, &*tpm, now))
+            },
             || std::thread::sleep(PAUSE_POLL),
         );
     });
@@ -472,7 +482,7 @@ async fn run() -> zbus::Result<()> {
     let policies = store.clone();
     let policies_for_faces = store.clone();
     let policies_for_passkeys = store.clone();
-    say_pin_first(line, Arc::clone(&tpm), store.clone());
+    say_pin_first(line, Arc::clone(&tpm), Arc::clone(&lock), store.clone());
     let passkey_keys = Arc::new(passkey_keys);
     // The websites routed to KeePassXC sign in with the passkeys in the person's file (#580).
     let portable = PasskeyFile::new(
