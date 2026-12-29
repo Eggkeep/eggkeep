@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use crate::api::PeerName;
 use crate::bus::ctap::Command;
 use crate::policy::load::Fault;
-use linuxhello_dbus::PromptResult;
+use linuxhello_dbus::{pin_reason, PromptResult};
 
 /// The socket the journal reads native records from.
 const JOURNAL_SOCKET: &str = "/run/systemd/journal/socket";
@@ -125,6 +125,29 @@ pub enum Action {
 }
 
 impl Action {
+    /// What the prompt window is told the PIN is for, when a settings page asks for it there; `None` for what
+    /// the window does not ask about (ADR-0034, amendment of 2026-12-29).
+    pub(crate) const fn pin_reason(self) -> Option<&'static str> {
+        match self {
+            Self::Enrolment => Some(pin_reason::FINGER_ADD),
+            Self::FingerDeletion => Some(pin_reason::FINGER_DELETE),
+            Self::FaceEnrolment => Some(pin_reason::FACE_ADD),
+            Self::FaceDeletion => Some(pin_reason::FACE_DELETE),
+            Self::EnrolmentRound => Some(pin_reason::FINGERS_AND_FACE),
+            Self::PasskeyList => Some(pin_reason::PASSKEY_LIST),
+            Self::PolicyChange => Some(pin_reason::POLICY_CHANGE),
+            Self::SignIn
+            | Self::PinSet
+            | Self::PinChange
+            | Self::Reset
+            | Self::PinLockEnd
+            | Self::PinPauseEnd
+            | Self::FaceTest
+            | Self::PasskeyFile
+            | Self::FingerTest => None,
+        }
+    }
+
     /// The fixed word that names the action in the record's `LH_EVENT`.
     const fn word(self) -> &'static str {
         match self {

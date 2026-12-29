@@ -58,6 +58,7 @@ pub mod qobject {
         #[qproperty(QString, finger_result)]
         #[qproperty(QString, finger_progress)]
         #[qproperty(bool, round_open)]
+        #[qproperty(QString, round_result)]
         #[qproperty(QString, reset_result)]
         #[qproperty(QString, lock_result)]
         #[qproperty(QString, policy_result)]
@@ -72,13 +73,10 @@ pub mod qobject {
         fn refresh(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn set_user_policy_text(self: Pin<&mut AgentSettings>, text: &QString, pin: &QString);
+        fn set_user_policy_text(self: Pin<&mut AgentSettings>, text: &QString);
 
         #[qinvokable]
         fn set_pin(self: Pin<&mut AgentSettings>, new_pin: &QString);
-
-        #[qinvokable]
-        fn test_pin(self: Pin<&mut AgentSettings>, pin: &QString);
 
         #[qinvokable]
         fn change_pin(self: Pin<&mut AgentSettings>, current_pin: &QString, new_pin: &QString);
@@ -87,31 +85,31 @@ pub mod qobject {
         fn set_passkey_file(self: Pin<&mut AgentSettings>, pin: &QString, password: &QString);
 
         #[qinvokable]
-        fn enrol_face(self: Pin<&mut AgentSettings>, pin: &QString);
+        fn enrol_face(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
         fn test_face(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn delete_face(self: Pin<&mut AgentSettings>, pin: &QString);
+        fn delete_face(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn enrol_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
+        fn enrol_finger(self: Pin<&mut AgentSettings>, finger: &QString);
 
         #[qinvokable]
-        fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString, pin: &QString);
+        fn delete_finger(self: Pin<&mut AgentSettings>, finger: &QString);
 
         #[qinvokable]
         fn test_finger(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn open_round(self: Pin<&mut AgentSettings>, pin: &QString);
+        fn open_round(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
         fn finish_round(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
-        fn show_passkeys(self: Pin<&mut AgentSettings>, pin: &QString);
+        fn show_passkeys(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
         fn delete_passkey(self: Pin<&mut AgentSettings>, number: i32);
@@ -148,6 +146,8 @@ pub mod qobject {
         #[qproperty(bool, second_passkey)]
         #[qproperty(bool, new_passkey)]
         #[qproperty(bool, pin_paused)]
+        #[qproperty(QString, pin_reason)]
+        #[qproperty(bool, pin_wrong)]
         #[qproperty(QString, colours_json)]
         type PasskeyRequest = super::PasskeyRequestRust;
 

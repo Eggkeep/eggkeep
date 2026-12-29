@@ -53,7 +53,6 @@ TestCase {
     }
 
     function test_each_ending_has_its_own_words() {
-        compare(Fingers.resultText("failure: not-recognised"), "The PIN is not right. No finger was recorded.");
         verify(Fingers.resultText("failure: duplicate").indexOf("already recorded") > 0);
         compare(Fingers.resultText("recorded"), "Done. The finger is recorded.");
         compare(Fingers.resultText(""), "");
@@ -84,8 +83,4 @@ TestCase {
         compare(Fingers.missed(""), false);
     }
 
-    function test_a_wrong_pin_at_a_deletion_is_named_as_the_pin() {
-        compare(Fingers.deletingText("failure: not-recognised"), "The PIN is not right. The finger was not deleted.");
-        compare(Fingers.deletingText("deleted"), Fingers.resultText("deleted"));
-    }
 }

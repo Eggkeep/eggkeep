@@ -23,6 +23,12 @@ TestCase {
         return page;
     }
 
+    // The person answers Linux Hello's own window: "open" for the right PIN, or how it ended.
+    function answer(page, result) {
+        if (result === "open") page.settings.roundOpen = true;
+        page.settings.roundResult = result;
+    }
+
     function test_a_page_says_when_linux_hello_is_not_running() {
         var page = createTemporaryObject(framed, test);
         var state = findChild(page, "state");
@@ -158,23 +164,45 @@ TestCase {
         verify(!findChild(page, "cancel").visible && !silence.running);
     }
 
-    function test_every_button_on_the_face_page_works_the_same_way_and_the_pin_is_typed_once() {
-        for (var way of [["record-face", "enrolFace 246810"], ["delete-face", "deleteFace 246810"]]) {
-            var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
-            verify(!findChild(page, "ask-pin").visible, "no field before a button is pressed");
-            findChild(page, way[0]).clicked();
-            compare(page.settings.calls, [], "nothing happens before the PIN");
-            // The reminder comes when it is of use: just before the picture.
-            compare(findChild(page, "hint").text.indexOf("glasses") > 0, way[0] === "record-face");
-            verify(findChild(page, "ask-pin").visible && !findChild(page, way[0]).visible);
-            findChild(page, "asked-pin").text = "246810";
-            findChild(page, "countdown").second = 1;
-            findChild(page, "confirm").clicked();
-            tryVerify(function () { return page.settings.calls.length === 1; });
-            compare(page.settings.calls, [way[1]]);
-            compare(findChild(page, "asked-pin").text, "");
-            verify(!findChild(page, "ask-pin").visible);
+    function test_no_page_but_the_one_for_the_pin_has_a_field_for_it() {
+        for (var name of ["kcm_linuxhello", "kcm_linuxhello_fingerprint", "kcm_linuxhello_face", "kcm_linuxhello_methods"]) {
+            var page = open(name, { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}', policyJson: policy });
+            compare(fields(page), 0, name);
         }
+        verify(fields(open("kcm_linuxhello_pin", { pinJson: '{"set":true}' })) > 0, "the count finds one");
+    }
+    function fields(item) {
+        var found = item.echoMode === TextInput.Password ? 1 : 0;
+        for (var i = 0; item.children && i < item.children.length; i++) found += fields(item.children[i]);
+        return found;
+    }
+
+    function test_the_face_page_waits_for_the_pin_in_the_window() {
+        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var countdown = findChild(page, "countdown");
+        countdown.second = 1;
+        verify(!findChild(page, "pin-asked").visible);
+        findChild(page, "record-face").clicked();
+        compare(page.settings.calls, ["openRound"], "no picture before the PIN");
+        verify(!countdown.counting && !findChild(page, "record-face").visible);
+        verify(findChild(page, "pin-asked").text.indexOf("in the window") > 0);
+        answer(page, "open");
+        verify(findChild(page, "countdown-hint").visible && !findChild(page, "pin-asked").visible);
+        tryVerify(function () { return page.settings.calls.length === 2; });
+        compare(page.settings.calls[1], "enrolFace");
+
+        page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        findChild(page, "delete-face").clicked();
+        compare(page.settings.calls, [], "it asks first whether to delete");
+        compare(findChild(page, "question").text, "Delete your face?");
+        findChild(page, "keep").clicked();
+        verify(!findChild(page, "ask-first").visible);
+        findChild(page, "delete-face").clicked();
+        findChild(page, "confirm").clicked();
+        compare(page.settings.calls, ["openRound"]);
+        answer(page, "open");
+        compare(page.settings.calls, ["openRound", "deleteFace"]);
+
         var tested = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         findChild(tested, "test-face").clicked();
         compare(tested.settings.calls, ["testFace"], "a test needs no PIN");
@@ -182,29 +210,32 @@ TestCase {
         verify(tested.settings.cancelled);
     }
 
-    function test_the_finger_page_asks_for_the_pin_after_the_button_too() {
+    function test_nothing_is_changed_when_the_window_is_closed_or_the_pin_is_locked() {
+        for (var end of [["cancelled: ", "Nothing was changed."], ["locked-out: ", "locked or paused"], ["LimitReached", "Another window"], ["failure: ", "did not open"], ["Unavailable", "did not answer"]]) {
+            var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+            findChild(page, "record").clicked();
+            verify(!findChild(page, "form").visible && !findChild(page, "print").visible, "nobody is told to touch the sensor yet");
+            answer(page, end[0]);
+            compare(page.settings.calls, ["openRound"], end[0]);
+            verify(findChild(page, "pin-asked").visible && findChild(page, "pin-asked").text.indexOf(end[1]) >= 0, end[0]);
+            verify(findChild(page, "form").visible, "it can be tried again");
+            answer(page, "open");
+            compare(page.settings.calls, ["openRound"], "and nothing follows later");
+        }
+    }
+
+    function test_the_wait_for_the_window_can_be_cancelled_on_the_page() {
         var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
         findChild(page, "record").clicked();
-        verify(findChild(page, "question").text.indexOf("Record your right index finger?") === 0);
-        page.width = 480;
-        wait(50);
-        verify(findChild(page, "ask-pin").implicitWidth <= 480, "it fits a narrow window");
-        compare(page.settings.calls, []);
-        findChild(page, "asked-pin").text = "246810";
-        findChild(page, "confirm").clicked();
-        compare(page.settings.calls, ["enrolFinger right-index-finger 246810"]);
-        page.settings.fingerResult = "failure: not-recognised";
-        findChild(page, "finger-feedback").acknowledged();
-        verify(findChild(page, "ask-pin").visible, "a wrong PIN can be typed again");
+        findChild(page, "stop-asking").clicked();
+        verify(page.settings.cancelled);
     }
 
     function test_one_pin_is_enough_for_a_round_of_changes_until_done() {
         var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
         verify(!findChild(page, "round").visible);
         findChild(page, "record").clicked();
-        findChild(page, "asked-pin").text = "246810";
-        findChild(page, "confirm").clicked();
-        page.settings.roundOpen = true;
+        answer(page, "open");
         page.settings.fingerResult = "recorded";
         // After each recording one more touch, by itself.
         tryCompare(page.settings, "fingerResult", "testing");
@@ -217,19 +248,43 @@ TestCase {
         verify(findChild(page, "form").visible && findChild(page, "round").visible);
         // The next finger needs nothing but the button.
         findChild(page, "record").clicked();
-        verify(!findChild(page, "ask-pin").visible);
+        verify(!findChild(page, "pin-asked").visible);
         page.settings.fingerResult = "failure: duplicate";
         // A deletion is still asked about, without the PIN.
         findChild(page, "delete-left-thumb").clicked();
         compare(findChild(page, "question").text, "Delete your left thumb?");
-        verify(!findChild(page, "asked-pin").visible);
         findChild(page, "confirm").clicked();
-        compare(page.settings.calls, ["enrolFinger right-index-finger 246810", "testFinger", "enrolFinger right-index-finger ", "deleteFinger left-thumb "]);
+        compare(page.settings.calls, ["openRound", "enrolFinger right-index-finger", "testFinger", "enrolFinger right-index-finger", "deleteFinger left-thumb"]);
         page.settings.fingerResult = "deleted";
         findChild(page, "done").clicked();
         verify(!page.settings.roundOpen && !findChild(page, "round").visible);
         findChild(page, "record").clicked();
-        verify(findChild(page, "asked-pin").visible, "after Done the PIN is asked for again");
+        verify(findChild(page, "pin-asked").visible, "after Done the PIN is asked for again");
+    }
+
+    function test_while_the_pin_counts_every_further_picture_starts_at_the_button() {
+        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        findChild(page, "record-face").clicked();
+        verify(findChild(page, "pin-asked").visible, "the first one asks for the PIN");
+        verify(!findChild(page, "round").visible);
+        findChild(page, "countdown").second = 1;
+        answer(page, "open");
+        tryVerify(function () { return page.settings.calls.length === 2; });
+        page.settings.faceResult = "recorded";
+        compare(findChild(page, "round-head").text, "The PIN you typed still counts");
+        for (var picture = 2; picture < 5; picture++) {
+            findChild(page, "record-face").clicked();
+            verify(!findChild(page, "pin-asked").visible, "no question in between");
+            verify(findChild(page, "countdown-hint").visible && findChild(page, "cancel-face").visible);
+            tryVerify(function () { return page.settings.calls.length === picture + 1; });
+            compare(page.settings.calls[picture], "enrolFace");
+            page.settings.faceResult = "recorded";
+        }
+        findChild(page, "done").clicked();
+        verify(!page.settings.roundOpen && !findChild(page, "round").visible);
+        findChild(page, "record-face").clicked();
+        verify(findChild(page, "pin-asked").visible, "after Done the PIN is asked for again");
+        compare(page.settings.calls.filter(function (c) { return c === "enrolFace"; }).length, 4, "and nothing was recorded without it");
     }
 
     function test_a_change_that_comes_too_late_asks_for_the_pin_and_says_why() {
@@ -237,20 +292,79 @@ TestCase {
         findChild(page, "record").clicked();
         page.settings.roundOpen = false;
         page.settings.fingerResult = "round-closed";
-        verify(findChild(page, "asked-pin").visible);
-        verify(findChild(page, "hint").text.indexOf("the screen was locked") > 0);
         compare(findChild(page, "finger-feedback").result, "", "no box besides");
-        findChild(page, "asked-pin").text = "246810";
-        findChild(page, "confirm").clicked();
-        compare(page.settings.calls[1], "enrolFinger right-index-finger 246810");
+        tryVerify(function () { return page.settings.calls[1] === "openRound"; });
+        verify(findChild(page, "pin-asked").text.indexOf("the screen was locked") > 0);
+        answer(page, "open");
+        compare(page.settings.calls[2], "enrolFinger right-index-finger", "the same finger");
         var face = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}', roundOpen: true });
         findChild(face, "delete-face").clicked();
-        verify(!findChild(face, "asked-pin").visible);
         findChild(face, "confirm").clicked();
-        compare(face.settings.calls, ["deleteFace "]);
+        compare(face.settings.calls, ["deleteFace"]);
         face.settings.roundOpen = false;
         face.settings.faceResult = "round-closed";
-        verify(findChild(face, "asked-pin").visible && findChild(face, "hint").text.indexOf("the screen was locked") > 0);
+        tryVerify(function () { return face.settings.calls[1] === "openRound"; });
+        verify(findChild(face, "pin-asked").text.indexOf("the screen was locked") > 0);
+        answer(face, "open");
+        compare(face.settings.calls[2], "deleteFace");
+    }
+
+    function test_the_rules_are_applied_after_the_pin_in_the_window() {
+        var page = open("kcm_linuxhello_methods", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null", policyJson: policy });
+        var section = findChild(page, "apply").parent.parent;
+        section.changes = [{ context: "sudo", method: "fingerprint", on: false }];
+        findChild(page, "apply").clicked();
+        compare(page.settings.calls.length, 1);
+        verify(page.settings.calls[0].indexOf("setUserPolicyText [context.sudo]") === 0, page.settings.calls[0]);
+        verify(findChild(page, "policy-feedback").text.indexOf("in the window") > 0);
+        verify(!findChild(page, "apply").visible);
+        page.settings.policyResult = "cancelled: ";
+        verify(findChild(page, "apply").visible, "the changes still wait");
+        compare(section.changes.length, 1);
+    }
+
+    function test_the_print_is_grey_until_a_tested_finger_is_recognised() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', fingerProgress: '{"step":"passed","done":8,"needed":8}' });
+        var print = findChild(page, "finger-print");
+        page.settings.fingerResult = "recording";
+        verify(!print.complete);
+        page.settings.fingerResult = "recorded";
+        verify(print.complete, "recorded is green");
+        tryCompare(page.settings, "fingerResult", "testing");
+        verify(!print.complete, "grey: one more touch is needed");
+        tryCompare(print, "shown", 0);
+        for (var result of ["failure: not-recognised", "failure: timeout", "cancelled: "]) {
+            page.settings.fingerResult = result;
+            verify(!print.complete, result);
+            compare(print.shown, 0, result);
+            compare(print.missed, result === "failure: not-recognised", result);
+        }
+        findChild(page, "test-again").clicked();
+        page.settings.fingerResult = "recognised";
+        verify(print.complete, "green: the finger works");
+        tryCompare(print, "shown", 1);
+    }
+
+    function test_done_after_the_last_finger_goes_back_to_the_list() {
+        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
+        verify(findChild(page, "round").visible);
+        findChild(page, "record").clicked();
+        page.settings.fingerResult = "recorded";
+        tryCompare(page.settings, "fingerResult", "testing");
+        verify(!findChild(page, "finish").visible, "not in the middle of a test");
+        page.settings.fingerResult = "recognised";
+        verify(findChild(page, "finish").visible && !findChild(page, "round").visible, "one Done, where the person looks");
+        findChild(page, "finish").clicked();
+        verify(!page.settings.roundOpen, "the next change asks for the PIN");
+        verify(findChild(page, "form").visible && findChild(page, "delete-left-thumb").visible && !findChild(page, "print").visible);
+        compare(findChild(page, "finger-feedback").text === "" || !findChild(page, "finger-feedback").visible, true);
+        // Without a round, after a test alone, it only goes back.
+        page.settings.calls = [];
+        findChild(page, "test").clicked();
+        page.settings.fingerResult = "recognised";
+        findChild(page, "finish").clicked();
+        compare(page.settings.calls, ["testFinger"]);
+        verify(!findChild(page, "print").visible);
     }
 
     function test_a_finger_can_be_tested_at_any_time_without_the_pin() {
@@ -272,14 +386,13 @@ TestCase {
         var countdown = findChild(page, "countdown");
         countdown.second = 50;
         findChild(page, "record-face").clicked();
-        findChild(page, "asked-pin").text = "246810";
-        findChild(page, "confirm").clicked();
+        answer(page, "open");
         compare(countdown.text, "3");
         verify(countdown.visible && findChild(page, "cancel-face").visible);
         findChild(page, "cancel-face").clicked();
-        verify(!countdown.counting && countdown.pin === "");
+        verify(!countdown.counting);
         wait(250);
-        compare(page.settings.calls, [], "no picture was taken");
+        compare(page.settings.calls, ["openRound"], "no picture was taken");
         verify(findChild(page, "record-face").visible);
     }
 

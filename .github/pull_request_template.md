@@ -27,4 +27,4 @@ Closes #
 - [ ] `make gates` passes locally: fmt, clippy, test, cargo-deny, cargo-audit, unsafe-policy, fuzz, docs
 - [ ] Every new item has a doc comment; every new crate root or top-level module names its C4 element, and `workspace.dsl` has it ([ADR-0008](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0008-code-documentation-mapped-to-c4.md))
 - [ ] The `quality-gate` check passed, so its attestation for the tested merge commit is signed and verified ([ADR-0006](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md))
-- [ ] Every commit is signed off (`git commit -s`); tools named with `Assisted-by:`
+- [ ] A person's commits are signed off (`git commit -s`). A coding agent never signs off: its commits carry an `Assisted-by:` trailer, and the maintainer certifies them ([AGENTS.md](https://github.com/LinuxHello/linux-hello/blob/main/AGENTS.md#certification-under-the-dco))

@@ -55,6 +55,7 @@ pub const INTERFACE_VERSION: u32 = 1;
 /// them. A client that needs one of them checks the list first.
 pub const CAPABILITIES: &[&str] = &[
     "ActiveMethods",
+    "AskForPin",
     "Authenticate",
     "ChangePin",
     "ChoosePasskeyAccount",
@@ -73,6 +74,7 @@ pub const CAPABILITIES: &[&str] = &[
     "EnrolProgress",
     "ExpectPasskeyPin",
     "ExpectPin",
+    "ExpectRequestedPin",
     "GetCapabilities",
     "GetEffectivePolicy",
     "GetPasskeyAccounts",
@@ -80,6 +82,7 @@ pub const CAPABILITIES: &[&str] = &[
     "GetPasskeyNotices",
     "GetPasskeyRequest",
     "GetPasskeys",
+    "GetPinRequest",
     "GetPinRules",
     "GetPinState",
     "GetPromptStatus",
@@ -94,6 +97,7 @@ pub const CAPABILITIES: &[&str] = &[
     "OpenPasskeyList",
     "PromptStarted",
     "RefusePasskeyRequest",
+    "RefusePinRequest",
     "Reset",
     "SetPasskeyFile",
     "SetPin",
@@ -121,6 +125,26 @@ pub mod passkey_notice {
     /// The request takes no PIN, because every PIN on this computer is paused for this person (P-36,
     /// ADR-0024, amendment of 2026-12-28).
     pub const PIN_PAUSED: &str = "pin-paused";
+}
+
+/// The codes that `GetPinRequest` returns: what the PIN is for, when a settings page asks for it in the prompt
+/// window. The Agent chooses the code by the change that waits, never the page, and the window has a sentence for
+/// each. A new reason is a new code (ADR-0034, amendment of 2026-12-29).
+pub mod pin_reason {
+    /// A finger is added.
+    pub const FINGER_ADD: &str = "finger-add";
+    /// A finger is deleted.
+    pub const FINGER_DELETE: &str = "finger-delete";
+    /// The face is added.
+    pub const FACE_ADD: &str = "face-add";
+    /// The face is deleted.
+    pub const FACE_DELETE: &str = "face-delete";
+    /// Fingers and the face may be added and deleted for some minutes (ADR-0027, amendment of 2026-12-28).
+    pub const FINGERS_AND_FACE: &str = "fingers-and-face";
+    /// The list of passkeys is opened.
+    pub const PASSKEY_LIST: &str = "passkey-list";
+    /// A rule of the person's policy is changed.
+    pub const POLICY_CHANGE: &str = "policy-change";
 }
 
 /// What `GetStatus` reports (ADR-0024): conditions with a code from a closed set, a severity and
@@ -235,6 +259,9 @@ pub mod status {
         number_of(code, PIN_PAUSED)
     }
 
+    /// The end of the sentence of [`PIN_PAUSED`] for a person who may still end the pause.
+    pub const PIN_PAUSED_WAY_OUT: &str = " To unlock it now, use your account password.";
+
     /// The sentence of [`PIN_PAUSED`]. It names no user, and no finger and no face: right after a start
     /// neither is a way in. That the account password ends the pause is added only for a person who may still
     /// end it, which `password_ends_it` says (ADR-0027, amendment of 2026-12-28, second part).
@@ -243,7 +270,7 @@ pub mod status {
         let minutes = pause_minutes(seconds);
         let unit = if minutes == 1 { "minute" } else { "minutes" };
         let way_out = if password_ends_it {
-            " To unlock it now, use your account password."
+            PIN_PAUSED_WAY_OUT
         } else {
             ""
         };

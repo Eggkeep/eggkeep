@@ -43,7 +43,7 @@ use linuxhello_agent::methods::username_of;
 use linuxhello_agent::orchestrator::Method;
 use linuxhello_agent::passkey::portable::{Bridge, PasskeyFile, PortablePasskeys, Renewal};
 use linuxhello_agent::passkey::window::{
-    fingerprint_may_answer, Desk, PinCheck, SensorCheck, WindowPresence,
+    fingerprint_may_answer, Desk, PinCheck, SensorCheck, WindowPresence, WindowUnit,
 };
 use linuxhello_agent::passkey::{PasskeyBackend, Route, TpmKeys};
 use linuxhello_agent::passkeylist::Locks;
@@ -129,7 +129,7 @@ fn methods_of(
 /// `keys` say that a match would open the root key.
 fn passkey_presence(
     desk: Arc<Desk>,
-    window: SystemdWindow,
+    window: Arc<dyn WindowUnit>,
     inbox: Arc<PinInbox>,
     lock: Arc<PinLockService>,
     verifier: Arc<dyn PinVerifier>,
@@ -137,24 +137,21 @@ fn passkey_presence(
     keys: Arc<TpmKeys>,
 ) -> WindowPresence {
     let has_pin = Arc::clone(&verifier);
-    WindowPresence::new(
-        desk,
-        Arc::new(window),
-        Arc::new(move |uid| has_pin.available(uid)),
-    )
-    .with_pin(PinCheck {
-        inbox,
-        lock,
-        verifier,
-        clock: wall_clock_seconds,
-    })
-    .with_sensor(SensorCheck::new(
-        Arc::new(move |uid| fingerprint_may_answer(&policies.policy_of(uid))),
-        Arc::new(move |uid| keys.match_opens(uid)),
-        Arc::new(|uid| {
-            account_name(uid).map(|name| Box::new(FingerprintMethod::new(name)) as Box<dyn Method>)
-        }),
-    ))
+    WindowPresence::new(desk, window, Arc::new(move |uid| has_pin.available(uid)))
+        .with_pin(PinCheck {
+            inbox,
+            lock,
+            verifier,
+            clock: wall_clock_seconds,
+        })
+        .with_sensor(SensorCheck::new(
+            Arc::new(move |uid| fingerprint_may_answer(&policies.policy_of(uid))),
+            Arc::new(move |uid| keys.match_opens(uid)),
+            Arc::new(|uid| {
+                account_name(uid)
+                    .map(|name| Box::new(FingerprintMethod::new(name)) as Box<dyn Method>)
+            }),
+        ))
 }
 
 /// The account name of `uid` for the finger calls of the settings page, read from `/etc/passwd`
@@ -487,9 +484,10 @@ async fn run() -> zbus::Result<()> {
     // window's calls read them.
     let desk = Arc::new(Desk::default());
     // Its own connection, because the Agent's is made only once everything it serves exists.
+    let window: Arc<dyn WindowUnit> = Arc::new(SystemdWindow::new(Connection::system().await?));
     let presence = passkey_presence(
         Arc::clone(&desk),
-        SystemdWindow::new(Connection::system().await?),
+        Arc::clone(&window),
         Arc::clone(&inbox),
         Arc::clone(&lock),
         Arc::clone(&verifier),
@@ -557,6 +555,7 @@ async fn run() -> zbus::Result<()> {
         prompt_window: Some(PromptWindow {
             desk,
             check: window_check(),
+            unit: window,
         }),
         credential_index: Some(credential_index),
         locks: Some(locks),

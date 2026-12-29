@@ -262,6 +262,37 @@ fn agent_profile_grants_no_device() {
     assert!(devices.is_empty(), "{devices:?}");
 }
 
+/// The profile denies both places where home directories are, and every path it allows lies in a
+/// directory of the system, so no rule reaches a home directory under another name
+/// (`@{HOME}`, `@{HOMEDIRS}`, `/**`).
+#[test]
+fn agent_profile_grants_no_home_directory() {
+    let rules = profile_rules();
+    for rule in ["deny /home/** rwklx,", "deny /root/** rwklx,"] {
+        assert!(rules.iter().any(|r| r == rule), "missing {rule}");
+    }
+    let elsewhere: Vec<&String> = rules
+        .iter()
+        .filter(|r| {
+            ["/", "@", "owner ", "file"]
+                .iter()
+                .any(|s| r.starts_with(s))
+        })
+        .filter(|r| {
+            ![
+                "/usr/libexec/linuxhello/",
+                "/run/",
+                "/etc/",
+                "/var/lib/linuxhello/",
+                "@{PROC}/",
+            ]
+            .iter()
+            .any(|system| r.starts_with(system))
+        })
+        .collect();
+    assert!(elsewhere.is_empty(), "{elsewhere:?}");
+}
+
 /// The Agent starts no program at all: Howdy runs in the face helper's units, which the Agent only
 /// reaches through their two sockets (ADR-0023, amendments of 2026-12-01 and 2026-12-02; #272,
 /// #315, R-08).

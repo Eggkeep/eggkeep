@@ -16,6 +16,14 @@
 //! the Agent's PIN socket, never on the bus (ADR-0021,
 //! `the_pin_is_announced_for_the_shown_request_and_sent_only_over_the_pin_socket`).
 //!
+//! The same window asks for the PIN when a settings page needs it (`AskForPin`; ADR-0034, amendment of
+//! 2026-12-29; #878). When no passkey request waits, `load()` asks for that question (`GetPinRequest`), and
+//! `pinReason` is then the Agent's code of what the PIN is for
+//! (`the_window_shows_the_question_of_a_page_when_no_passkey_waits`). The PIN and the refusal go to
+//! `ExpectRequestedPin` and `RefusePinRequest`. The question has a new number after a wrong PIN:
+//! `askMethods()` then sets `pinWrong`, and `phase` is `waiting` again
+//! (`a_new_number_says_that_the_pin_was_wrong`).
+//!
 //! Both answers carry the number of the request that was shown, so an answer to a request that has
 //! ended never reaches the next one (`a_refusal_names_the_request_that_was_shown`). The object
 //! decides nothing: the Agent checks the PIN, and it answers only the window it started.
@@ -65,11 +73,25 @@ pub struct PasskeyRequestRust {
     pub(crate) new_passkey: bool,
     /// Whether the request takes no PIN because every PIN on the computer is paused for this person.
     pub(crate) pin_paused: bool,
+    /// The code of what the PIN is for when a settings page asks for it (`linuxhello_dbus::pin_reason`); empty
+    /// for a passkey request.
+    pub(crate) pin_reason: QString,
+    /// Whether the last PIN for the question of a settings page was wrong.
+    pub(crate) pin_wrong: bool,
     /// The colours of the person's desktop, as a JSON object by the names of Qt's `SystemPalette`; empty when
     /// the window must use its own (ADR-0034, amendment of 2026-12-28).
     pub(crate) colours_json: QString,
-    /// The number of the shown request, which every answer names.
-    request: Option<u64>,
+    /// The shown request, which every answer names.
+    request: Option<Shown>,
+}
+
+/// What the window shows: whose question it is, and its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// A passkey request.
+    Passkey(u64),
+    /// The question of a settings page for the PIN.
+    Page(u64),
 }
 
 impl Default for PasskeyRequestRust {
@@ -86,6 +108,8 @@ impl Default for PasskeyRequestRust {
             second_passkey: false,
             new_passkey: false,
             pin_paused: false,
+            pin_reason: QString::default(),
+            pin_wrong: false,
             colours_json: QString::default(),
             request: None,
         }
@@ -99,6 +123,19 @@ impl Default for PasskeyRequestRust {
 /// The Agent's error name; `Denied` when no request waits.
 pub(crate) async fn waiting(connection: &Connection) -> Result<(u64, String), String> {
     let reply = call(connection, "GetPasskeyRequest", &())
+        .await
+        .map_err(|e| error_name(&e))?;
+    reply.body().deserialize().map_err(|e| error_name(&e))
+}
+
+/// The question of a settings page that waits for the caller's window: its number and the code of what the PIN
+/// is for.
+///
+/// # Errors
+///
+/// The Agent's error name; `Denied` when no question waits (any more).
+pub(crate) async fn page_question(connection: &Connection) -> Result<(u64, String), String> {
+    let reply = call(connection, "GetPinRequest", &())
         .await
         .map_err(|e| error_name(&e))?;
     reply.body().deserialize().map_err(|e| error_name(&e))
@@ -216,19 +253,23 @@ pub(crate) async fn methods(connection: &Connection, request: u64) -> Offered {
     }
 }
 
-/// Tells the Agent that the person refused request `request`.
+/// Tells the Agent that the person refused what is shown.
 ///
 /// # Errors
 ///
 /// The Agent's error name; `Denied` when that request does not wait any more.
-pub(crate) async fn refuse_request(connection: &Connection, request: u64) -> Result<(), String> {
-    call(connection, "RefusePasskeyRequest", &(request,))
+pub(crate) async fn refuse_request(connection: &Connection, shown: Shown) -> Result<(), String> {
+    let (member, request) = match shown {
+        Shown::Passkey(request) => ("RefusePasskeyRequest", request),
+        Shown::Page(request) => ("RefusePinRequest", request),
+    };
+    call(connection, member, &(request,))
         .await
         .map(|_| ())
         .map_err(|e| error_name(&e))
 }
 
-/// Announces a PIN for request `request` and sends it on the PIN socket at `socket`. A refused
+/// Announces a PIN for what is shown and sends it on the PIN socket at `socket`. A refused
 /// announcement sends nothing (`no_pin_is_sent_when_the_agent_refuses_the_announcement`).
 ///
 /// # Errors
@@ -237,10 +278,14 @@ pub(crate) async fn refuse_request(connection: &Connection, request: u64) -> Res
 pub(crate) async fn answer_with_pin(
     connection: &Connection,
     socket: &Path,
-    request: u64,
+    shown: Shown,
     pin: &Zeroizing<Vec<u8>>,
 ) -> Result<(), String> {
-    call(connection, "ExpectPasskeyPin", &(request,))
+    let (member, request) = match shown {
+        Shown::Passkey(request) => ("ExpectPasskeyPin", request),
+        Shown::Page(request) => ("ExpectRequestedPin", request),
+    };
+    call(connection, member, &(request,))
         .await
         .map_err(|e| error_name(&e))?;
     if send_pin(socket, pin)? {
@@ -258,39 +303,98 @@ fn on_system_bus<T>(work: impl AsyncFnOnce(&Connection) -> Result<T, String>) ->
     })
 }
 
+/// All that the window shows, as the Agent told it.
+struct Loaded {
+    /// Whose question it is.
+    shown: Shown,
+    /// The website of a passkey request.
+    website: String,
+    /// The accounts of a passkey request.
+    accounts: String,
+    /// The notices of a passkey request.
+    notices: Notices,
+    /// The code of what the PIN is for, for the question of a settings page.
+    reason: String,
+}
+
+/// What waits for the caller's window: a passkey request, or else the question of a settings page. A person has
+/// one of them at a time.
+///
+/// # Errors
+///
+/// The Agent's error name; `Denied` when nothing waits.
+async fn load_all(connection: &Connection) -> Result<Loaded, String> {
+    match waiting(connection).await {
+        Ok((request, website)) => Ok(Loaded {
+            shown: Shown::Passkey(request),
+            website,
+            accounts: accounts(connection, request).await?,
+            notices: notices(connection, request).await,
+            reason: String::new(),
+        }),
+        Err(refused) if refused == "Denied" => {
+            let (request, reason) = page_question(connection).await?;
+            Ok(Loaded {
+                shown: Shown::Page(request),
+                website: String::new(),
+                accounts: String::new(),
+                notices: Notices::default(),
+                reason,
+            })
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// How the question of a settings page stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// It still waits for the PIN, or for the answer about one.
+    Same,
+    /// The PIN was wrong, and it goes on under this number.
+    Again(u64),
+    /// It has ended, or nobody can say.
+    Ended,
+}
+
+/// How question `request` of a settings page stands now.
+pub(crate) async fn standing(connection: &Connection, request: u64) -> Standing {
+    match page_question(connection).await {
+        Ok((now, _)) if now == request => Standing::Same,
+        Ok((now, _)) => Standing::Again(now),
+        Err(_) => Standing::Ended,
+    }
+}
+
 impl PasskeyRequest {
     /// Asks the Agent which request the window must show.
     pub fn load(self: Pin<&mut Self>) {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let found = on_system_bus(async |connection| {
-                let (request, website) = waiting(connection).await?;
-                let accounts = accounts(connection, request).await?;
-                let notices = notices(connection, request).await;
-                Ok((request, website, accounts, notices))
-            });
+            let found = on_system_bus(load_all);
             let desktop = colours::desktop();
             let _ = qt.queue(move |mut object| {
-                let (request, website, accounts, notices, phase) = match found {
-                    Ok((request, website, accounts, notices)) => {
-                        (Some(request), website, accounts, notices, "waiting")
-                    }
-                    Err(_) => (
-                        None,
-                        String::new(),
-                        String::new(),
-                        Notices::default(),
-                        "failed",
-                    ),
-                };
-                object.as_mut().rust_mut().get_mut().request = request;
-                object.as_mut().set_website(QString::from(&website));
-                object.as_mut().set_accounts_json(QString::from(&accounts));
-                object.as_mut().set_second_passkey(notices.second_passkey);
-                object.as_mut().set_new_passkey(notices.new_passkey);
-                object.as_mut().set_pin_paused(notices.pin_paused);
                 object.as_mut().set_colours_json(QString::from(&desktop));
-                object.as_mut().set_phase(QString::from(phase));
+                let Ok(found) = found else {
+                    object.set_phase(QString::from("failed"));
+                    return;
+                };
+                object.as_mut().rust_mut().get_mut().request = Some(found.shown);
+                object.as_mut().set_website(QString::from(&found.website));
+                object
+                    .as_mut()
+                    .set_accounts_json(QString::from(&found.accounts));
+                object
+                    .as_mut()
+                    .set_second_passkey(found.notices.second_passkey);
+                object.as_mut().set_new_passkey(found.notices.new_passkey);
+                object.as_mut().set_pin_paused(found.notices.pin_paused);
+                object.as_mut().set_pin_reason(QString::from(&found.reason));
+                // The question of a page takes a PIN and nothing else.
+                object
+                    .as_mut()
+                    .set_pin(matches!(found.shown, Shown::Page(_)));
+                object.as_mut().set_phase(QString::from("waiting"));
             });
         });
     }
@@ -298,7 +402,9 @@ impl PasskeyRequest {
     /// Reports the account the person picked, by its place in `accountsJson`. `chosen` names it once
     /// the Agent has taken the choice; `phase` stays `waiting`, or becomes `failed`.
     pub fn choose(self: Pin<&mut Self>, account: i32) {
-        let (Some(request), Ok(number)) = (self.rust().request, u32::try_from(account)) else {
+        let (Some(Shown::Passkey(request)), Ok(number)) =
+            (self.rust().request, u32::try_from(account))
+        else {
             return;
         };
         let qt = self.qt_thread();
@@ -313,9 +419,13 @@ impl PasskeyRequest {
     }
 
     /// Asks which methods can answer the shown request now, for `fingerprint`, `fingerprint_starting` and `pin`.
+    /// For the question of a settings page it asks how the question stands: after a wrong PIN `pinWrong` is set
+    /// and `phase` is `waiting` again, and `failed` when the question has ended.
     pub fn ask_methods(self: Pin<&mut Self>) {
-        let Some(request) = self.rust().request else {
-            return;
+        let request = match self.rust().request {
+            Some(Shown::Passkey(request)) => request,
+            Some(Shown::Page(request)) => return self.ask_standing(request),
+            None => return,
         };
         let qt = self.qt_thread();
         std::thread::spawn(move || {
@@ -327,6 +437,30 @@ impl PasskeyRequest {
                     .as_mut()
                     .set_fingerprint_starting(offered.fingerprint_starting);
                 object.as_mut().set_pin(offered.pin);
+            });
+        });
+    }
+
+    /// The part of [`Self::ask_methods`] for question `request` of a settings page.
+    fn ask_standing(self: Pin<&mut Self>, request: u64) {
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let now = on_system_bus(async |connection| Ok(standing(connection, request).await))
+                .unwrap_or(Standing::Ended);
+            let _ = qt.queue(move |mut object| {
+                // An answer that is older than the question on the screen says nothing about it.
+                if object.rust().request != Some(Shown::Page(request)) {
+                    return;
+                }
+                match now {
+                    Standing::Same => {}
+                    Standing::Again(number) => {
+                        object.as_mut().rust_mut().get_mut().request = Some(Shown::Page(number));
+                        object.as_mut().set_pin_wrong(true);
+                        object.set_phase(QString::from("waiting"));
+                    }
+                    Standing::Ended => object.set_phase(QString::from("failed")),
+                }
             });
         });
     }
@@ -353,7 +487,7 @@ impl PasskeyRequest {
     fn answer(
         mut self: Pin<&mut Self>,
         done: &'static str,
-        work: impl FnOnce(u64) -> Result<(), String> + Send + 'static,
+        work: impl FnOnce(Shown) -> Result<(), String> + Send + 'static,
     ) {
         let Some(request) = self.rust().request else {
             self.set_phase(QString::from("failed"));

@@ -1,6 +1,6 @@
 // The finger section's logic (#323, ADR-0027 point 2): the fingers in words, which ones can still
 // be added, the words for each step of a recording, and how an action ended. A finger is recorded
-// only after the person typed their PIN, which goes to the Agent over the PIN socket, never on the
+// only after the person typed their PIN in Linux Hello's own window, never on the
 // bus; the page starts no program (not fprintd-enroll).
 .pragma library
 
@@ -89,11 +89,9 @@ function resultText(fingerResult) {
     case "deleting": return "Deleting…";
     case "recorded": return "Done. The finger is recorded.";
     case "deleted": return "The finger is deleted.";
-    case "failure: not-recognised": return "The PIN is not right. No finger was recorded.";
     case "failure: duplicate": return "That finger is already recorded, for you or for someone else.";
     case "failure: storage-full": return "The sensor has no room for another finger.";
     case "failure: device-gone": return "The fingerprint sensor went away. Nothing was recorded.";
-    case "locked-out": case "failure: locked-out": return "The PIN is locked after too many wrong tries. Try again later.";
     case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the fingerprint sensor. Nothing was changed.";
     case "failure: ": case "failure": return "The fingerprint reader could not do that. Try again; if it stays so, restart the computer.";
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
@@ -111,17 +109,6 @@ function testText(fingerResult, fresh) {
     case "failure: timeout": case "cancelled: ": return fresh ? "The finger is recorded, but not tested." : "Stopped. Nothing was changed.";
     default: return "The fingerprint sensor could not test your finger now. It is still recorded.";
     }
-}
-
-// Said above the PIN field when a change came too late for its round.
-function roundClosedText() {
-    return "The time for changes without your PIN is over, or the screen was locked.";
-}
-
-// The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).
-function deletingText(fingerResult) {
-    if (fingerResult === "failure: not-recognised") return "The PIN is not right. The finger was not deleted.";
-    return resultText(fingerResult);
 }
 
 // Said while a recording waits and no touch gets through: the sensor tells nothing about a finger it cannot read at all.
