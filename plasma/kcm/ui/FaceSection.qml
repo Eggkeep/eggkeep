@@ -25,11 +25,39 @@ ColumnLayout {
     readonly property string result: settings.faceResult
     onResultChanged: if (result === "round-closed") { late = true; asked = last; }
 
+    // The PIN is asked for once. While it still counts, every further picture starts at the button, with the reminder about
+    // glasses beside the countdown, which can be cancelled (#872).
+    function record() {
+        late = false;
+        if (settings.roundOpen) { last = "record"; countdown.start(""); } else asked = "record";
+    }
+
     QQC2.Label {
         objectName: "face-state"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         text: section.unavailable ? Face.unavailableText() : Face.stateText(section.settings.faceJson)
+    }
+    // The command that installs Howdy, to copy: the page starts no program itself (ADR-0026; #869).
+    RowLayout {
+        Layout.fillWidth: true
+        visible: section.unavailable
+        QQC2.TextField {
+            id: command
+            objectName: "face-command"
+            Layout.fillWidth: true
+            readOnly: true
+            text: Face.installCommand
+            font.family: "monospace"
+            Accessible.name: "The command that installs Howdy"
+        }
+        QQC2.Button {
+            objectName: "copy-face-command"
+            text: "Copy"
+            icon.name: "edit-copy"
+            Accessible.name: "Copy the command that installs Howdy"
+            onClicked: { command.selectAll(); command.copy(); }
+        }
     }
     QQC2.Label {
         objectName: "pin-first"
@@ -47,7 +75,11 @@ ColumnLayout {
             color: Kirigami.Theme.textColor
             onReady: pin => section.settings.enrolFace(pin)
         }
-        QQC2.Label { text: "Get ready and look at the camera."; font.bold: true }
+        ColumnLayout {
+            Layout.fillWidth: true
+            QQC2.Label { text: "Get ready and look at the camera."; font.bold: true }
+            QQC2.Label { objectName: "countdown-hint"; Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: section.settings.roundOpen; text: Face.pictureHint(section.hasFace) }
+        }
     }
     RowLayout {
         visible: !section.unavailable && section.asked === ""
@@ -56,7 +88,7 @@ ColumnLayout {
             objectName: "record-face"
             text: section.hasFace ? "Improve recognition" : "Record"
             visible: !section.busy
-            onClicked: { section.late = false; section.asked = "record"; }
+            onClicked: section.record()
         }
         QQC2.Button {
             objectName: "test-face"

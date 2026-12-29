@@ -235,6 +235,9 @@ pub mod status {
         number_of(code, PIN_PAUSED)
     }
 
+    /// The end of the sentence of [`PIN_PAUSED`] for a person who may still end the pause.
+    pub const PIN_PAUSED_WAY_OUT: &str = " To unlock it now, use your account password.";
+
     /// The sentence of [`PIN_PAUSED`]. It names no user, and no finger and no face: right after a start
     /// neither is a way in. That the account password ends the pause is added only for a person who may still
     /// end it, which `password_ends_it` says (ADR-0027, amendment of 2026-12-28, second part).
@@ -243,7 +246,7 @@ pub mod status {
         let minutes = pause_minutes(seconds);
         let unit = if minutes == 1 { "minute" } else { "minutes" };
         let way_out = if password_ends_it {
-            " To unlock it now, use your account password."
+            PIN_PAUSED_WAY_OUT
         } else {
             ""
         };
