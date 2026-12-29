@@ -11,7 +11,9 @@
 //! While too many wrong PINs keep the PIN paused, "use your PIN" would send people to a PIN that is refused.
 //! The file then says that instead, and the theme names the account password
 //! (`a_paused_pin_is_not_asked_for`). A pause begins and ends by itself, so the Agent looks again until the
-//! line goes (`the_line_follows_the_pause`).
+//! line goes (`the_line_follows_the_pause`). A person's own lock after too many wrong PINs counts like the
+//! pause (`a_locked_pin_is_not_asked_for`, #883), and the words are the same: a sentence of its own would tell
+//! everybody in front of the screen that somebody typed wrong PINs for an account.
 //!
 //! The line goes with the first right PIN of anyone (`the_line_is_there_until_the_first_right_pin`):
 //! an account that is never used would otherwise keep it for ever. The file lies in the Agent's runtime
@@ -22,6 +24,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use crate::methods::pin::PinVerifier;
+use crate::pinlock::service::PinLockService;
+
 /// Where the login screen's layer looks.
 pub const LOGIN_LINE: &str = "/run/linuxhello/login.conf";
 
@@ -30,7 +35,8 @@ pub const LOGIN_LINE: &str = "/run/linuxhello/login.conf";
 pub enum Says {
     /// The PIN is needed first, and it is taken.
     PinFirst,
-    /// The PIN is needed first, and nobody's is taken: only the account password works.
+    /// The PIN is needed first, and nobody's is taken, by the pause or their own lock: only the account
+    /// password works.
     PinPaused,
 }
 
@@ -141,9 +147,16 @@ pub fn pin_needed_first(
     !holders.iter().any(|uid| typed(*uid)) && holders.iter().any(|uid| sensor(*uid))
 }
 
+/// Whether a PIN of `uid` would be refused unread at the time `now`, in seconds since the Unix epoch: `lock`
+/// holds the account's own lock, or cannot be trusted, or the TPM behind `verifier` pauses the PIN. It only
+/// looks: no try is counted and the lockout file stays as it is (`looking_at_the_lock_counts_nothing`).
+pub fn pin_refused(uid: u32, lock: &PinLockService, verifier: &dyn PinVerifier, now: u64) -> bool {
+    lock.check(uid, now).is_err() || verifier.held_back_for(uid).is_some()
+}
+
 /// Whether the login screen should say that the PIN is paused: `held_back` holds for every one of the
-/// `holders`. Whoever ended the pause with the account password has a PIN that works, and a line that names
-/// nobody must not hide it (`one_pin_that_works_is_asked_for`).
+/// `holders` ([`pin_refused`]). Whoever ended the pause with the account password has a PIN that works, and a
+/// line that names nobody must not hide it (`one_pin_that_works_is_asked_for`).
 pub fn pin_paused(holders: &[u32], held_back: impl Fn(u32) -> bool) -> bool {
     !holders.is_empty() && holders.iter().all(|uid| held_back(*uid))
 }
@@ -151,6 +164,10 @@ pub fn pin_paused(holders: &[u32], held_back: impl Fn(u32) -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::methods::pin::VerifyError;
+    use crate::pinlock::service::Limits;
+    use crate::pinlock::store::PinLockFile;
+    use crate::pinlock::Pause;
 
     /// A line in a directory of its own.
     fn line() -> (tempfile::TempDir, PathBuf, LoginLine) {
@@ -211,6 +228,81 @@ mod tests {
         assert!(pin_paused(&[1000, 1001], |_| true));
         assert!(!pin_paused(&[1000, 1001], |uid| uid == 1001));
         assert!(!pin_paused(&[], |_| true));
+    }
+
+    /// A TPM that pauses no PIN.
+    struct NoPause;
+
+    impl PinVerifier for NoPause {
+        fn available(&self, _uid: u32) -> bool {
+            true
+        }
+        fn verify(&self, _uid: u32, _pin: &[u8]) -> Result<bool, VerifyError> {
+            unreachable!("the line never checks a PIN")
+        }
+    }
+
+    /// The PIN lock in the file `pinlock.toml` of `dir`: two wrong PINs lock an account for a minute.
+    fn lock_in(dir: &std::path::Path) -> PinLockService {
+        let me = rustix::process::getuid().as_raw();
+        let limits = Limits {
+            max_attempts: 2,
+            lockout_secs: 60,
+            max_lockout_secs: 3600,
+        };
+        PinLockService::start(PinLockFile::new(dir.join("pinlock.toml"), me), limits)
+    }
+
+    /// The PIN lock of [`lock_in`], after the account 1000 typed two wrong PINs at the second 1000 and the
+    /// Agent was started again.
+    fn locked_at_1000(dir: &std::path::Path) -> PinLockService {
+        let before = lock_in(dir);
+        before.record_failure(1000, 1000).unwrap();
+        before.record_failure(1000, 1000).unwrap();
+        before.stop();
+        lock_in(dir)
+    }
+
+    #[test]
+    fn a_locked_pin_is_not_asked_for() {
+        let dir = crate::private_tempdir();
+        let lock = locked_at_1000(dir.path());
+        let refused = |now| pin_paused(&[1000], |uid| pin_refused(uid, &lock, &NoPause, now));
+        assert!(refused(1000));
+        assert!(refused(1059));
+        assert!(!refused(1060), "the lock ended by itself");
+        lock.end_early(1000, 1010, Pause::Off, true).unwrap();
+        assert!(!refused(1010), "the account password ended the lock");
+    }
+
+    #[test]
+    fn a_locked_pin_does_not_hide_one_that_works() {
+        let dir = crate::private_tempdir();
+        let lock = locked_at_1000(dir.path());
+        assert!(!pin_paused(&[1000, 1001], |uid| pin_refused(
+            uid, &lock, &NoPause, 1000
+        )));
+    }
+
+    #[test]
+    fn looking_at_the_lock_counts_nothing() {
+        let dir = crate::private_tempdir();
+        let lock = locked_at_1000(dir.path());
+        let file = dir.path().join("pinlock.toml");
+        let before = std::fs::read(&file).unwrap();
+        for _ in 0..5 {
+            assert!(pin_refused(1000, &lock, &NoPause, 1000));
+            assert!(!pin_refused(1001, &lock, &NoPause, 1000));
+        }
+        lock.stop();
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_lockout_file_that_cannot_be_trusted_asks_for_no_pin() {
+        let dir = crate::private_tempdir();
+        std::fs::write(dir.path().join("pinlock.toml"), "not a lockout file").unwrap();
+        assert!(pin_refused(1000, &lock_in(dir.path()), &NoPause, 1000));
     }
 
     #[test]
