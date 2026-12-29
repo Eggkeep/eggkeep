@@ -24,7 +24,9 @@
 //! Both also read the Agent's file of wrong PINs offline: `status --user` shows that user's
 //! `pin-locked` with the minutes left (`status_for_a_user_whose_pin_is_locked_says_for_how_long`),
 //! `doctor` every locked user (`doctor_names_each_locked_user`), and a file that cannot be trusted
-//! is `pin-lock-damaged`, never a clean result (#215).
+//! is `pin-lock-damaged`, never a clean result (#215). A file that the caller may not open, as without
+//! root, is neither damaged nor sound: it is a fact that could not be checked
+//! (`a_file_that_may_not_be_opened_is_a_fact_not_checked_and_not_a_fault`, #905).
 //!
 //! With `--json` both print the same conditions as one JSON object, for tools
 //! (`json_changes_no_exit_code`).
@@ -247,16 +249,49 @@ fn pin_lock_damaged() -> Condition {
 /// (`/var/lib/linuxhello/pinlock.toml` beside `/var/lib/linuxhello/users`).
 const PIN_LOCK_FILE_NAME: &str = "pinlock.toml";
 
+/// Why the PIN lockouts are not known.
+enum LockoutsUnknown {
+    /// The caller may not open the file, which says nothing about the file.
+    NotOpened,
+    /// The file cannot be trusted; the Agent refuses every PIN then.
+    Damaged,
+}
+
+impl LockoutsUnknown {
+    /// The condition for it.
+    fn condition(&self) -> Condition {
+        match self {
+            LockoutsUnknown::NotOpened => fact_unreadable("the PIN lock", AS_ROOT),
+            LockoutsUnknown::Damaged => pin_lock_damaged(),
+        }
+    }
+}
+
+/// The fix for a file that only root and the Agent may open.
+const AS_ROOT: &str = "Run the command as root.";
+
+/// Whether the caller lacks the permission to open `path`. `false` when it can be opened, does not
+/// exist or is something other than a file: the loader then says what is wrong with it.
+fn may_not_open(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => std::fs::File::open(path).err(),
+        Ok(_) => None,
+        Err(e) => Some(e),
+    }
+    .is_some_and(|e| e.kind() == ErrorKind::PermissionDenied)
+}
+
 /// The PIN lockouts in force, read offline from the Agent's lockout file beside `user_root`:
 /// every locked uid with the seconds left, ascending by uid. No file means no lockout. A file that
 /// cannot be trusted (not owned by the owner of the state directory, readable by others, not a
 /// regular file, not parseable) is `Err`, never "no lockout"
-/// (`a_lockout_file_that_cannot_be_trusted_is_reported_as_damaged_not_as_no_lock`).
+/// (`a_lockout_file_that_cannot_be_trusted_is_reported_as_damaged_not_as_no_lock`), and so is one
+/// that the caller may not open.
 ///
 /// The times in the file are the Agent's: the wall clock it read at start, advanced by the boot
 /// clock. This reads the system clock, so a clock changed while the Agent runs makes the minutes
 /// shown here differ from the Agent's; `status` without `--user` asks the Agent itself.
-fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, ()> {
+fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, LockoutsUnknown> {
     use std::os::unix::fs::MetadataExt;
     let Some(state) = user_root.parent() else {
         return Ok(Vec::new());
@@ -264,15 +299,22 @@ fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, ()> {
     let owner = match std::fs::metadata(state) {
         Ok(meta) => meta.uid(),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(()),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            return Err(LockoutsUnknown::NotOpened)
+        }
+        Err(_) => return Err(LockoutsUnknown::Damaged),
     };
+    let file = state.join(PIN_LOCK_FILE_NAME);
+    if may_not_open(&file) {
+        return Err(LockoutsUnknown::NotOpened);
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     // A limit no record reaches, so that reading starts no lockout of its own.
-    let lock = PinLockFile::new(state.join(PIN_LOCK_FILE_NAME), owner)
+    let lock = PinLockFile::new(file, owner)
         .load(u32::MAX, 0, MAX_LOCKOUT_SECS, now)
-        .map_err(|_| ())?;
+        .map_err(|_| LockoutsUnknown::Damaged)?;
     Ok(lock
         .records()
         .into_iter()
@@ -283,7 +325,7 @@ fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, ()> {
         .collect())
 }
 
-/// The lockout conditions of `uid`: its lock, or the damaged file.
+/// The lockout conditions of `uid`: its lock, or why the file says nothing about it.
 fn lock_conditions_of(user_root: &Path, uid: u32) -> Vec<Condition> {
     match lockouts(user_root) {
         Ok(locked) => locked
@@ -291,7 +333,7 @@ fn lock_conditions_of(user_root: &Path, uid: u32) -> Vec<Condition> {
             .filter(|(locked_uid, _)| *locked_uid == uid)
             .map(|(_, seconds)| pin_locked(seconds))
             .collect(),
-        Err(()) => vec![pin_lock_damaged()],
+        Err(why) => vec![why.condition()],
     }
 }
 
@@ -368,7 +410,8 @@ pub fn run(
 }
 
 /// What the policy files and the file of wrong PINs say about `uid`, as a person may read it:
-/// without the detail that names a file (`status_never_prints_a_file_name`).
+/// without the detail that names a file (`status_never_prints_a_file_name`). When the caller may not
+/// open the layer of `uid`, that is said, and the administrator's files are read alone.
 fn conditions_in_the_files(
     admin_dir: &Path,
     admin_owner_uid: u32,
@@ -376,7 +419,14 @@ fn conditions_in_the_files(
     uid: u32,
 ) -> Vec<Reported> {
     let path = UserPolicyStore::new(user_root).path(uid);
-    let mut conditions = conditions_of(&load(admin_dir, &path, admin_owner_uid));
+    let mut conditions = if may_not_open(&path) {
+        let admin = load(admin_dir, Path::new(NO_USER_LAYER), admin_owner_uid);
+        let mut found = conditions_of(&admin);
+        found.push(fact_unreadable("the settings of this account", AS_ROOT));
+        found
+    } else {
+        conditions_of(&load(admin_dir, &path, admin_owner_uid))
+    };
     conditions.extend(lock_conditions_of(user_root, uid));
     conditions.iter().map(reported).collect()
 }
@@ -507,7 +557,7 @@ fn findings(
                 add(&format!("uid {uid}"), vec![pin_locked(seconds)]);
             }
         }
-        Err(()) => add("state", vec![pin_lock_damaged()]),
+        Err(why) => add("state", vec![why.condition()]),
     }
     add("machine", machine_conditions(host));
     found

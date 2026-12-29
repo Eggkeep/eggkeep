@@ -610,6 +610,68 @@ fn a_lockout_file_that_cannot_be_trusted_is_reported_as_damaged_not_as_no_lock()
     );
 }
 
+/// Takes every permission from `path`, as the Agent's files are to an ordinary person. `false`: this
+/// is root, which may open it all the same.
+fn close(path: &Path) -> bool {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::File::open(path).is_err()
+}
+
+/// The conditions a person without root reads about files that may not be opened.
+const NOT_CHECKED: [&str; 2] = [
+    "status-fact-unreadable: the settings of this account  severe  ",
+    "status-fact-unreadable: the PIN lock  severe  ",
+];
+
+#[test]
+fn a_file_that_may_not_be_opened_is_a_fact_not_checked_and_not_a_fault() {
+    let t = tree();
+    store(&t, 1000, b"[pin]\nmin_length = 8\n");
+    let users = t.users.join("1000");
+    if !close(&lockout_file(&t, &[])) || !close(&users) {
+        return;
+    }
+    let host = FakeHost::all_ok()
+        .with_agent(None)
+        .with_file("/proc/self/status", "Uid:\t1000\t1000\t1000\t1000\n");
+    for words in [&["status"][..], &["status", "--user", "anna"]] {
+        let (code, out, _) = go_on(&host, &t, &t.users, words);
+        assert_eq!(code, 0);
+        for said in NOT_CHECKED {
+            assert!(out.contains(said), "{out}");
+        }
+        assert!(!out.contains("policy-pin-only"), "{out}");
+        assert!(!out.contains("pin-lock-damaged"), "{out}");
+        assert!(!out.contains(".toml"), "{out}");
+    }
+    fs::set_permissions(&users, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn an_administrators_broken_file_is_said_also_when_the_own_layer_may_not_be_opened() {
+    let t = tree();
+    store(&t, 1000, b"");
+    write(&t.admin.join("10-site.toml"), b"invalid = toml");
+    if !close(&t.users.join("1000/policy.toml")) {
+        return;
+    }
+    let (_, out, _) = go(&t, &t.users, &["status", "--user", "anna"]);
+    assert!(out.starts_with("policy-pin-only  severe  "), "{out}");
+    assert!(out.contains(NOT_CHECKED[0]), "{out}");
+}
+
+#[test]
+fn doctor_without_root_does_not_call_the_file_of_wrong_pins_damaged() {
+    let t = sound_tree();
+    if !close(&lockout_file(&t, &[])) {
+        return;
+    }
+    let (code, out, _) = go(&t, &t.users, &["doctor"]);
+    assert_eq!(code, 1);
+    assert!(out.contains(NOT_CHECKED[1]), "{out}");
+    assert!(!out.contains("pin-lock-damaged"), "{out}");
+}
+
 // `doctor --before-firmware-update` (firmware.rs).
 
 /// Two local accounts for the firmware check: anna (1000) and ben (1001).
