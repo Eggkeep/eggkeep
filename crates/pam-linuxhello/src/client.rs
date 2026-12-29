@@ -59,6 +59,15 @@ pub const UNAVAILABLE_LINE: &str = "Linux Hello is not available. Use your accou
 /// The context of KDE's lock screen.
 const LOCK_SCREEN: &str = "unlock";
 
+/// What the PAM file `polkit-1` names for polkit's administrator window, KDE's "Authentication Required" (ADR-0027,
+/// amendment of 2026-12-29, second part; #799). It is no context of the policy: the Agent applies the rules of
+/// [`ADMIN_WINDOW_RULES`], and looks itself whether the person is at this machine, because polkit's helper may run in
+/// no session (`the_admin_window_is_not_held_to_a_session_of_its_own`).
+const ADMIN_WINDOW: &str = "admin-window";
+
+/// The policy context whose conditions hold for [`ADMIN_WINDOW`].
+const ADMIN_WINDOW_RULES: &str = "sudo";
+
 /// What the lock screen says after the word "password", which stays in its field.
 const CLEAR_FIELD_LINE: &str = "Now clear the field, type your account password and press Enter.";
 
@@ -467,14 +476,29 @@ pub fn managed_beside_a_local_session(
         .is_some_and(|id| named_session_is_here(id, sessions_dir))
 }
 
+/// What the PAM file asks for with `argument`: as [`SignIn::parse`] reads it, or the whole sign-in of
+/// [`ADMIN_WINDOW`]; `None` for anything else.
+fn sign_in(argument: &str) -> Option<SignIn<'_>> {
+    if argument == ADMIN_WINDOW {
+        return Some(SignIn {
+            context: argument,
+            part: SignInPart::Whole,
+        });
+    }
+    SignIn::parse(argument)
+}
+
+/// Whether `context` is held to a logind session of this process at this machine ([`NEEDS_LOCAL_SEAT`]).
+fn needs_local_seat(context: Option<&str>) -> bool {
+    context.is_some_and(|context| NEEDS_LOCAL_SEAT.contains(&context))
+}
+
 /// Authenticates `request` against the Agent on the system bus, asking through `conversation`.
 /// For `sudo` and `session` the process must be in a logind session at this machine
 /// ([`session_at_this_machine`]) or beside one ([`managed_beside_a_local_session`]); otherwise nothing is asked of the Agent and the answer is
 /// "unavailable", so that a shell reached over SSH asks for the password.
 pub fn authenticate(request: &Request<'_>, conversation: &mut dyn Conversation) -> Code {
-    if request
-        .context
-        .is_some_and(|context| NEEDS_LOCAL_SEAT.contains(&context))
+    if needs_local_seat(request.context)
         && !session_at_this_machine(Path::new(SESSION_ID_FILE), Path::new(SESSIONS_DIR))
         && !managed_beside_a_local_session(
             Path::new(CGROUP_FILE),
@@ -504,7 +528,7 @@ pub fn authenticate_at(
     let start = Instant::now();
     let Some((argument, asked)) = request
         .context
-        .and_then(|argument| Some((argument, SignIn::parse(argument)?)))
+        .and_then(|argument| Some((argument, sign_in(argument)?)))
     else {
         return Code::Unavailable;
     };
@@ -607,7 +631,8 @@ fn sensor_answer(
 /// the person is told that Linux Hello is not available (`an_unreachable_agent_is_announced`);
 /// an answer of *unavailable* the person chose (an empty PIN) or a timeout is not announced.
 ///
-/// `argument` is what the PAM file names: a context, and for the lock screen a part of it ([`SignIn`]).
+/// `argument` is what the PAM file names: a context, and for the lock screen a part of it ([`SignIn`]), or
+/// `admin-window`.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     agent: &mut dyn Agent,
@@ -619,7 +644,7 @@ pub fn run(
     limits: &Limits,
     start: Instant,
 ) -> Code {
-    let Some(SignIn { context, part }) = SignIn::parse(argument) else {
+    let Some(SignIn { context, part }) = sign_in(argument) else {
         return Code::Unavailable;
     };
     if part == SignInPart::Sensors {
@@ -697,7 +722,12 @@ fn tell(
     context: &str,
     told: &mut Vec<String>,
 ) -> Option<String> {
-    let conditions = agent.conditions(prompt, context).ok()?;
+    let rules = if context == ADMIN_WINDOW {
+        ADMIN_WINDOW_RULES
+    } else {
+        context
+    };
+    let conditions = agent.conditions(prompt, rules).ok()?;
     let mut pin_locked = None;
     for (code, severity, sentence) in conditions {
         if told.len() >= MAX_CONDITIONS {
@@ -772,10 +802,11 @@ fn locked_line(methods: &[String]) -> &'static str {
     }
 }
 
-/// What the lock screen takes while `methods` run, as a message: KDE's lock screen shows a module's
-/// messages, and its field always says "Password", whatever the module asks
-/// (`the_lock_screen_is_told_in_a_message_what_it_takes`, #805).
-fn lock_screen_line(methods: &[String]) -> &'static str {
+/// What a window of KDE takes while `methods` run, as a message: the lock screen and the administrator window show a
+/// module's messages, and their field always says "Password", whatever the module asks
+/// (`the_lock_screen_is_told_in_a_message_what_it_takes`, #805;
+/// `the_admin_window_is_told_in_a_message_what_it_takes`, #799).
+fn field_line(methods: &[String]) -> &'static str {
     let finger = methods.iter().any(|m| m == "fingerprint");
     let face = methods.iter().any(|m| m == "face");
     match (finger, face) {
@@ -1156,8 +1187,11 @@ impl Attempt<'_> {
                             Some(Answer::Pin(pin)) => self.send(&pin)?,
                             Some(Answer::Empty) => Asked::Empty,
                             None => {
-                                if context == LOCK_SCREEN && empty == 0 && self.locked.is_none() {
-                                    self.conversation.info(lock_screen_line(&methods));
+                                if [LOCK_SCREEN, ADMIN_WINDOW].contains(&context)
+                                    && empty == 0
+                                    && self.locked.is_none()
+                                {
+                                    self.conversation.info(field_line(&methods));
                                 }
                                 self.ask(&methods, empty)?
                             }
