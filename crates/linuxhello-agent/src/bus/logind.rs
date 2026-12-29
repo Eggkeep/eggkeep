@@ -87,14 +87,15 @@ impl Locality {
     }
 }
 
-/// The verdict for a session's three facts, the first reason that applies: remote, then no seat, then
-/// not in front (`a_session_is_local_only_when_it_has_a_seat_is_not_remote_and_is_in_front`).
-pub fn judge(remote: bool, seat: &str, active: bool) -> Locality {
+/// The verdict for a session's four facts, the first reason that applies: remote, then no seat, then
+/// not in front, which a locked session is not either: the touch that opens the screen must not answer what
+/// waits behind it (`a_session_is_local_only_when_it_has_a_seat_is_not_remote_and_is_in_front`).
+pub fn judge(remote: bool, seat: &str, active: bool, locked: bool) -> Locality {
     if remote {
         Locality::Remote
     } else if seat.is_empty() {
         Locality::NoSeat
-    } else if !active {
+    } else if !active || locked {
         Locality::Inactive
     } else {
         Locality::Local
@@ -135,15 +136,13 @@ pub trait SessionProbe: Send + Sync {
     /// that person's sessions; [`Locality::Unknown`] when it cannot be told.
     fn person(&self, subject: u32) -> Locality;
 
-    /// The locality for polkit's administrator window, which `opener` asked for from `process`. polkit's helper is
-    /// root and may be in no session, so root is asked only about the person. Any other program must also be at this
-    /// machine itself, as for `sudo`: else one that an SSH session left behind could start the reader by naming the
-    /// window (`only_root_asks_for_the_admin_window_from_outside_a_session`).
-    fn of_admin_window(&self, opener: u32, process: Option<u32>, subject: u32) -> Locality {
+    /// The locality for polkit's administrator window, which the program `asker` shows. The person must be at this
+    /// machine, and so must that program. polkit's helper is root, in no session, and works for whoever asked: anybody
+    /// may name an administrator who is to approve, so where the administrator is says nothing about who wants it. An
+    /// asker that is not known is a refusal (`the_admin_window_looks_at_the_person_and_at_who_asks`).
+    fn of_admin_window(&self, asker: Option<u32>, subject: u32) -> Locality {
         match self.person(subject) {
-            Locality::Local if opener != 0 => {
-                process.map_or(Locality::Unknown, |pid| self.locality(pid, subject))
-            }
+            Locality::Local => asker.map_or(Locality::Unknown, |pid| self.locality(pid, subject)),
             person => person,
         }
     }
@@ -252,7 +251,7 @@ async fn ask(address: Option<String>, pid: u32, subject: u32) -> Locality {
         return ask_managed(&connection, pid, subject).await;
     }
     match facts_of(&properties) {
-        Some((remote, seat, active)) => judge(remote, &seat, active),
+        Some((remote, seat, active, locked)) => judge(remote, &seat, active, locked),
         None => Locality::Unknown,
     }
 }
@@ -665,14 +664,15 @@ fn class_of(properties: &HashMap<String, OwnedVariant>) -> Option<String> {
     String::try_from(properties.get("Class")?.try_clone().ok()?).ok()
 }
 
-/// `Remote`, the id of `Seat` and `Active` from the properties of a session, `None` when one is
-/// missing or has another type (`a_session_without_the_three_facts_is_unknown`).
-fn facts_of(properties: &HashMap<String, OwnedVariant>) -> Option<(bool, String, bool)> {
+/// `Remote`, the id of `Seat`, `Active` and `LockedHint` from the properties of a session, `None` when one is
+/// missing or has another type (`a_session_without_the_four_facts_is_unknown`).
+fn facts_of(properties: &HashMap<String, OwnedVariant>) -> Option<(bool, String, bool, bool)> {
     let remote = bool::try_from(properties.get("Remote")?).ok()?;
     let active = bool::try_from(properties.get("Active")?).ok()?;
     let (seat, _path): (String, OwnedObjectPath) =
         properties.get("Seat")?.try_clone().ok()?.try_into().ok()?;
-    Some((remote, seat, active))
+    let locked = bool::try_from(properties.get("LockedHint")?).ok()?;
+    Some((remote, seat, active, locked))
 }
 
 #[cfg(test)]
@@ -696,23 +696,17 @@ mod tests {
     }
 
     #[test]
-    fn only_root_asks_for_the_admin_window_from_outside_a_session() {
+    fn the_admin_window_looks_at_the_person_and_at_who_asks() {
         use Locality::{Inactive, Local, NoSeat, Remote, Unknown};
-        let window = |person, process, opener, pid| {
-            Told { person, process }.of_admin_window(opener, pid, 1000)
-        };
-        // polkit's helper: root, in no session.
-        assert_eq!(window(Local, NoSeat, 0, Some(7)), Local);
-        assert_eq!(window(Local, NoSeat, 0, None), Local);
-        // Any other program is asked about itself as well.
-        assert_eq!(window(Local, Local, 1000, Some(7)), Local);
-        assert_eq!(window(Local, NoSeat, 1000, Some(7)), NoSeat);
-        assert_eq!(window(Local, Local, 1000, None), Unknown);
-        // Nobody gets past a person who is not at this machine, root included.
+        let window = |person, process, pid| Told { person, process }.of_admin_window(pid, 1000);
+        assert_eq!(window(Local, Local, Some(7)), Local);
+        // The person sits here, and somebody else asks in their name, over SSH for example.
+        for elsewhere in [Remote, NoSeat, Inactive, Unknown] {
+            assert_eq!(window(Local, elsewhere, Some(7)), elsewhere);
+        }
+        assert_eq!(window(Local, Local, None), Unknown, "nobody said who asks");
         for away in [Remote, NoSeat, Inactive, Unknown] {
-            for opener in [0, 1000] {
-                assert_eq!(window(away, Local, opener, Some(7)), away);
-            }
+            assert_eq!(window(away, Local, Some(7)), away);
         }
     }
 
@@ -777,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_without_the_three_facts_is_unknown() {
+    fn a_session_without_the_four_facts_is_unknown() {
         assert_eq!(facts_of(&HashMap::new()), None);
         let mut properties = HashMap::new();
         properties.insert("Remote".to_string(), OwnedVariant::from(false));

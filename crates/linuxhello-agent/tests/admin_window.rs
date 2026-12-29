@@ -18,10 +18,12 @@ use linuxhello_agent::bus::polkit::Polkit;
 use linuxhello_agent::bus::{serve_with_extras, Extras, MethodFactory};
 use linuxhello_agent::methods::pin::PinMethod;
 use linuxhello_agent::orchestrator::{Cancel, Method, MethodEnd};
+use linuxhello_agent::passkeylist::Locks;
 use linuxhello_agent::pinlock::service::{wall_clock_seconds, LockStatus, PinLockService};
 use linuxhello_agent::pinsocket::REPLY_ACCEPTED;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::Config;
+use linuxhello_agent::unlock::UnlockEvent;
 use linuxhello_dbus::AuthMethod;
 use zbus::connection::Builder;
 use zbus::{Connection, OwnedVariant};
@@ -54,6 +56,44 @@ impl Authority {
 
 /// Where the person is; the program that asks is always at this machine.
 struct PersonIs(Locality);
+
+/// A person who is there until a test says that they left, and the program that asks with them.
+#[derive(Default)]
+struct UntilTheyLeave(AtomicBool);
+
+impl SessionProbe for UntilTheyLeave {
+    fn locality(&self, _pid: u32, _subject: u32) -> Locality {
+        if self.0.load(Ordering::SeqCst) {
+            Locality::Inactive
+        } else {
+            Locality::Local
+        }
+    }
+    fn person(&self, subject: u32) -> Locality {
+        self.locality(0, subject)
+    }
+}
+
+/// A sensor that recognises the person once a test says so.
+struct TouchedWhen(Arc<AtomicBool>);
+
+impl Method for TouchedWhen {
+    fn kind(&self) -> AuthMethod {
+        AuthMethod::Fingerprint
+    }
+    fn available(&self) -> bool {
+        true
+    }
+    fn run(&mut self, cancel: &Cancel) -> MethodEnd {
+        while !cancel.is_cancelled() {
+            if self.0.load(Ordering::SeqCst) {
+                return MethodEnd::Success;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        MethodEnd::Cancelled
+    }
+}
 
 impl SessionProbe for PersonIs {
     fn locality(&self, _pid: u32, _subject: u32) -> Locality {
@@ -329,6 +369,89 @@ fn a_remote_session_gets_no_method_in_the_admin_window() {
             assert!(methods.is_empty(), "{person:?}: {methods:?}");
             // The rule is the window's own: `sudo` looks at the program that asks.
             assert!(!offered(&client, "sudo", "sudo").await.unwrap().is_empty());
+        }
+    });
+}
+
+/// How an attempt for `context` ends when `meanwhile` happens between its start and the touch. The touch comes only when
+/// `touches`.
+async fn ends_with(
+    context: &str,
+    touches: bool,
+    meanwhile: impl FnOnce(&Locks, &UntilTheyLeave),
+) -> String {
+    let daemon = Daemon::start();
+    let dir = private_dir();
+    let (locks, person) = (
+        Arc::new(Locks::default()),
+        Arc::new(UntilTheyLeave::default()),
+    );
+    let touched = Arc::new(AtomicBool::new(false));
+    let methods: MethodFactory = {
+        let touched = Arc::clone(&touched);
+        Arc::new(
+            move |_, _, _| vec![Box::new(TouchedWhen(Arc::clone(&touched))) as Box<dyn Method>],
+        )
+    };
+    let _agent = serve_with_extras(
+        Builder::address(daemon.address.as_str()),
+        Config::new(vec![]),
+        Some(UserPolicyStore::new(dir.path().join("users"))),
+        Extras {
+            session_probe: Some(Arc::clone(&person) as Arc<dyn SessionProbe>),
+            methods: Some(methods),
+            locks: Some(Arc::clone(&locks)),
+            ..Extras::default()
+        },
+    )
+    .await
+    .expect("serve the Agent");
+    let client = connect(&daemon).await;
+    let id = prompt(&client, "waits").await;
+    let mut started = signals(&client, "MethodsAvailable").await;
+    let mut ends = signals(&client, "Result").await;
+    call(&client, "Authenticate", &(id.as_str(), context))
+        .await
+        .expect("authenticate");
+    next_within(&mut started, 5_000).await.expect("it waits");
+    meanwhile(&locks, &person);
+    touched.store(touches, Ordering::SeqCst);
+    let end = next_within(&mut ends, 5_000).await.expect("it ends");
+    let (_, result, _, _): (String, String, String, u32) = end.body().deserialize().unwrap();
+    result
+}
+
+/// P-103 (R-35): the finger that opens the locked screen must not answer what waits behind it.
+#[test]
+fn a_lock_ends_a_waiting_sudo_and_no_touch_counts_for_it() {
+    run(async {
+        for context in ["sudo", "session", "admin-window"] {
+            let nothing = |_: &Locks, _: &UntilTheyLeave| {};
+            assert_eq!(ends_with(context, true, nothing).await, "success");
+            let lock = |locks: &Locks, _: &UntilTheyLeave| {
+                locks.hear(UnlockEvent::Locked {
+                    uid: Some(my_uid()),
+                });
+            };
+            // At once, so that the lock screen gets the reader, and as a failure: `sudo` asks again.
+            assert_eq!(ends_with(context, false, lock).await, "failure");
+            assert_eq!(ends_with(context, true, lock).await, "failure");
+        }
+        // The lock screen's own prompt goes on.
+        let lock = |locks: &Locks, _: &UntilTheyLeave| locks.note();
+        assert_eq!(ends_with("unlock", true, lock).await, "success");
+    });
+}
+
+/// P-103: see `docs/security/properties.md`.
+#[test]
+fn a_match_counts_only_while_the_person_is_still_at_the_unlocked_screen() {
+    run(async {
+        for context in ["sudo", "session", "admin-window"] {
+            let leaves = |_: &Locks, person: &UntilTheyLeave| {
+                person.0.store(true, Ordering::SeqCst);
+            };
+            assert_eq!(ends_with(context, true, leaves).await, "failure");
         }
     });
 }

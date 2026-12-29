@@ -22,9 +22,9 @@
 
 use futures_lite::StreamExt;
 use linuxhello_dbus::{
-    ctap_status, AuthMethod, PromptId, PromptReason, PromptResult, SignInPart, AGENT_BUS_NAME,
-    AGENT_INTERFACE, AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING, INTERFACE_VERSION,
-    SIGNAL_CTAP_STATUS,
+    ctap_status, AuthMethod, MethodOutcome, PromptId, PromptReason, PromptResult, SignInPart,
+    AGENT_BUS_NAME, AGENT_INTERFACE, AGENT_OBJECT_PATH, CAPABILITIES, FINGERPRINT_STARTING,
+    INTERFACE_VERSION, SIGNAL_CTAP_STATUS,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -54,7 +54,7 @@ use crate::orchestrator::{methods_of_part, Cancel, Method, MethodEnd, Orchestrat
 use crate::passkey::window::question::{run_page_check, PageSeat, Question};
 use crate::passkey::window::{pin_target, Desk, Reader, Waiting, WindowUnit};
 use crate::passkey::NoGesture;
-use crate::passkeylist::{Listed, Locks};
+use crate::passkeylist::{Listed, LockWatch, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
 use crate::pinlock::{EarlyEnd, Pause};
 use crate::pinsocket::{PinSocket, PinTarget, Process};
@@ -117,6 +117,55 @@ impl Reporter for ChannelReporter {
             generation: self.generation,
             update,
         });
+    }
+}
+
+/// Passes on what the job of an attempt reports that is for somebody at the unlocked screen, such as one for `sudo`,
+/// and lets no success pass once the screen was locked, nor a finger or a face when the person is not there any more.
+/// The check before the methods start says only how it was then
+/// (`a_match_counts_only_while_the_person_is_still_at_the_unlocked_screen`).
+struct AtTheScreen<'a, R> {
+    /// What passes them on.
+    inner: &'a mut R,
+    /// Whether the screen was locked since the attempt began.
+    was_locked: &'a (dyn Fn() -> bool + Sync),
+    /// Whether the person, and the program that asks, are there now.
+    is_there: &'a (dyn Fn() -> bool + Sync),
+    /// Whether every method needs the person there, the PIN too.
+    also_the_pin: bool,
+    /// Whether a finger or a face matched.
+    matched: bool,
+}
+
+impl<R: Reporter> Reporter for AtTheScreen<'_, R> {
+    fn report(&mut self, update: Update) {
+        let update = match update {
+            Update::MethodEnded(method, MethodOutcome::Matched, ..)
+                if method != AuthMethod::Pin =>
+            {
+                self.matched = true;
+                update
+            }
+            Update::Result(outcome) => Update::Result(self.judged(outcome)),
+            other => other,
+        };
+        self.inner.report(update);
+    }
+}
+
+impl<R> AtTheScreen<'_, R> {
+    /// The result that counts. An attempt that a lock ended has failed and was not given up, so that `sudo` asks again
+    /// and does not go on to the account password.
+    fn judged(&self, outcome: Outcome) -> Outcome {
+        let success = outcome.result == PromptResult::Success;
+        let ended_by_a_lock = matches!(
+            outcome.result,
+            PromptResult::Success | PromptResult::Cancelled
+        ) && (self.was_locked)();
+        if ended_by_a_lock || success && (self.matched || self.also_the_pin) && !(self.is_there)() {
+            return Outcome::new(PromptResult::Failure);
+        }
+        outcome
     }
 }
 
@@ -1651,16 +1700,27 @@ impl AgentService {
             .then(|| self.session_probe.clone())
             .flatten()
             .map(|probe| (probe, self.api().audit_handle()));
+        let watch = needs_local_seat(context)
+            .then(|| self.api().locks_handle())
+            .map(|locks| locks.watch(start.subject, start.stop.clone()));
         let (openings, opens_the_window) = (self.openings.clone(), opens_window(context));
         self.spawn_job(&prompt, opener, move || {
             let mut methods = methods;
-            if let Some((probe, audit)) = seat_check {
-                let locality = if start.admin_window {
-                    probe.of_admin_window(start.opener_uid, process, start.subject)
+            // Root speaks for the program that it named, and nobody else can name one.
+            let asker = if start.admin_window && start.opener_uid == 0 {
+                start.shown_by
+            } else {
+                process
+            };
+            let where_is = |probe: &dyn SessionProbe| {
+                if start.admin_window {
+                    probe.of_admin_window(asker, start.subject)
                 } else {
-                    process.map_or(Locality::Unknown, |pid| probe.locality(pid, start.subject))
-                };
-                if let Some(why) = locality.refusal() {
+                    asker.map_or(Locality::Unknown, |pid| probe.locality(pid, start.subject))
+                }
+            };
+            if let Some((probe, audit)) = &seat_check {
+                if let Some(why) = where_is(&**probe).refusal() {
                     audit.record(Event::sensors_refused(start.subject, why));
                     // The PIN is never refused for this reason: it is what the TPM checks, from anywhere. Only the
                     // administrator window is for somebody at this machine, and has the password for everybody else.
@@ -1683,7 +1743,24 @@ impl AgentService {
                 None => (methods, None),
             };
             let ran = catch_unwind(AssertUnwindSafe(|| {
-                Orchestrator::run(&start.rule, methods, &mut reporter, deadline, &start.stop)
+                let mut at_the_screen = AtTheScreen {
+                    inner: &mut reporter,
+                    was_locked: &|| watch.as_ref().is_some_and(LockWatch::was_locked),
+                    is_there: &|| {
+                        seat_check
+                            .as_ref()
+                            .is_none_or(|(probe, _)| where_is(&**probe).refusal().is_none())
+                    },
+                    also_the_pin: start.admin_window,
+                    matched: false,
+                };
+                Orchestrator::run(
+                    &start.rule,
+                    methods,
+                    &mut at_the_screen,
+                    deadline,
+                    &start.stop,
+                )
             }));
             match ran {
                 // The finger or the face stood in for the PIN, so it opens the window too.

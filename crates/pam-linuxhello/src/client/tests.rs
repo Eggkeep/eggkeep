@@ -2418,6 +2418,22 @@ fn the_admin_window_is_told_in_a_message_what_it_takes() {
     assert!(!agent.asked_status.is_empty());
 }
 
+/// R-33: an administrator's finger must not answer a window that somebody else sees.
+#[test]
+fn the_admin_window_is_only_for_the_person_who_sees_it() {
+    let me = rustix::process::getuid().as_raw();
+    let (helper, _window) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mine = format!("admin-window:{}", std::process::id());
+    assert_eq!(shown_to(me, &helper), Some(mine.clone()));
+    assert_eq!(shown_to(me + 1, &helper), None, "somebody else asks");
+    let file = std::fs::File::open("/dev/null").unwrap();
+    assert_eq!(shown_to(me, &file), None, "nobody says who asks");
+    // The rest of the module takes it for the same window.
+    let named = sign_in(&mine).unwrap();
+    assert_eq!(named.context, "admin-window");
+    assert_eq!(sign_in("admin-windows"), None);
+}
+
 /// KDE's window keeps showing the last message, so after the word it must not go on asking for the PIN.
 #[test]
 fn the_admin_window_asks_for_the_password_after_the_word() {

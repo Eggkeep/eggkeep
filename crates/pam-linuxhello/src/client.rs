@@ -65,6 +65,19 @@ const LOCK_SCREEN: &str = "unlock";
 /// no session (`the_admin_window_is_not_held_to_a_session_of_its_own`).
 const ADMIN_WINDOW: &str = "admin-window";
 
+/// The argument of `Authenticate` for [`ADMIN_WINDOW`], when the program that shows the window runs as `uid`; `None`
+/// when it runs as somebody else, or nobody says who it is.
+///
+/// polkit's helper works for whoever asked, and a person may name any administrator to approve what they want. The
+/// administrator's finger must not answer a window that somebody else sees, so the window is only for the person who
+/// has it on their own screen. The helper talks to that program over its standard input, and the kernel says who is at
+/// the other end; a helper that was started in another way has no such peer. The Agent then looks whether the
+/// program is at this machine (`the_admin_window_is_only_for_the_person_who_sees_it`).
+fn shown_to(uid: u32, input: impl std::os::fd::AsFd) -> Option<String> {
+    let peer = rustix::net::sockopt::socket_peercred(input).ok()?;
+    (peer.uid.as_raw() == uid).then(|| format!("{ADMIN_WINDOW}:{}", peer.pid.as_raw_nonzero()))
+}
+
 /// The policy context whose conditions hold for [`ADMIN_WINDOW`].
 const ADMIN_WINDOW_RULES: &str = "sudo";
 
@@ -498,9 +511,12 @@ pub fn managed_beside_a_local_session(
 /// What the PAM file asks for with `argument`: as [`SignIn::parse`] reads it, or the whole sign-in of
 /// [`ADMIN_WINDOW`]; `None` for anything else.
 fn sign_in(argument: &str) -> Option<SignIn<'_>> {
-    if argument == ADMIN_WINDOW {
+    // What the PAM file names, or that with the process that `shown_to` adds.
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let rest = argument.strip_prefix(ADMIN_WINDOW);
+    if rest.is_some_and(|rest| rest.is_empty() || rest.strip_prefix(':').is_some_and(digits)) {
         return Some(SignIn {
-            context: argument,
+            context: ADMIN_WINDOW,
             part: SignInPart::Whole,
         });
     }
@@ -563,6 +579,17 @@ pub fn authenticate_at(
     if !is_local_host(request.remote_host) {
         return Code::Unavailable;
     }
+    let shown = if asked.context == ADMIN_WINDOW {
+        // Somebody else's window: the stack goes on to the password, which that person has to know.
+        let Some(shown) = shown_to(uid, std::io::stdin()) else {
+            conversation.info(PASSWORD_HERE_LINE);
+            return Code::Unavailable;
+        };
+        Some(shown)
+    } else {
+        None
+    };
+    let argument = shown.as_deref().unwrap_or(argument);
     let Ok(mut agent) = BusAgent::connect(bus, limits) else {
         if asked.part != SignInPart::Sensors {
             conversation.info(UNAVAILABLE_LINE);
