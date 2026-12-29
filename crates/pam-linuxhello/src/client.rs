@@ -1216,7 +1216,7 @@ impl Attempt<'_> {
                         true,
                         context,
                         self.conversation,
-                    )))
+                    )));
                 }
                 Signal::PinEnded(..) if pin_sent => return Ok(self.refused()),
                 Signal::PinEnded(..) => {}

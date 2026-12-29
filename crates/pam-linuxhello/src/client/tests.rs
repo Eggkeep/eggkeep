@@ -2500,7 +2500,10 @@ fn a_wrong_pin_in_the_admin_window_is_refused() {
     // The Agent says nothing more, before or after the second PIN.
     let (code, ..) = admin_window([methods(), wrong()], [Some("1111")]);
     assert_eq!(code, Code::Denied);
-    let (code, ..) = admin_window([methods(), wrong(), methods()], [Some("1111"), Some("2222")]);
+    let (code, ..) = admin_window(
+        [methods(), wrong(), methods()],
+        [Some("1111"), Some("2222")],
+    );
     assert_eq!(code, Code::Denied);
     let (code, ..) = admin_window(
         [methods(), wrong(), methods(), Some(Signal::AgentLeft)],
