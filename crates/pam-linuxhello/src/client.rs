@@ -71,6 +71,11 @@ const ADMIN_WINDOW_RULES: &str = "sudo";
 /// What the lock screen says after the word "password", which stays in its field.
 const CLEAR_FIELD_LINE: &str = "Now clear the field, type your account password and press Enter.";
 
+/// What the administrator window says when the Agent does not take part. It does so on purpose while it waits for the
+/// account password itself, for example to reset a forgotten PIN, so "not available" would be wrong there
+/// (`an_admin_window_the_agent_refuses_goes_on_to_the_password`).
+const PASSWORD_HERE_LINE: &str = "Use your account password here, not your PIN.";
+
 /// What the administrator window says after the word "password". It empties its field, but the last message stays,
 /// and that one asks for the PIN (`the_admin_window_asks_for_the_password_after_the_word`).
 const PASSWORD_NOW_LINE: &str = "Now type your account password and press Enter.";
@@ -1038,10 +1043,15 @@ impl Attempt<'_> {
     fn steps(mut self, context: &str, answer: Option<Answer>) -> Result<Ended, Fault> {
         let mut answer = answer;
         self.agent.call("Subscribe", &[Arg::Str(self.prompt)])?;
-        self.agent.call(
+        let started = self.agent.call(
             "Authenticate",
             &[Arg::Str(self.prompt), Arg::Str(self.argument)],
-        )?;
+        );
+        if started.is_err() && context == ADMIN_WINDOW {
+            self.conversation.info(PASSWORD_HERE_LINE);
+            return Ok(Ended::With(Code::Unavailable));
+        }
+        started?;
         let mut until = self.soon(self.limits.call);
         let mut answered: Option<Vec<String>> = None;
         let mut pin_sent = false;

@@ -2321,7 +2321,7 @@ fn an_admin_window_the_agent_refuses_goes_on_to_the_password() {
     assert!(person.asked.is_empty());
     assert_eq!(
         person.shown,
-        ["info: Linux Hello is not available. Use your account password."]
+        ["info: Use your account password here, not your PIN."]
     );
 }
 
