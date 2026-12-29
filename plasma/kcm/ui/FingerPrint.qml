@@ -1,22 +1,24 @@
 // A fingerprint that fills with every touch while a finger is recorded, as phones show it (#774). It says how far the
-// recording is, not what the sensor saw: no picture of a finger ever reaches this window. Shared by the settings page
-// and the setup wizard.
+// recording is, not what the sensor saw: no picture of a finger ever reaches this window. While a finger is tested it is
+// empty and grey, because green looks finished and one more touch is needed; it is green again once the finger was
+// recognised. Shared by the settings page and the setup wizard.
 import QtQuick
 
 Item {
     id: root
     property real share: 0            // 0 to 1, how much is recorded
-    property bool complete: false     // recorded: green, with a tick
+    property bool complete: false     // recorded, or recognised in a test: green, with a tick
+    property bool tested: false       // a finger is tested: grey until `complete`, whatever was recorded
     property bool missed: false       // the last touch did not read well: it shakes once
     property color faint: "#5c6f89"
     property color bright: "#f8982a"
     property color done: "#4fc48b"
     Accessible.role: Accessible.ProgressBar
-    Accessible.name: complete ? "The finger is recorded" : Math.round(share * 100) + " percent recorded"
+    Accessible.name: complete ? (tested ? "The finger works" : "The finger is recorded") : tested ? "Not tested yet" : Math.round(share * 100) + " percent recorded"
     implicitWidth: 150
     implicitHeight: 170
 
-    property real shown: complete ? 1 : Math.max(0, Math.min(1, share))
+    property real shown: complete ? 1 : tested ? 0 : Math.max(0, Math.min(1, share))
     Behavior on shown { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
     onShownChanged: ridges.requestPaint()
     onCompleteChanged: ridges.requestPaint()

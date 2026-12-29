@@ -17,8 +17,13 @@ impl Host for Scripted {
     fn fingerprint_reader(&self) -> Option<bool> {
         panic!("notify asks no reader")
     }
-    fn read(&self, _path: &Path) -> Option<String> {
-        panic!("notify reads no file")
+    fn read(&self, path: &Path) -> Option<String> {
+        assert_eq!(
+            path.to_str(),
+            Some(SETTINGS_PAGES),
+            "notify reads no other file"
+        );
+        Some(String::new())
     }
 }
 
@@ -63,7 +68,7 @@ fn a_pin_that_expires_soon_gives_one_notification() {
     assert!(!shown.notes[0].body.contains("linuxhello-ctl"));
     assert!(!shown.notes[0].urgent);
 
-    let tomorrow = notes_for(&[reported("pin-expires-soon: 1", "warning", "x")]);
+    let tomorrow = notes_for(&[reported("pin-expires-soon: 1", "warning", "x")], true);
     assert!(tomorrow[0].body.contains("tomorrow"), "{tomorrow:?}");
 }
 
@@ -81,7 +86,7 @@ fn only_what_to_act_on_is_notified() {
         reported("something-new", "severe", "A sentence of a newer Agent."),
         reported("pin-expires-soon", "warning", "a code without its days"),
     ];
-    let notes = notes_for(&conditions);
+    let notes = notes_for(&conditions, true);
     let bodies: Vec<&str> = notes.iter().map(|n| n.body.as_str()).collect();
     // Severe first, then the expiry; at most three; warnings for the administrator, the lock and
     // a code whose days cannot be read are not notified.
@@ -99,11 +104,14 @@ fn only_what_to_act_on_is_notified() {
 
 #[test]
 fn a_paused_pin_gives_one_notification_after_the_sign_in() {
-    let notes = notes_for(&[reported(
-        "pin-paused: 45",
-        "warning",
-        "The Agent's own sentence.",
-    )]);
+    let notes = notes_for(
+        &[reported(
+            "pin-paused: 45",
+            "warning",
+            "The Agent's own sentence.",
+        )],
+        true,
+    );
     assert_eq!(notes.len(), 1, "{notes:?}");
     let Note {
         summary,
@@ -117,8 +125,41 @@ fn a_paused_pin_gives_one_notification_after_the_sign_in() {
     assert!(!body.contains("The Agent's own sentence."), "{body}");
     assert!(!urgent);
 
-    let one = notes_for(&[reported("pin-paused: 1", "warning", "x")]);
+    let one = notes_for(&[reported("pin-paused: 1", "warning", "x")], true);
     assert!(one[0].body.contains("at most 1 minute."), "{one:?}");
+}
+
+#[test]
+fn a_paused_pin_names_the_way_out_where_there_is_one() {
+    use linuxhello_dbus::status::{pin_paused_code, pin_paused_sentence};
+    let body = |password_ends_it, pages| {
+        let paused = reported(
+            &pin_paused_code(14 * 3600),
+            "warning",
+            &pin_paused_sentence(14 * 3600, password_ends_it),
+        );
+        notes_for(&[paused], pages).remove(0).body
+    };
+    let said = body(true, true);
+    assert_eq!(
+        said,
+        "Your PIN is paused to protect the computer's security chip. You can use it again in at most 14 hours. To use it now, open Linux Hello in the system settings, choose PIN and press \"Unlock the PIN now\". It asks for your account password. Was that not you? Then somebody may have tried your PIN."
+    );
+    // Whoever has ended this pause once already cannot do it again, and without the pages there is no button.
+    for (password_ends_it, pages) in [(false, true), (true, false), (false, false)] {
+        let said = body(password_ends_it, pages);
+        assert!(!said.contains("To use it now"), "{said}");
+        assert!(said.contains("at most 14 hours. Was that"), "{said}");
+    }
+}
+
+#[test]
+fn the_way_out_names_the_button_and_the_page_as_they_are_called() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plasma/kcm/");
+    let read = |file: &str| std::fs::read_to_string(format!("{root}{file}")).unwrap();
+    assert!(read("ui/LockSection.qml").contains("\"Unlock the PIN now\""));
+    assert!(read("settings-linuxhello.desktop").contains("\nName=Linux Hello\n"));
+    assert!(read("kcm_linuxhello_pin.json").contains("\"Name\": \"PIN\""));
 }
 
 #[test]
@@ -129,14 +170,17 @@ fn a_long_pause_is_said_in_hours() {
         (121, "at most 3 hours."),
         (1920, "at most 32 hours."),
     ] {
-        let notes = notes_for(&[reported(&format!("pin-paused: {minutes}"), "warning", "x")]);
+        let notes = notes_for(
+            &[reported(&format!("pin-paused: {minutes}"), "warning", "x")],
+            true,
+        );
         assert!(notes[0].body.contains(said), "{minutes}: {notes:?}");
     }
 }
 
 #[test]
 fn few_tries_left_before_the_pause_are_notified_with_their_number() {
-    let notes = notes_for(&[reported("pin-pause-near: 3", "warning", "x")]);
+    let notes = notes_for(&[reported("pin-pause-near: 3", "warning", "x")], true);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(notes[0].summary, "Many wrong PINs on this computer");
     assert!(notes[0].body.contains("After 3 more"), "{notes:?}");
@@ -147,7 +191,7 @@ fn few_tries_left_before_the_pause_are_notified_with_their_number() {
 #[test]
 fn a_pause_code_without_its_number_is_not_notified() {
     for code in ["pin-paused", "pin-paused: soon", "pin-pause-near"] {
-        let notes = notes_for(&[reported(code, "warning", "x")]);
+        let notes = notes_for(&[reported(code, "warning", "x")], true);
         assert!(notes.is_empty(), "{code}: {notes:?}");
     }
 }
@@ -335,7 +379,7 @@ fn the_session_notifier_calls_the_desktops_notification_service() {
 #[test]
 fn a_notification_about_wrong_pins_links_to_its_answer() {
     for code in ["pin-paused: 45", "pin-pause-near: 3"] {
-        let note = &notes_for(&[reported(code, "warning", "x")])[0];
+        let note = &notes_for(&[reported(code, "warning", "x")], true)[0];
         let (_, _, body, _) = received(note, &["body", SHOWS_LINKS]);
         assert_eq!(
             body,
@@ -349,7 +393,7 @@ fn a_notification_about_wrong_pins_links_to_its_answer() {
 
 #[test]
 fn a_desktop_that_cannot_show_links_gets_the_text_alone() {
-    let note = &notes_for(&[reported("pin-paused: 45", "warning", "x")])[0];
+    let note = &notes_for(&[reported("pin-paused: 45", "warning", "x")], true)[0];
     assert_eq!(received(note, &["body", "body-markup"]).2, note.body);
 }
 
@@ -360,7 +404,10 @@ fn other_notifications_have_no_link() {
         ("pin-expired", "warning"),
         ("tpm-cleared", "severe"),
     ] {
-        let notes = notes_for(&[reported(code, severity, "The Agent's own sentence.")]);
+        let notes = notes_for(
+            &[reported(code, severity, "The Agent's own sentence.")],
+            true,
+        );
         assert_eq!(notes[0].answer, None, "{code}");
     }
 }

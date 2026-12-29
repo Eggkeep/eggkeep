@@ -42,6 +42,7 @@ TestCase {
             function cancel() { calls.push("cancel"); }
         }
     }
+    TextInput { id: paste }
     Component { id: setupItem; Setup { width: 780; height: 640 } }
     Component { id: finishedSpy; SignalSpy { signalName: "finished" } }
 
@@ -233,11 +234,16 @@ TestCase {
         tryCompare(setup.settings, "fingerResult", "testing");
         compare(part(setup, "finger-said").text, "Now try it out: touch the sensor once more with this finger.");
         verify(part(setup, "skip-test").visible && !part(setup, "another-finger").visible);
+        verify(!part(setup, "print").complete, "grey: one more touch is needed");
+        tryCompare(part(setup, "print"), "shown", 0);
+        compare(part(setup, "print").Accessible.name, "Not tested yet");
         setup.settings.fingerResult = "failure: not-recognised";
-        verify(!part(setup, "print").complete && part(setup, "test-again").visible);
+        verify(!part(setup, "print").complete && part(setup, "print").missed && part(setup, "test-again").visible);
         part(setup, "test-again").clicked();
         setup.settings.fingerResult = "recognised";
         verify(part(setup, "finger-said").text.indexOf("It works.") === 0 && !part(setup, "test-again").visible);
+        verify(part(setup, "print").complete, "green: the finger works");
+        tryCompare(part(setup, "print"), "shown", 1);
         part(setup, "another-finger").clicked();
         verify(part(setup, "finger-form").visible && !part(setup, "finger-pin").visible);
         compare(part(setup, "finger-said").text, "");
@@ -347,8 +353,22 @@ TestCase {
         var setup = show({ pinJson: '{"set":true}' }, "done");
         verify(part(setup, "no-face").visible);
         verify(part(setup, "no-face").text.indexOf("Howdy") > 0);
-        verify(part(setup, "no-face").text.indexOf("sudo linuxhello-face install") > 0);
+        verify(part(setup, "no-face").text.indexOf("the line below") > 0);
         verify(part(setup, "no-face").text.indexOf("appears in this window") > 0);
+    }
+
+    function test_the_wizard_lets_the_person_copy_the_command_that_installs_howdy() {
+        var setup = show({ pinJson: '{"set":true}' }, "done");
+        var command = part(setup, "face-command");
+        verify(command.visible);
+        verify(command.readOnly);
+        compare(command.text, "sudo linuxhello-face install");
+        part(setup, "copy-face-command").clicked();
+        compare(command.selectedText, command.text);
+        paste.text = ""; paste.paste();
+        compare(paste.text, "sudo linuxhello-face install");
+        setup.settings.faceJson = '{"has":false}';
+        verify(!command.visible, "the face can be used");
     }
 
     function test_the_face_step_appears_by_itself_once_howdy_is_there() {
