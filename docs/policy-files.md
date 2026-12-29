@@ -50,7 +50,7 @@ sudo install -o root -g root -m 644 my-rules.toml /etc/linuxhello/policy.d/50-my
 sudo mv /etc/linuxhello/policy.d/50-my-rules.new /etc/linuxhello/policy.d/50-my-rules.toml
 ```
 
-The files, the directory and `/etc/linuxhello` must belong to root, and nobody else may be able to write to them. Linux Hello does not trust them otherwise, and again takes only the PIN. The new rules hold from the next sign-in on, without a restart. Rules about how a PIN must look count when somebody sets or changes a PIN; a PIN that is already set keeps working.
+The files, the directory and `/etc/linuxhello` must belong to root, and nobody else may be able to write to them. Linux Hello does not trust them otherwise, and again takes only the PIN. The new rules hold from the next sign-in on, without a restart. Rules about how a PIN must look count when somebody sets or changes a PIN; a PIN that is already set keeps working. Two rules are read only when Linux Hello starts: `lockout_attempts` and `lockout_minutes`, which say when wrong PINs lock the PIN and for how long. After changing one of them, run `sudo systemctl restart linuxhello-agent` or restart the computer.
 
 To see that Linux Hello accepts the files where they are now, run `sudo linuxhello-ctl doctor`. To undo the rules, delete the file.
 
