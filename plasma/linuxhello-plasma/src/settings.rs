@@ -800,6 +800,8 @@ async fn act(
         let timeout = async {
             let window = match pins {
                 Pins::Window => WINDOW_WAIT,
+                // A first PIN waits for the account password, which polkit asks for in a window of its own.
+                _ if member == "SetPin" => WINDOW_WAIT,
                 _ => Duration::ZERO,
             };
             async_io::Timer::after(OUTCOME_WAIT + window).await;

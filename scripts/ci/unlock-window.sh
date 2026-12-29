@@ -89,6 +89,8 @@ if [[ ! -f /etc/pam.d/kde ]]; then
     | sudo tee /etc/pam.d/kde >/dev/null
 fi
 bash scripts/prototype/install.sh --no-build --lock-screen --console || exit 2
+# Nobody is at a screen here to type the account password for a first PIN (P-104).
+bash scripts/ci/allow-first-pin.sh
 
 id "$user" >/dev/null 2>&1 || sudo useradd --create-home --shell /bin/bash "$user"
 uid=$(id -u "$user")

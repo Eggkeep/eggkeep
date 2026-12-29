@@ -63,7 +63,7 @@ ColumnLayout {
             Feedback {
                 objectName: "pin-feedback"
                 result: section.settings.pinResult
-                text: Pin.resultText(section.settings.pinResult)
+                text: Pin.resultText(section.settings.pinResult, section.hasPin !== true)
                 urgent: true
                 onAcknowledged: (section.hasPin ? current : newPin).forceActiveFocus()
             }

@@ -307,6 +307,8 @@ pub struct PinStart {
     pub rules: PinRules,
     /// Whether the policy asks for a hardware TPM before a first PIN is set.
     pub hardware_tpm: bool,
+    /// Where to note that the Agent waits for the subject's account password while polkit asks for it.
+    pub waits: PasswordWaits,
     /// Set when the prompt closes; the job stops at once.
     pub stop: Cancel,
     /// Which job this is: its reports reach the prompt only while this is the prompt's current
@@ -1157,6 +1159,7 @@ impl Api {
             subject,
             rules,
             hardware_tpm,
+            waits: self.password_waits.clone(),
             stop,
             generation,
         })

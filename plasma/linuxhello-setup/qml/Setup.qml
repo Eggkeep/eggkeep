@@ -329,7 +329,7 @@ Rectangle {
                 Secret { id: newPin; objectName: "new-pin"; visible: !setup.hasPin; placeholderText: "PIN"; onAccepted: again.forceActiveFocus() }
                 Todo { visible: !setup.hasPin; number: 2; words: "Type it again, so that a slip does not lock you out." }
                 Secret { id: again; objectName: "again"; visible: !setup.hasPin; placeholderText: "The same PIN again"; onAccepted: setup.savePin() }
-                Todo { visible: !setup.hasPin; number: 3; words: "Press Set PIN." }
+                Todo { visible: !setup.hasPin; number: 3; words: "Press Set PIN and type your account password in the window that opens. It shows that it is you." }
                 Push {
                     objectName: "set-pin"; text: "Set PIN"; main: true; visible: !setup.hasPin
                     enabled: !setup.busy && newPin.text !== "" && again.text !== "" && setup.pinProblem === ""
@@ -339,7 +339,7 @@ Rectangle {
                     objectName: "pin-said"
                     font.bold: true
                     color: setup.pinProblem === "" && Pin.waiting(setup.settings.pinResult) ? setup.colours.wait : setup.colours.text
-                    text: setup.pinProblem !== "" ? setup.pinProblem : setup.hasPin === true && setup.settings.pinResult === "success" ? "" : Pin.resultText(setup.settings.pinResult)
+                    text: setup.pinProblem !== "" ? setup.pinProblem : setup.hasPin === true && setup.settings.pinResult === "success" ? "" : Pin.resultText(setup.settings.pinResult, setup.hasPin !== true)
                 }
             }
 

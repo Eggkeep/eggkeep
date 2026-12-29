@@ -61,6 +61,8 @@ sudo install -m644 "$sec/apparmor/linuxhello-agent" /etc/apparmor.d/linuxhello-a
 sudo install -m644 "$sec/apparmor/linuxhello-tpm-provider" /etc/apparmor.d/linuxhello-tpm-provider
 sudo install -D -m644 "$sec/polkit/50-linuxhello-agent.rules" /etc/polkit-1/rules.d/50-linuxhello-agent.rules
 sudo install -D -m644 "$sec/polkit/io.github.LinuxHello.policy" /usr/share/polkit-1/actions/io.github.LinuxHello.policy
+# Nobody is at a screen here to type the account password for a first PIN (P-104).
+bash scripts/ci/allow-first-pin.sh
 sudo systemctl restart polkit; sleep 1
 sudo install -m644 "$sec/systemd/linuxhello-agent.service" /usr/lib/systemd/system/linuxhello-agent.service
 sudo install -m644 "$sec/systemd/linuxhello-tpm-provider.service" /usr/lib/systemd/system/linuxhello-tpm-provider.service

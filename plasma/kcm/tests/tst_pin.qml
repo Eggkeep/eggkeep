@@ -43,6 +43,11 @@ TestCase {
         verify(Pin.resultText("failure: software-tpm").indexOf("only software") > 0);
         compare(Pin.resultText("success"), "Done. Your PIN is saved.");
         compare(Pin.resultText(""), "");
+        // A first PIN: the computer asks for the account password (R-34).
+        verify(Pin.resultText("running", true).indexOf("Type your account password in the window that opens.") === 0);
+        verify(Pin.resultText("running", false).indexOf("password") < 0);
+        compare(Pin.resultText("failure: not-recognised", true), "The account password was not right. No PIN was set.");
+        compare(Pin.resultText("cancelled: ", true), "No PIN was set.");
     }
 
     function test_the_words_for_the_end_of_a_lock_never_say_it_worked_when_it_did_not() {
