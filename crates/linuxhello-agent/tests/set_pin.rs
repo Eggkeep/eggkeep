@@ -767,6 +767,22 @@ fn a_password_that_is_too_long_or_not_text_is_refused() {
     });
 }
 
+/// The Agent gives up its wait for a PIN before it says how a change ended, so that whoever hears the end can start the
+/// next change on the same prompt at once.
+#[test]
+fn the_next_change_can_start_as_soon_as_the_last_one_has_ended() {
+    run(async {
+        let world = world().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        world.memory.set(my_uid(), PIN).unwrap();
+        for _ in 0..20 {
+            let refused = set_up_file(&client, &world, &[PIN, &[0xff]]).await;
+            assert_eq!(refused, ["failure", ""]);
+        }
+    });
+}
+
 /// P-31 for the file's password: a monitor sees every message on the bus, and no secret in any.
 #[test]
 fn the_file_password_is_never_a_dbus_message_body() {
