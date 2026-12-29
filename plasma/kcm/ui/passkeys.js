@@ -2,6 +2,7 @@
 // accounts after it, and what a person reads before they delete a passkey. The names come from websites,
 // so the section shows them as plain text and never as markup.
 .pragma library
+.import "pinwindow.js" as PinWindow
 
 // A passkey can exist that the computer has no record of.
 var unlisted = "There may be others: a website that does not ask for its passkey to be remembered is not listed.";
@@ -76,13 +77,12 @@ function warning() {
 // The words for passkeysResult.
 function resultText(result) {
     if (result === "" || result === "open") return "";
-    if (result === "opening") return "Checking your PIN…";
+    if (result === "opening") return PinWindow.askingText();
     if (result === "deleting") return "Deleting…";
     if (result === "deleted") return "The passkey is deleted.";
-    if (result === "closed") return "Your passkeys are hidden again. Type your PIN to see them.";
-    if (result.indexOf("failure: not-recognised") === 0) return "The PIN is not right.";
-    if (result.indexOf("locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
-    if (result === "failure: timeout" || result === "NoAnswer") return "No PIN arrived in time.";
+    if (result === "closed") return "Your passkeys are hidden again. Press Show my passkeys to see them.";
+    if (result.indexOf("cancelled") === 0) return "Your passkeys stay hidden.";
+    if (result === "NoAnswer" || result === "LimitReached" || result.indexOf("locked") === 0 || result.indexOf("failure") === 0) return PinWindow.endedText(result);
     if (result === "Damaged") return "The list of passkeys on this computer is damaged. Starting over, under PIN, deletes it.";
     if (result === "InvalidArgument") return "That passkey was deleted already.";
     return "Linux Hello could not do that (" + result + ").";
