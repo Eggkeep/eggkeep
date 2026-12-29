@@ -18,6 +18,9 @@
 //!
 //! C4 component: `tpmKeys` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
+use std::cell::RefCell;
+
+use tss_esapi::attributes::SessionAttributesBuilder;
 use tss_esapi::constants::tss::{TPM2_RH_NULL, TPM2_ST_HASHCHECK};
 use tss_esapi::constants::SessionType;
 use tss_esapi::handles::{KeyHandle, NvIndexHandle};
@@ -48,6 +51,9 @@ pub(super) struct OpenRoot<'a> {
     pub(super) session: AuthSession,
     /// What opens R.
     how: RootAuth<'a>,
+    /// Approvals of the Agent's key for one use of R each, got before the operation
+    /// ([`Tpm::with_approvals`]). Empty with the PIN.
+    approvals: RefCell<Vec<PolicySession>>,
 }
 
 /// How each command that uses the root key R is authorised.
@@ -134,7 +140,8 @@ impl Tpm {
         rp_id_hash: &[u8; 32],
     ) -> Result<Option<Credential>, TpmError> {
         let kept = site_key.map(site_key_parts).transpose()?;
-        self.by_match(root, unlock, agent, agent_auth, |tpm, root| {
+        // R loads the site key and makes the passkey key; a first one makes the site key too.
+        self.by_match(root, unlock, agent, agent_auth, 2, |tpm, root| {
             tpm.make_credential_under(root, kept, rp_id_hash)
         })
     }
@@ -195,7 +202,8 @@ impl Tpm {
     ) -> Result<Option<[u8; 64]>, TpmError> {
         let site = site_key_parts(site_key)?;
         let credential = credential_parts(key)?;
-        self.by_match(root, unlock, agent, agent_auth, |tpm, root| {
+        // R loads the site key and the passkey key.
+        self.by_match(root, unlock, agent, agent_auth, 2, |tpm, root| {
             tpm.sign_under(root, site, credential, rp_id_hash, digest)
         })
     }
@@ -420,7 +428,13 @@ impl Tpm {
         operation: impl FnOnce(&mut Self, &OpenRoot<'_>) -> Result<T, Step>,
     ) -> Result<T, Step> {
         let session = self.encrypted_session(key)?;
-        let done = operation(self, &OpenRoot { key, session, how });
+        let root = OpenRoot {
+            key,
+            session,
+            how,
+            approvals: RefCell::default(),
+        };
+        let done = operation(self, &root);
         self.end(session);
         done
     }
@@ -447,7 +461,12 @@ impl Tpm {
                 agent,
                 agent_auth,
             } => {
-                let policy = self.match_session(root.session, *index, agent.clone(), agent_auth)?;
+                // The next approval got beforehand, or one more when the operation needs it.
+                let ready = root.approvals.borrow_mut().pop();
+                let policy = match ready {
+                    Some(policy) => policy,
+                    None => self.match_session(root.session, *index, agent.clone(), agent_auth)?,
+                };
                 // The policy's steps change what the session encrypts.
                 if let Err(error) = self.encrypt(root.session, true, true) {
                     self.end(policy.into());
@@ -457,7 +476,10 @@ impl Tpm {
                     (Some(policy.into()), Some(root.session), None),
                     command,
                 );
-                self.end(policy.into());
+                // The TPM ended the session with the command it approved; a refused one leaves it.
+                if done.is_err() {
+                    self.end(policy.into());
+                }
                 done.map_err(|error| Step::Tpm(classify(error)))
             }
         }
@@ -479,23 +501,34 @@ impl Tpm {
         agent_auth: &[u8; AUTH_BYTES],
     ) -> Result<PolicySession, TpmError> {
         let a = self.load_under_primary(public, private)?;
-        let policy = match self.policy_session(SessionType::Policy) {
-            Ok(policy) => policy,
-            Err(error) => {
-                let _ = self.context.flush_context(a.into());
-                return Err(error);
-            }
-        };
+        let approval = self.approval(salted, index, a, agent_auth);
+        let _ = self.context.flush_context(a.into());
+        approval
+    }
+
+    /// [`Tpm::match_session`] with A loaded at `a`. The TPM ends the session with the first command
+    /// it approves (`continueSession` off).
+    fn approval(
+        &mut self,
+        salted: AuthSession,
+        index: NvIndexHandle,
+        a: KeyHandle,
+        agent_auth: &[u8; AUTH_BYTES],
+    ) -> Result<PolicySession, TpmError> {
+        let policy = self.policy_session(SessionType::Policy)?;
+        let (once, mask) = SessionAttributesBuilder::new()
+            .with_continue_session(false)
+            .build();
         let steps = self
             .context
-            .tr_sess_get_nonce_tpm(policy.into())
+            .tr_sess_set_attributes(policy.into(), once, mask)
+            .and_then(|()| self.context.tr_sess_get_nonce_tpm(policy.into()))
             .map_err(classify)
             .and_then(|nonce| {
                 let signature = self.sign_policy_in(salted, a, agent_auth, &nonce)?;
                 self.window_step(policy, index)?;
                 self.policy_signed_in(salted, policy, a, nonce, signature)
             });
-        let _ = self.context.flush_context(a.into());
         match steps {
             Ok(()) => Ok(policy),
             Err(error) => {
@@ -508,12 +541,16 @@ impl Tpm {
     /// Runs `operation` under the root key of `root`, opened through the match branch of `unlock`
     /// with A from `agent`: `Ok(None)`, with nothing sent to open R, when the window is closed.
     /// A refusal is an error, never `None`: `None` says only that the window is closed.
+    ///
+    /// `uses` is how often the operation uses R, at most two, for a TPM with room for three sessions: that many approvals are got before it
+    /// starts ([`Tpm::with_approvals`]). A use beyond them gets its own when it comes.
     pub(super) fn by_match<T>(
         &mut self,
         root: &Blobs,
         unlock: &Unlock,
         agent: &Blobs,
         agent_auth: &[u8; AUTH_BYTES],
+        uses: usize,
         operation: impl FnOnce(&mut Self, &OpenRoot<'_>) -> Result<T, Step>,
     ) -> Result<Option<T>, TpmError> {
         if unlock.match_branch.is_none() {
@@ -528,20 +565,20 @@ impl Tpm {
             return Ok(None);
         }
         let r = self.load_root(root, Some(unlock))?;
-        let outcome = match self.open_index(unlock.index) {
-            Ok(index) => {
-                let how = RootAuth::Match {
-                    index,
-                    agent: (agent_public, agent_private),
-                    agent_auth,
-                };
-                let done = self.under_root(r, how, operation);
-                self.close_index(index);
-                done
+        let index = match self.open_index(unlock.index) {
+            Ok(index) => index,
+            Err(error) => {
+                let _ = self.context.flush_context(r.into());
+                return Err(error);
             }
-            Err(error) => Err(Step::Tpm(error)),
         };
-        let _ = self.context.flush_context(r.into());
+        let how = RootAuth::Match {
+            index,
+            agent: (agent_public, agent_private),
+            agent_auth,
+        };
+        let outcome = self.with_approvals(r, how, uses, operation);
+        self.close_index(index);
         match outcome {
             Ok(done) => Ok(Some(done)),
             Err(Step::WrongAuth) => Err(TpmError::Failed(
@@ -549,6 +586,90 @@ impl Tpm {
             )),
             Err(Step::Tpm(error)) => Err(error),
         }
+    }
+
+    /// Runs `operation` with R opened through its match branch, as [`Tpm::under_root`], but gets
+    /// `uses` approvals of A first, while A is the only key loaded. Unloads R.
+    ///
+    /// Why in this order: the kernel saves and restores every loaded key around each command, which
+    /// takes a hardware TPM about 60 ms for each key (spike 0154), and an approval is five commands
+    /// (`a_sign_in_with_a_finger_keeps_few_keys_loaded`). R is needed to start the salted session,
+    /// then not until the operation, so the TPM saves it for that long.
+    ///
+    /// Each approval is still for one command: it is over the nonce of its own policy session, and the
+    /// TPM ends that session when it is used. The provider answers one request at a time, so
+    /// the window cannot be closed between an approval and its use.
+    fn with_approvals<T>(
+        &mut self,
+        r: KeyHandle,
+        how: RootAuth<'_>,
+        uses: usize,
+        operation: impl FnOnce(&mut Self, &OpenRoot<'_>) -> Result<T, Step>,
+    ) -> Result<T, Step> {
+        let started = self.encrypted_session(r).and_then(|session| {
+            match self.context.context_save(r.into()) {
+                Ok(saved) => Ok((session, saved)),
+                Err(error) => {
+                    self.end(session);
+                    Err(classify(error))
+                }
+            }
+        });
+        let _ = self.context.flush_context(r.into());
+        let (session, saved) = started?;
+        let mut approvals = Vec::new();
+        let done = self
+            .approve(session, &how, uses, &mut approvals)
+            .and_then(|()| self.context.context_load(saved).map_err(classify))
+            .map_err(Step::Tpm)
+            .and_then(|loaded| {
+                let root = OpenRoot {
+                    key: KeyHandle::from(loaded),
+                    session,
+                    how,
+                    approvals: RefCell::new(std::mem::take(&mut approvals)),
+                };
+                let done = operation(self, &root);
+                let _ = self.context.flush_context(root.key.into());
+                approvals = root.approvals.into_inner();
+                done
+            });
+        for unused in approvals {
+            self.end(unused.into());
+        }
+        self.end(session);
+        done
+    }
+
+    /// Adds `uses` approvals of A to `approvals`, with A loaded once for all of them.
+    fn approve(
+        &mut self,
+        salted: AuthSession,
+        how: &RootAuth<'_>,
+        uses: usize,
+        approvals: &mut Vec<PolicySession>,
+    ) -> Result<(), TpmError> {
+        let RootAuth::Match {
+            index,
+            agent: (public, private),
+            agent_auth,
+        } = how
+        else {
+            return Ok(());
+        };
+        let a = self.load_under_primary(public.clone(), private.clone())?;
+        let mut done = Ok(());
+        for _ in 0..uses {
+            match self.approval(salted, *index, a, agent_auth) {
+                Ok(policy) => approvals.push(policy),
+                Err(error) => {
+                    done = Err(error);
+                    break;
+                }
+            }
+        }
+        let _ = self.context.flush_context(a.into());
+        done
     }
 
     /// The keyed hash of `rp_id_hash` with the site key loaded at `site`, in the operation's

@@ -98,7 +98,7 @@ impl Tpm {
         sealed: &Blobs,
     ) -> Result<Option<Password>, TpmError> {
         let parts = sealed_parts(sealed)?;
-        self.by_match(root, unlock, agent, agent_auth, |tpm, root| {
+        self.by_match(root, unlock, agent, agent_auth, 1, |tpm, root| {
             tpm.unseal_under(root, parts)
         })
     }
