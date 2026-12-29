@@ -24,7 +24,7 @@ const COMMANDS: [Section; 3] = [
         "For your own account:",
         &[
             (
-                "status",
+                "status [--json]",
                 "say whether Linux Hello is running and what needs your attention",
             ),
             ("pin set", "set your first PIN"),
@@ -54,7 +54,7 @@ const COMMANDS: [Section; 3] = [
         "For the administrator, with sudo:",
         &[
             (
-                "doctor",
+                "doctor [--json]",
                 "check the whole installation and say how to fix what is wrong",
             ),
             (
@@ -62,7 +62,7 @@ const COMMANDS: [Section; 3] = [
                 "name the PINs and passkeys that a firmware update can take away",
             ),
             (
-                "status --user <name|uid>",
+                "status --user <name|uid> [--json]",
                 "say what needs attention for one account, also when Linux Hello is not running",
             ),
             (

@@ -18,13 +18,13 @@ fn no_arguments_help_and_its_flags_print_every_command() {
         let (code, out, err) = ask(words);
         assert_eq!((code, err.as_str()), (Some(0), ""), "{words:?}");
         for command in [
-            "status",
-            "status --user <name|uid>",
+            "status [--json]",
+            "status --user <name|uid> [--json]",
             "pin set",
             "pin change",
             "passkey-file",
             "notify [--stay]",
-            "doctor",
+            "doctor [--json]",
             "doctor --before-firmware-update",
             "policy effective [--json]",
             "policy effective --user <name|uid> [--json]",

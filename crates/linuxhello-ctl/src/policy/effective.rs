@@ -16,10 +16,8 @@ use linuxhello_agent::policy::{load, Setting, UserPolicyStore};
 use linuxhello_dbus::status;
 
 use crate::ask;
+use crate::json::{self, FORMAT};
 use crate::probe::Host;
-
-/// The number of the JSON format, its first field. A change that breaks a reader raises it.
-const FORMAT: u32 = 1;
 
 /// The usage line of this command.
 const USAGE: &str = "usage: linuxhello-ctl policy effective [--user <name|uid>] [--json]";
@@ -60,10 +58,7 @@ pub fn run(
     err: &mut dyn Write,
 ) -> u8 {
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let json = words.contains(&"--json");
-    if let Some(at) = words.iter().position(|word| *word == "--json") {
-        words.remove(at);
-    }
+    let json = json::asked_for(&mut words);
     let rules = match words.as_slice() {
         [] => own(host),
         ["--user", user] => match super::resolve_user(user, files.passwd) {
@@ -169,7 +164,7 @@ fn write_text(rules: &Rules, out: &mut dyn Write) -> std::io::Result<()> {
 /// allows no name that needs an escape.
 fn write_json(rules: &Rules, out: &mut dyn Write) -> std::io::Result<()> {
     let uid = rules.uid.map_or("null".to_string(), |uid| uid.to_string());
-    let reason = rules.reason.as_deref().map_or("null".to_string(), string);
+    let reason = json::string_or_null(rules.reason.as_deref());
     writeln!(out, "{{\n  \"format\": {FORMAT},\n  \"uid\": {uid},")?;
     writeln!(
         out,
@@ -182,33 +177,12 @@ fn write_json(rules: &Rules, out: &mut dyn Write) -> std::io::Result<()> {
             out,
             "{}\n    {{\"key\": {}, \"value\": {}, \"managed\": {}}}",
             if i == 0 { "" } else { "," },
-            string(&setting.path),
+            json::string(&setting.path),
             setting.value,
             setting.managed
         )?;
     }
     writeln!(out, "\n  ]\n}}")
-}
-
-/// `text` as a JSON string: the quote, the backslash and every character that [`super::printable`]
-/// calls unsafe on a terminal are escaped, and newline and tab too
-/// (`json_escapes_what_a_reason_can_hold`).
-fn string(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        let plain = c == ' ' || (super::printable(c.encode_utf8(&mut [0; 4])).chars().eq([c]));
-        if matches!(c, '"' | '\\') {
-            out.push('\\');
-            out.push(c);
-        } else if plain && !c.is_control() {
-            out.push(c);
-        } else {
-            // Every such character is below U+10000, so one escape holds it.
-            out.push_str(&format!("\\u{:04x}", u32::from(c)));
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]
@@ -423,16 +397,6 @@ mod tests {
         for words in [["--json", "--user", "1000"], ["--user", "1000", "--json"]] {
             assert_eq!(go(&Agent::default(), dir.path(), &words).0, 0);
         }
-    }
-
-    #[test]
-    fn json_escapes_what_a_reason_can_hold() {
-        assert_eq!(string("plain é ✓ 🙂"), "\"plain é ✓ 🙂\"");
-        assert_eq!(string("a\"b\\c"), r#""a\"b\\c""#);
-        assert_eq!(
-            string("\n\t\u{1b}\u{7f}\u{9b}\u{202e}"),
-            r#""\u000a\u0009\u001b\u007f\u009b\u202e""#
-        );
     }
 
     #[test]

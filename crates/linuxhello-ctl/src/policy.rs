@@ -201,7 +201,7 @@ fn read_layer(directory: &OwnedFd) -> io::Result<String> {
 /// and the characters that change the direction of text (U+202A to U+202E, U+2066 to U+2069, the
 /// marks U+200E, U+200F and U+061C). Newline and tab stay. The file is the user's text and `show`
 /// puts it on the administrator's terminal (R-27, #369).
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let unsafe_char = (c.is_control() && c != '\n' && c != '\t')

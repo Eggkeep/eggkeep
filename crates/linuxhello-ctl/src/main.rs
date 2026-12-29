@@ -8,6 +8,7 @@
 mod agent_client;
 mod ask;
 mod help;
+mod json;
 mod policy;
 mod probe;
 mod purge;
