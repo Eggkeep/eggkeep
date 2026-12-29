@@ -233,6 +233,8 @@ const HMAC: u32 = 0x155;
 const LOAD: u32 = 0x157;
 const SIGN: u32 = 0x15D;
 const CONTEXT_LOAD: u32 = 0x161;
+/// `TPM2_ContextSave`.
+const CONTEXT_SAVE: u32 = 0x162;
 const FLUSH_CONTEXT: u32 = 0x165;
 const START_AUTH_SESSION: u32 = 0x176;
 /// `TPM2_PolicyNV`.
@@ -315,16 +317,29 @@ impl Dialogue {
     fn commands(&self) -> Vec<Command> {
         let mut keys: HashMap<u32, Key> = HashMap::new();
         let mut sessions: HashMap<u32, Salt> = HashMap::new();
+        // Which key a saved context holds: `ContextLoad` sends what `ContextSave` answered.
+        let mut saved: HashMap<Vec<u8>, Key> = HashMap::new();
         let mut commands = Vec::new();
         for (command, answer) in self.log.lock().unwrap().iter() {
             let code = word(command, 6);
             let succeeded = word(answer, 6) == 0;
             let mut starts = None;
+            let keys_loaded = keys.len();
+            let mut brings_the_primary = code == CREATE_PRIMARY;
             // The first handle of a command is at byte 10, and so is the handle an answer returns.
             // A handle is used again once its key is gone, so what it names is followed here.
             match code {
-                CREATE_PRIMARY | CONTEXT_LOAD if succeeded => {
+                CREATE_PRIMARY if succeeded => {
                     keys.insert(word(answer, 10), Key::Primary);
+                }
+                CONTEXT_SAVE if succeeded => {
+                    let key = keys[&word(command, 10)];
+                    saved.insert(answer[10..].to_vec(), key);
+                }
+                CONTEXT_LOAD if succeeded => {
+                    let key = saved[&command[10..]];
+                    brings_the_primary = key == Key::Primary;
+                    keys.insert(word(answer, 10), key);
                 }
                 LOAD if succeeded => {
                     let under = keys.get(&word(command, 10)).copied();
@@ -355,8 +370,8 @@ impl Dialogue {
                 .any(|&at| keys.get(&word(command, at)) == Some(&Key::Primary));
             commands.push(Command {
                 code,
-                names_the_primary: names_the_primary
-                    || matches!(code, CREATE_PRIMARY | CONTEXT_LOAD),
+                keys_loaded,
+                names_the_primary: names_the_primary || brings_the_primary,
                 primary_is_loaded: keys.values().any(|key| *key == Key::Primary),
                 salted_to: starts,
                 encrypted_by: encrypting_session(command).and_then(|s| sessions.get(&s).copied()),
@@ -408,6 +423,8 @@ enum Salt {
 struct Command {
     /// Its code.
     code: u32,
+    /// How many keys are loaded when it comes, each of which the kernel moves out of the way and back.
+    keys_loaded: usize,
     /// Whether it makes, brings back or uses the storage primary.
     names_the_primary: bool,
     /// Whether the primary is loaded once it has run.
@@ -498,7 +515,47 @@ fn a_sign_in_sends_few_tpm_commands() {
 
 /// The most TPM commands of one sign-in with a finger or the face. Each use of the root key needs a
 /// signature by the Agent's key of its own (P-06), which is why there are more than with the PIN.
-const COMMANDS_PER_MATCH: usize = 40;
+const COMMANDS_PER_MATCH: usize = 37;
+
+/// The most keys loaded during those commands, added up. The kernel's resource manager takes a
+/// hardware TPM about 60 ms for each (spike 0154), so this counts for more than the commands.
+const KEYS_MOVED_PER_MATCH: usize = 32;
+
+#[test]
+fn a_sign_in_with_a_finger_keeps_few_keys_loaded() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let dialogue = Dialogue::default();
+    let mut tpm = linuxhello_tpm_provider::testing::open_when_ready(&dialogue.start(&soft));
+    let agent_auth = [9; AUTH_BYTES];
+    let agent = tpm.make_agent_key(&agent_auth).unwrap();
+    let (root, unlock) = tpm.enrol_with_unlock(&OLD, &agent, &agent_auth).unwrap();
+    let passkey = tpm
+        .make_credential(&root, Some(&unlock), &OLD, None, &WEBSITE)
+        .unwrap()
+        .unwrap();
+    // More often than the TPM has places for sessions (three here), so none may stay open.
+    for _ in 0..5 {
+        dialogue.clear();
+        let signed = tpm.sign_with_credential_by_match(
+            &root,
+            &unlock,
+            &agent,
+            &agent_auth,
+            &passkey.site_key,
+            &passkey.key,
+            &WEBSITE,
+            &[7; 32],
+        );
+        assert!(matches!(signed, Ok(Some(_))), "{signed:?}");
+    }
+    let commands = dialogue.commands();
+    let moved: usize = commands.iter().map(|command| command.keys_loaded).sum();
+    assert!(
+        moved <= KEYS_MOVED_PER_MATCH,
+        "{moved} in {} commands: {commands:?}",
+        commands.len()
+    );
+}
 
 #[test]
 fn a_sign_in_with_a_finger_opens_one_salted_session() {
