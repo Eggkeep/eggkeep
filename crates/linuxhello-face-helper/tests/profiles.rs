@@ -352,6 +352,8 @@ fn the_helper_profiles_deny_the_agents_state_the_bus_the_network_and_capabilitie
             "deny capability,",
             "deny ptrace,",
             "deny /etc/shadow* rwklx,",
+            "deny /home/** rwklx,",
+            "deny /root/** rwklx,",
         ] {
             assert!(
                 rules.contains(&rule.to_string()),
