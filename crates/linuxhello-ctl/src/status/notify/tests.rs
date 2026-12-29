@@ -1,11 +1,19 @@
 //! Tests of what `notify` shows, with a scripted Agent and a notifier that records.
 
+use std::cell::Cell;
 use std::path::Path;
 
 use super::*;
 
 /// A machine whose Agent answers `reply`.
-struct Scripted(Option<Vec<Reported>>);
+struct Scripted(Option<Vec<Reported>>, Cell<u32>);
+
+impl Scripted {
+    /// One whose Agent answers `reply` and was told nothing yet.
+    fn new(reply: Option<Vec<Reported>>) -> Self {
+        Self(reply, Cell::new(0))
+    }
+}
 
 impl Host for Scripted {
     fn agent_status(&self) -> Option<Vec<Reported>> {
@@ -24,6 +32,12 @@ impl Host for Scripted {
             "notify reads no other file"
         );
         Some(String::new())
+    }
+    fn now(&self) -> u64 {
+        10_000
+    }
+    fn wrong_pins_told(&self) {
+        self.1.set(self.1.get() + 1);
     }
 }
 
@@ -51,7 +65,7 @@ fn reported(code: &str, severity: &str, sentence: &str) -> Reported {
 
 #[test]
 fn a_pin_that_expires_soon_gives_one_notification() {
-    let host = Scripted(Some(vec![reported(
+    let host = Scripted::new(Some(vec![reported(
         "pin-expires-soon: 5",
         "warning",
         "Your PIN expires in 5 days. Change it with linuxhello-ctl pin change.",
@@ -199,14 +213,14 @@ fn a_pause_code_without_its_number_is_not_notified() {
 #[test]
 fn nothing_is_shown_without_an_answer_or_without_conditions() {
     let mut shown = Shown::default();
-    assert_eq!(run(&Scripted(None), &mut shown), 1);
-    assert_eq!(run(&Scripted(Some(vec![])), &mut shown), 0);
+    assert_eq!(run(&Scripted::new(None), &mut shown), 1);
+    assert_eq!(run(&Scripted::new(Some(vec![])), &mut shown), 0);
     assert!(shown.notes.is_empty());
 }
 
 #[test]
 fn a_notification_the_service_refuses_is_a_failure() {
-    let host = Scripted(Some(vec![reported("pin-expired", "warning", "x")]));
+    let host = Scripted::new(Some(vec![reported("pin-expired", "warning", "x")]));
     let mut shown = Shown {
         refuse: true,
         ..Shown::default()
@@ -216,7 +230,7 @@ fn a_notification_the_service_refuses_is_a_failure() {
 
 /// What `told` shows at an unlock at which the Agent reports `codes`; `refuse` as in [`Shown`].
 fn at_an_unlock(told: &mut Told, codes: &[&str], refuse: bool) -> Vec<String> {
-    let host = Scripted(Some(
+    let host = Scripted::new(Some(
         codes.iter().map(|c| reported(c, "warning", "x")).collect(),
     ));
     let mut shown = Shown {
@@ -281,7 +295,7 @@ fn a_warning_the_desktop_did_not_take_is_said_at_the_next_unlock() {
     let mut told = Told::default();
     at_an_unlock(&mut told, &["pin-paused: 45"], true);
     // An Agent that does not answer changes nothing either.
-    told.after_an_unlock(&Scripted(None), &mut Shown::default());
+    told.after_an_unlock(&Scripted::new(None), &mut Shown::default());
     assert_eq!(
         at_an_unlock(&mut told, &["pin-paused: 44"], false),
         [TOO_MANY]
@@ -464,4 +478,51 @@ fn the_screens_unlock_is_heard_and_its_lock_is_not() {
         !block_on(unlocks.next()),
         "the end of the bus ends the wait"
     );
+}
+
+#[test]
+fn wrong_pins_are_said_once() {
+    let untold = || reported("wrong-pins: 8,4000,8800", "warning", "x");
+    let host = Scripted::new(Some(vec![untold()]));
+    let mut shown = Shown::default();
+    assert_eq!(run(&host, &mut shown), 0);
+    assert_eq!(shown.notes.len(), 1, "{:?}", shown.notes);
+    let note = &shown.notes[0];
+    assert_eq!(note.summary, "Somebody typed wrong PINs");
+    assert_eq!(
+        note.body,
+        "8 wrong PINs were typed for your account, the last one 20 minutes ago. Was that not you? If somebody may have seen your PIN, choose a new one. Linux Hello in the system settings shows when."
+    );
+    assert_eq!(host.1.get(), 1, "the Agent hears that it was told");
+    // Told already: the Agent says so with the severity, and nothing is shown, also at an unlock.
+    let told = Scripted::new(Some(vec![reported("wrong-pins: 8,4000,8800", "info", "x")]));
+    let mut nothing = Shown::default();
+    assert_eq!(run(&told, &mut nothing), 0);
+    Told::default().after_an_unlock(&told, &mut nothing);
+    assert!(nothing.notes.is_empty() && told.1.get() == 0);
+    // At an unlock it is news too. A desktop that does not take it leaves it for the next time.
+    let mut refusing = Shown {
+        refuse: true,
+        ..Shown::default()
+    };
+    let host = Scripted::new(Some(vec![untold()]));
+    Told::default().after_an_unlock(&host, &mut refusing);
+    assert_eq!((refusing.notes.len(), host.1.get()), (1, 0));
+    Told::default().after_an_unlock(&host, &mut Shown::default());
+    assert_eq!(host.1.get(), 1);
+}
+
+#[test]
+fn the_last_wrong_pin_is_said_in_minutes_hours_or_days() {
+    for (seconds, said) in [
+        (0, "less than a minute ago"),
+        (59, "less than a minute ago"),
+        (60, "1 minute ago"),
+        (7199, "119 minutes ago"),
+        (7200, "2 hours ago"),
+        (172_799, "47 hours ago"),
+        (172_800, "2 days ago"),
+    ] {
+        assert_eq!(ago_in_words(seconds), said);
+    }
 }

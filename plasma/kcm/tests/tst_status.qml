@@ -8,7 +8,7 @@ TestCase {
 
     function test_each_known_code_has_words_of_its_own() {
         var codes = ["tpm-cleared", "policy-pin-only", "context-unsatisfiable:login", "pin-lock-damaged",
-                     "pin-locked:600", "tpm-dictionary-limit-low", "pin-expires-soon:5", "pin-expired", "pin-paused: 120", "pin-pause-near: 3"];
+                     "pin-locked:600", "tpm-dictionary-limit-low", "pin-expires-soon:5", "pin-expired", "pin-paused: 120", "pin-pause-near: 3", "wrong-pins: 8,1766700000,1766700900"];
         codes.forEach(function (code) {
             var rows = Status.rows(JSON.stringify([[code, "warning", "Run linuxhello-ctl doctor."]]));
             compare(rows.length, 1, code);
@@ -39,6 +39,16 @@ TestCase {
         compare(Status.pinState(facts({ codes: ["pin-pause-near"] })).mood, "good");
         // The person's own lock says more: how long, and that the account password ends it.
         verify(Status.pinState(facts({ locked: "Your PIN is locked for 3 minutes.", codes: ["pin-locked", "pin-paused"] })).headline.indexOf("3 minutes") > 0);
+    }
+
+    function test_wrong_pins_are_shown_with_their_times() {
+        var row = Status.rows('[["wrong-pins: 8,1766700000,1766703600","info",""]]')[0];
+        verify(row.seen);
+        verify(row.text.indexOf("Somebody typed 8 wrong PINs for your account, between ") === 0, row.text);
+        for (var seconds of [1766700000, 1766703600]) verify(row.text.indexOf(new Date(seconds * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) > 0, row.text);
+        verify(Status.rows('[["wrong-pins: 3,1766700000,1766700000","warning",""]]')[0].text.indexOf(", on ") > 0);
+        verify(Status.rows('[["wrong-pins: odd","warning",""]]')[0].text.indexOf("NaN") < 0);
+        verify(!Status.rows('[["pin-expired","warning",""]]')[0].seen);
     }
 
     function test_an_unknown_code_is_shown_as_a_generic_warning() {

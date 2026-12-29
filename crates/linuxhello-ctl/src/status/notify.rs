@@ -14,10 +14,13 @@
 //! One about a paused PIN also names the button that ends the pause, if this person may still use it and the
 //! settings pages are installed (#871); a file that they bring along, the only file it reads, says so.
 //!
+//! That somebody typed wrong PINs for this person (`wrong-pins`, #792) is said once, after the sign-in or an unlock;
+//! the Agent then hears that it was told (`WrongPinsTold`).
+//!
 //! With `--stay`, as the autostart entry starts it, it then stays open and asks the Agent again each
 //! time the screen is unlocked, because that is when a person comes back to a computer at which somebody
-//! may have typed wrong PINs (#850). Then it says only that every PIN is paused or soon will be, and
-//! each of the two once. It hears of the unlock from the desktop (`ActiveChanged` of
+//! may have typed wrong PINs (#850). Then it says only that every PIN is paused or soon will be, each of
+//! the two once, and that somebody typed wrong PINs. It hears of the unlock from the desktop (`ActiveChanged` of
 //! `org.freedesktop.ScreenSaver` on the session bus), asks nothing in between, and ends with the
 //! session bus.
 
@@ -28,7 +31,7 @@ use std::time::Duration;
 use futures_lite::StreamExt;
 use linuxhello_dbus::status::{
     days_of_pin_expires_soon, minutes_of_pin_paused, split_code, tries_of_pin_pause_near,
-    PIN_EXPIRED, PIN_EXPIRES_SOON, PIN_PAUSED, PIN_PAUSED_WAY_OUT, PIN_PAUSE_NEAR,
+    wrong_pins_of, PIN_EXPIRED, PIN_EXPIRES_SOON, PIN_PAUSED, PIN_PAUSED_WAY_OUT, PIN_PAUSE_NEAR,
 };
 use zbus::message::Type;
 use zbus::{Connection, MatchRule, MessageStream, Variant};
@@ -175,6 +178,55 @@ pub fn notes_for(conditions: &[Reported], pages: bool) -> Vec<Note> {
     notes
 }
 
+/// How long ago `seconds` is, in words, rounded down (`the_last_wrong_pin_is_said_in_minutes_hours_or_days`).
+/// A time of day would need the person's time zone, and a date when it was yesterday.
+fn ago_in_words(seconds: u64) -> String {
+    let (number, unit) = match seconds {
+        0..=59 => return "less than a minute ago".to_string(),
+        60..=7199 => (seconds / 60, "minute"),
+        7200..=172_799 => (seconds / 3600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    format!("{number} {unit}{} ago", if number == 1 { "" } else { "s" })
+}
+
+/// The notification about wrong PINs that nobody told the person about yet, at time `now`. The Agent marks what
+/// it has not heard to be told as a warning.
+fn wrong_pins_note(conditions: &[Reported], now: u64, pages: bool) -> Option<Note> {
+    let (number, _, last) = conditions
+        .iter()
+        .filter(|condition| condition.severity == "warning")
+        .find_map(|condition| wrong_pins_of(&condition.code))?;
+    let ago = ago_in_words(now.saturating_sub(last));
+    let where_to_look = if pages {
+        " Linux Hello in the system settings shows when."
+    } else {
+        ""
+    };
+    Some(Note {
+        summary: "Somebody typed wrong PINs".to_string(),
+        body: format!(
+            "{number} wrong PINs were typed for your account, the last one {ago}. Was that not you? If somebody may have seen your PIN, choose a new one.{where_to_look}"
+        ),
+        urgent: false,
+        answer: None,
+    })
+}
+
+/// Shows [`wrong_pins_note`], if there is one, and tells the Agent that it was shown. `false` when the desktop did
+/// not take it: the Agent then hears nothing, and the next sign-in or unlock tries again
+/// (`wrong_pins_are_said_once`).
+fn tell_wrong_pins(conditions: &[Reported], host: &dyn Host, notifier: &mut dyn Notifier) -> bool {
+    let Some(note) = wrong_pins_note(conditions, host.now(), has_settings_pages(host)) else {
+        return true;
+    };
+    let shown = notifier.show(&note);
+    if shown {
+        host.wrong_pins_told();
+    }
+    shown
+}
+
 /// How far wrong PINs have used up the TPM's tries, as the Agent's conditions say it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Used {
@@ -217,6 +269,7 @@ impl Told {
         let Some(conditions) = ask::get_status(host) else {
             return;
         };
+        tell_wrong_pins(&conditions, host, notifier);
         let (now, worst) = Used::worst(&conditions);
         if now > self.0 {
             let shown = worst
@@ -237,7 +290,7 @@ pub fn stay(host: &dyn Host, notifier: &mut SessionNotifier) -> u8 {
     // Listens first, so that no unlock during the first question is missed.
     let unlocks = futures_lite::future::block_on(notifier.unlocks());
     let conditions = ask::get_status(host);
-    let code = show_all(conditions.as_deref(), has_settings_pages(host), notifier);
+    let code = show_all(conditions.as_deref(), host, notifier);
     let Ok(mut unlocks) = unlocks else {
         return 1;
     };
@@ -279,20 +332,23 @@ impl Unlocks {
 /// the Agent did not answer or the service refused a notification.
 pub fn run(host: &dyn Host, notifier: &mut dyn Notifier) -> u8 {
     let conditions = ask::get_status(host);
-    show_all(conditions.as_deref(), has_settings_pages(host), notifier)
+    show_all(conditions.as_deref(), host, notifier)
 }
 
 /// Shows what to act on of `conditions`, the Agent's answer, through `notifier`; returns what [`run`]
-/// returns. `pages` is as in [`notes_for`].
-fn show_all(conditions: Option<&[Reported]>, pages: bool, notifier: &mut dyn Notifier) -> u8 {
+/// returns.
+fn show_all(conditions: Option<&[Reported]>, host: &dyn Host, notifier: &mut dyn Notifier) -> u8 {
     let Some(conditions) = conditions else {
         return 1;
     };
     let mut code = 0;
-    for note in notes_for(conditions, pages) {
+    for note in notes_for(conditions, has_settings_pages(host)) {
         if !notifier.show(&note) {
             code = 1;
         }
+    }
+    if !tell_wrong_pins(conditions, host, notifier) {
+        code = 1;
     }
     code
 }
