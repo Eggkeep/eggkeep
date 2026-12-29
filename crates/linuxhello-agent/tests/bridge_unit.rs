@@ -132,6 +132,7 @@ fn the_bridge_opens_no_other_file_of_the_person() {
         "deny network inet",
         "deny network inet6",
         "deny @{PROC}/*/mem rw",
+        "deny /root/** rwklx",
         "deny /dev/tpm* rwklx",
         "deny /var/lib/linuxhello/** rwklx",
         "deny /run/linuxhello/** rwklx",

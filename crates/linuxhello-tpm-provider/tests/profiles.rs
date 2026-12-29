@@ -183,7 +183,8 @@ fn the_profile_has_no_bus_no_capability_no_tracing_and_no_state_of_the_agent() {
     assert!(rules.contains(&"deny capability,".to_string()));
     assert!(!rules.iter().any(|r| r.starts_with("capability")));
     assert!(rules.contains(&"deny ptrace,".to_string()));
-    assert!(rules.iter().any(|r| r.starts_with("deny /home/**")));
+    assert!(rules.contains(&"deny /home/** rwklx,".to_string()));
+    assert!(rules.contains(&"deny /root/** rwklx,".to_string()));
     assert!(rules
         .iter()
         .any(|r| r.starts_with("deny /var/lib/linuxhello/**")));
