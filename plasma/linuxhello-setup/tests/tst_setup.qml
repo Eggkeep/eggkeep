@@ -233,11 +233,16 @@ TestCase {
         tryCompare(setup.settings, "fingerResult", "testing");
         compare(part(setup, "finger-said").text, "Now try it out: touch the sensor once more with this finger.");
         verify(part(setup, "skip-test").visible && !part(setup, "another-finger").visible);
+        verify(!part(setup, "print").complete, "grey: one more touch is needed");
+        tryCompare(part(setup, "print"), "shown", 0);
+        compare(part(setup, "print").Accessible.name, "Not tested yet");
         setup.settings.fingerResult = "failure: not-recognised";
-        verify(!part(setup, "print").complete && part(setup, "test-again").visible);
+        verify(!part(setup, "print").complete && part(setup, "print").missed && part(setup, "test-again").visible);
         part(setup, "test-again").clicked();
         setup.settings.fingerResult = "recognised";
         verify(part(setup, "finger-said").text.indexOf("It works.") === 0 && !part(setup, "test-again").visible);
+        verify(part(setup, "print").complete, "green: the finger works");
+        tryCompare(part(setup, "print"), "shown", 1);
         part(setup, "another-finger").clicked();
         verify(part(setup, "finger-form").visible && !part(setup, "finger-pin").visible);
         compare(part(setup, "finger-said").text, "");

@@ -392,8 +392,9 @@ Rectangle {
                     faint: setup.colours.line
                     bright: setup.colours.accent
                     share: Fingers.share(setup.settings.fingerProgress)
-                    missed: setup.fingerResult === "recording" && Fingers.missed(setup.settings.fingerProgress)
-                    complete: setup.fingerResult !== "recording" && setup.fingerResult !== "failure: not-recognised"
+                    missed: setup.testing ? setup.fingerResult === "failure: not-recognised" : setup.fingerResult === "recording" && Fingers.missed(setup.settings.fingerProgress)
+                    tested: setup.testing
+                    complete: setup.testing ? setup.fingerResult === "recognised" : setup.fingerResult !== "recording"
                 }
                 Words {
                     objectName: "finger-said"

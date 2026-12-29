@@ -76,12 +76,18 @@ ColumnLayout {
     property bool testing: false
     property bool fresh: false // it is about the finger that was recorded just now
     function test() { testing = true; settings.testFinger(); }
+    // The person has added or tested what they wanted: back to the list of fingers, and the PIN counts for no further change.
+    function finish() {
+        another = true;
+        if (settings.roundOpen) settings.finishRound();
+    }
     readonly property string result: settings.fingerResult
     onResultChanged: {
         if (result === "recorded" && !testing) Qt.callLater(test);
         else if (result === "round-closed") { late = true; asked = last; }
     }
-    RoundBar { objectName: "round"; Layout.fillWidth: true; settings: section.settings; busy: section.busy }
+    // While the print is shown, its own Done stands next to what the person looks at.
+    RoundBar { objectName: "round"; Layout.fillWidth: true; visible: section.settings.roundOpen && !section.showsPrint; settings: section.settings; busy: section.busy }
     AskPin {
         objectName: "ask-pin"
         needsPin: !section.settings.roundOpen
@@ -136,9 +142,11 @@ ColumnLayout {
         visible: section.showsPrint
         spacing: Kirigami.Units.largeSpacing
         FingerPrint {
+            objectName: "finger-print"
             share: Fingers.share(section.settings.fingerProgress)
-            missed: section.recording && Fingers.missed(section.settings.fingerProgress)
-            complete: !section.recording && section.result !== "failure: not-recognised"
+            missed: section.testing ? section.result === "failure: not-recognised" : section.recording && Fingers.missed(section.settings.fingerProgress)
+            tested: section.testing
+            complete: section.testing ? section.result === "recognised" : !section.recording
             faint: Kirigami.Theme.disabledTextColor
         }
         ColumnLayout {
@@ -158,7 +166,11 @@ ColumnLayout {
             }
             QQC2.Button { objectName: "cancel"; text: section.result === "testing" ? "Skip the test" : "Cancel"; visible: section.recording || section.result === "testing"; onClicked: section.settings.cancel() }
             QQC2.Button { objectName: "test-again"; text: "Test again"; visible: section.testing && !section.busy && section.result !== "recognised"; onClicked: section.test() }
-            QQC2.Button { text: "Add another finger"; objectName: "another"; visible: !section.busy && hands.addable.length > 0; onClicked: section.another = true }
+            RowLayout {
+                visible: !section.busy
+                QQC2.Button { text: "Add another finger"; objectName: "another"; visible: hands.addable.length > 0; onClicked: section.another = true }
+                QQC2.Button { text: "Done"; objectName: "finish"; onClicked: section.finish() }
+            }
         }
     }
     Feedback {
