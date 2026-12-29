@@ -610,6 +610,68 @@ fn a_lockout_file_that_cannot_be_trusted_is_reported_as_damaged_not_as_no_lock()
     );
 }
 
+/// Takes every permission from `path`, as the Agent's files are to an ordinary person. `false`: this
+/// is root, which may open it all the same.
+fn close(path: &Path) -> bool {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::File::open(path).is_err()
+}
+
+/// The conditions a person without root reads about files that may not be opened.
+const NOT_CHECKED: [&str; 2] = [
+    "status-fact-unreadable: the settings of this account  severe  ",
+    "status-fact-unreadable: the PIN lock  severe  ",
+];
+
+#[test]
+fn a_file_that_may_not_be_opened_is_a_fact_not_checked_and_not_a_fault() {
+    let t = tree();
+    store(&t, 1000, b"[pin]\nmin_length = 8\n");
+    let users = t.users.join("1000");
+    if !close(&lockout_file(&t, &[])) || !close(&users) {
+        return;
+    }
+    let host = FakeHost::all_ok()
+        .with_agent(None)
+        .with_file("/proc/self/status", "Uid:\t1000\t1000\t1000\t1000\n");
+    for words in [&["status"][..], &["status", "--user", "anna"]] {
+        let (code, out, _) = go_on(&host, &t, &t.users, words);
+        assert_eq!(code, 0);
+        for said in NOT_CHECKED {
+            assert!(out.contains(said), "{out}");
+        }
+        assert!(!out.contains("policy-pin-only"), "{out}");
+        assert!(!out.contains("pin-lock-damaged"), "{out}");
+        assert!(!out.contains(".toml"), "{out}");
+    }
+    fs::set_permissions(&users, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn an_administrators_broken_file_is_said_also_when_the_own_layer_may_not_be_opened() {
+    let t = tree();
+    store(&t, 1000, b"");
+    write(&t.admin.join("10-site.toml"), b"invalid = toml");
+    if !close(&t.users.join("1000/policy.toml")) {
+        return;
+    }
+    let (_, out, _) = go(&t, &t.users, &["status", "--user", "anna"]);
+    assert!(out.starts_with("policy-pin-only  severe  "), "{out}");
+    assert!(out.contains(NOT_CHECKED[0]), "{out}");
+}
+
+#[test]
+fn doctor_without_root_does_not_call_the_file_of_wrong_pins_damaged() {
+    let t = sound_tree();
+    if !close(&lockout_file(&t, &[])) {
+        return;
+    }
+    let (code, out, _) = go(&t, &t.users, &["doctor"]);
+    assert_eq!(code, 1);
+    assert!(out.contains(NOT_CHECKED[1]), "{out}");
+    assert!(!out.contains("pin-lock-damaged"), "{out}");
+}
+
 // `doctor --before-firmware-update` (firmware.rs).
 
 /// Two local accounts for the firmware check: anna (1000) and ben (1001).
@@ -795,4 +857,115 @@ fn before_a_firmware_update_doctor_prints_no_control_characters_from_a_website_n
         out.contains("  uid 1000 (anna): a\\u{1b}[2J\\n\\u{202e}.example\n"),
         "{out:?}"
     );
+}
+
+#[test]
+fn status_as_json_has_the_agents_conditions_with_code_severity_and_sentence() {
+    let t = sound_tree();
+    let host = FakeHost::all_ok().with_agent(Some(agent_says()));
+    let (code, out, err) = go_on(&host, &t, &t.users, &["status", "--json"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        r#"{
+  "format": 1,
+  "conditions": [
+    {"code": "policy-pin-only", "severity": "severe", "sentence": "Biometric sign-in is off because a policy file failed to load."},
+    {"code": "context-unsatisfiable: sudo", "severity": "severe", "sentence": "sudo cannot be unlocked with the configured methods."}
+  ]
+}
+"#
+    );
+    let (_, out, _) = go(&t, &t.users, &["status", "--json"]);
+    assert_eq!(out, "{\n  \"format\": 1,\n  \"conditions\": [\n  ]\n}\n");
+}
+
+#[test]
+fn status_as_json_without_an_agent_says_so_with_the_condition_agent_unreachable() {
+    let t = sound_tree();
+    let host = FakeHost::all_ok()
+        .with_agent(None)
+        .with_file("/proc/self/status", "Uid:\t1000\t1000\t1000\t1000\n");
+    let (code, out, _) = go_on(&host, &t, &t.users, &["status", "--json"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains(r#"{"code": "agent-unreachable", "severity": "severe", "#),
+        "{out}"
+    );
+}
+
+#[test]
+fn status_for_a_user_as_json_never_holds_a_file_name() {
+    let t = damaged();
+    for words in [
+        ["status", "--user", "anna", "--json"],
+        ["status", "--json", "--user", "1000"],
+    ] {
+        let (code, out, _) = go(&t, &t.users, &words);
+        assert_eq!(code, 0);
+        assert!(out.contains(r#""code": "policy-pin-only""#), "{out}");
+        assert!(!out.contains(".toml"), "{out}");
+        assert!(!out.contains(t.tmp.path().to_str().unwrap()), "{out}");
+        assert!(!out.contains("detail"), "{out}");
+    }
+}
+
+#[test]
+fn doctor_as_json_names_the_scope_the_detail_and_the_fix() {
+    let t = damaged();
+    let host = FakeHost::all_ok().with_unit(Some(false));
+    let (code, out, err) = go_on(&host, &t, &t.users, &["doctor", "--json"]);
+    assert_eq!((code, err.as_str()), (1, ""));
+    let policy = out
+        .lines()
+        .find(|l| l.contains("policy-pin-only"))
+        .expect("the policy condition");
+    assert!(
+        policy.contains(".toml: does not parse\", \"fix\": \""),
+        "{out}"
+    );
+    let unit = out
+        .lines()
+        .find(|l| l.contains("agent-unit-inactive"))
+        .expect("the unit's condition");
+    assert!(unit.contains(r#"{"scope": "machine", "#), "{out}");
+    assert!(
+        unit.contains(r#""detail": null, "fix": "Run `systemctl"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_as_json_with_nothing_wrong_is_an_empty_list_and_exit_0() {
+    let t = sound_tree();
+    let (code, out, _) = go(&t, &t.users, &["doctor", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "{\n  \"format\": 1,\n  \"conditions\": [\n  ]\n}\n");
+}
+
+#[test]
+fn json_changes_no_exit_code() {
+    for t in [sound_tree(), damaged()] {
+        for words in [
+            &["status"][..],
+            &["status", "--user", "1000"],
+            &["status", "--user", "nobody-here"],
+            &["doctor"],
+        ] {
+            let mut with_json = words.to_vec();
+            with_json.push("--json");
+            assert_eq!(
+                go(&t, &t.users, words).0,
+                go(&t, &t.users, &with_json).0,
+                "{words:?}"
+            );
+        }
+        // No JSON there, and a second --json is a word it does not know.
+        for words in [
+            &["doctor", "--before-firmware-update", "--json"][..],
+            &["status", "--json", "--json"],
+        ] {
+            assert_eq!(go(&t, &t.users, words).0, 2, "{words:?}");
+        }
+    }
 }

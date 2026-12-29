@@ -50,9 +50,28 @@ sudo install -o root -g root -m 644 my-rules.toml /etc/linuxhello/policy.d/50-my
 sudo mv /etc/linuxhello/policy.d/50-my-rules.new /etc/linuxhello/policy.d/50-my-rules.toml
 ```
 
-The files, the directory and `/etc/linuxhello` must belong to root, and nobody else may be able to write to them. Linux Hello does not trust them otherwise, and again takes only the PIN. The new rules hold from the next sign-in on, without a restart. Rules about how a PIN must look count when somebody sets or changes a PIN; a PIN that is already set keeps working.
+The files, the directory and `/etc/linuxhello` must belong to root, and nobody else may be able to write to them. Linux Hello does not trust them otherwise, and again takes only the PIN. The new rules hold from the next sign-in on, without a restart. Rules about how a PIN must look count when somebody sets or changes a PIN; a PIN that is already set keeps working. Two rules are read only when Linux Hello starts: `lockout_attempts` and `lockout_minutes`, which say when wrong PINs lock the PIN and for how long. After changing one of them, run `sudo systemctl restart linuxhello-agent` or restart the computer.
 
 To see that Linux Hello accepts the files where they are now, run `sudo linuxhello-ctl doctor`. To undo the rules, delete the file.
+
+## See which rules hold
+
+```sh
+linuxhello-ctl policy effective
+sudo linuxhello-ctl policy effective --user anna
+```
+
+The first command prints the rules that hold for you, one per line, and marks the ones an administrator set. It asks the running Linux Hello. The second reads the files and shows the rules for the account `anna`, also when Linux Hello is not running. Both say when a file could not be read and only the PIN works. Only the second says which file it is.
+
+**For tools that watch many computers,** `--json` prints the same as one JSON object:
+
+| Command | What the object holds |
+| :-- | :-- |
+| `linuxhello-ctl policy effective --json` | `uid`, `pin_only` (true when only the PIN works because of a faulty file), `reason`, and `settings`: a list with `key`, `value` and `managed` (true when an administrator set it) |
+| `linuxhello-ctl status --json` | `conditions`: what needs attention, a list with `code`, `severity` and `sentence`. The list is empty when nothing does |
+| `sudo linuxhello-ctl doctor --json` | `conditions` for the whole computer, with `scope`, `detail` and `fix` as well. The exit code is 1 when the list holds anything |
+
+All of them also hold `format`, which is 1. The number goes up when a change could break a tool that reads the output. Read the `code`, not the `sentence`: sentences can be reworded.
 
 ## Which rule wins
 
