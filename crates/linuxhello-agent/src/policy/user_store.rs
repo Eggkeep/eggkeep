@@ -568,6 +568,39 @@ mod tests {
     }
 
     #[test]
+    fn a_user_policy_may_be_64_kibibytes_and_not_a_byte_more() {
+        // The size as a number, not as the constant, so that a changed limit is noticed.
+        let root = tempdir().unwrap();
+        let store = UserPolicyStore::new(root.path());
+        let text = "#".repeat(65_536);
+        assert_eq!(store.set(1000, &text), Ok(()));
+        assert_eq!(store.get(1000).unwrap(), text);
+        assert_eq!(
+            store.set(1000, &"#".repeat(65_537)),
+            Err(StoreError::TooLarge)
+        );
+        assert_eq!(store.get(1000).unwrap(), text, "the previous layer stays");
+    }
+
+    #[test]
+    fn a_layer_that_cannot_be_removed_is_not_reported_as_removed() {
+        // A directory stands where the layer belongs: removing it as a file fails, and that is
+        // not the same as nothing being there.
+        let root = tempdir().unwrap();
+        let store = UserPolicyStore::new(root.path());
+        fs::create_dir_all(store.path(1000)).unwrap();
+        assert_eq!(store.set(1000, ""), Err(StoreError::Unavailable));
+        assert!(store.path(1000).is_dir());
+    }
+
+    #[test]
+    fn a_policy_directory_that_cannot_be_synced_is_an_error() {
+        let root = tempdir().unwrap();
+        assert!(sync_directory(root.path()).is_ok());
+        assert!(sync_directory(&root.path().join("absent")).is_err());
+    }
+
+    #[test]
     fn user_policies_are_kept_apart_by_uid() {
         let root = tempdir().unwrap();
         let store = UserPolicyStore::new(root.path());
