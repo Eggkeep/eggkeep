@@ -160,7 +160,7 @@ TestCase {
 
     function test_setting_the_pin_says_to_wait_in_red_and_then_that_it_worked() {
         var setup = show({ pinResult: "running" }, "pin");
-        compare(part(setup, "pin-said").text, "Please wait: this can take up to 40 seconds.");
+        compare(part(setup, "pin-said").text, "Type your account password in the window that opens. After that, please wait: this can take up to 40 seconds.");
         compare(part(setup, "pin-said").color, setup.colours.wait);
         verify(!part(setup, "pin-set").visible);
         setup.settings.pinResult = "success"; setup.settings.pinJson = '{"set":true}';
