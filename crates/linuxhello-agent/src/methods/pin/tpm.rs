@@ -29,6 +29,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use linuxhello_tpm_provider::client::{ClientError, TpmClient};
 use linuxhello_tpm_provider::wire::{Auth, Password, TpmLimits, Unlock};
@@ -450,6 +451,44 @@ fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
         == 0
 }
 
+/// How long the parts of one PIN check took, for the journal (#889): a person waits for their sum, and only this
+/// says which part is slow on their computer. It holds no PIN and nothing made from one. The part "unlock window" is
+/// there only after a right PIN, which the audit log says anyway.
+struct Stopwatch {
+    /// When the part that runs now began.
+    began: Instant,
+    /// The parts that are done.
+    parts: Vec<(&'static str, Duration)>,
+}
+
+impl Stopwatch {
+    /// One that starts now.
+    fn start() -> Self {
+        Self {
+            began: Instant::now(),
+            parts: Vec::new(),
+        }
+    }
+
+    /// The part `name` is done, and the next one begins.
+    fn done(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.parts.push((name, now - self.began));
+        self.began = now;
+    }
+
+    /// `1830 ms: TPM limits 20, stretching 210, TPM key 610, unlock window 990`.
+    fn in_words(&self) -> String {
+        let total: Duration = self.parts.iter().map(|(_, took)| *took).sum();
+        let parts: Vec<String> = self
+            .parts
+            .iter()
+            .map(|(name, took)| format!("{name} {}", took.as_millis()))
+            .collect();
+        format!("{} ms: {}", total.as_millis(), parts.join(", "))
+    }
+}
+
 impl TpmVerifier {
     /// The record of `uid` and `pin` stretched with it. Nobody has checked the PIN yet.
     fn stretch_for(&self, uid: u32, pin: &[u8]) -> Result<(PinRecord, Auth), VerifyError> {
@@ -490,10 +529,17 @@ impl TpmVerifier {
     }
 
     /// The record of `uid` and the stretched PIN, when the TPM says that `pin` is right; `None` when
-    /// it says wrong. The TPM is asked once.
-    fn checked(&self, uid: u32, pin: &[u8]) -> Result<Option<(PinRecord, Auth)>, VerifyError> {
+    /// it says wrong. The TPM is asked once. `watch` learns how long each part took.
+    fn checked(
+        &self,
+        uid: u32,
+        pin: &[u8],
+        watch: &mut Stopwatch,
+    ) -> Result<Option<(PinRecord, Auth)>, VerifyError> {
         let pause_try = self.unless_paused(uid)?;
+        watch.done("TPM limits");
         let (record, auth) = self.stretch_for(uid, pin)?;
+        watch.done("stretching");
         let blobs = record.blobs.clone();
         let right = match &record.unlock {
             None => self.client.verify(blobs, auth.clone()),
@@ -502,6 +548,7 @@ impl TpmVerifier {
                 .verify_bound(blobs, unlock.unlock.clone(), auth.clone()),
         }
         .map_err(|_| VerifyError)?;
+        watch.done("TPM key");
         if !right {
             spent(pause_try);
         }
@@ -527,7 +574,10 @@ impl PinVerifier for TpmVerifier {
         pin: &[u8],
         opens_window: bool,
     ) -> Result<bool, VerifyError> {
-        let Some((record, auth)) = self.checked(uid, pin)? else {
+        let mut watch = Stopwatch::start();
+        let checked = self.checked(uid, pin, &mut watch)?;
+        let Some((record, auth)) = checked else {
+            note_times(&watch);
             return Ok(false);
         };
         if opens_window {
@@ -545,6 +595,10 @@ impl PinVerifier for TpmVerifier {
                 }
             }
         }
+        if opens_window {
+            watch.done("unlock window");
+        }
+        note_times(&watch);
         Ok(true)
     }
 
@@ -563,6 +617,14 @@ impl PinVerifier for TpmVerifier {
     fn pause_try(&self, uid: u32) -> Result<Option<PauseTry>, VerifyError> {
         self.unless_paused(uid)
     }
+}
+
+/// Writes the times of one PIN check to the journal.
+fn note_times(watch: &Stopwatch) {
+    eprintln!(
+        "linuxhello-agent: a PIN was checked in {}",
+        watch.in_words()
+    );
 }
 
 /// A wrong PIN spends the try that was reserved during a pause, if there was a pause.
@@ -766,5 +828,38 @@ impl Closer for TpmVerifier {
         self.client
             .close_window(record.blobs, unlock, agent.blobs.clone(), agent.password())
             .map_err(|_| CloseFault)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_times_of_a_check_are_named_and_added_up() {
+        let part = |name, ms| (name, Duration::from_millis(ms));
+        let watch = Stopwatch {
+            began: Instant::now(),
+            parts: vec![
+                part("TPM limits", 20),
+                part("stretching", 210),
+                part("TPM key", 610),
+                part("unlock window", 990),
+            ],
+        };
+        assert_eq!(
+            watch.in_words(),
+            "1830 ms: TPM limits 20, stretching 210, TPM key 610, unlock window 990"
+        );
+    }
+
+    #[test]
+    fn each_part_is_measured_on_its_own() {
+        let mut watch = Stopwatch::start();
+        std::thread::sleep(Duration::from_millis(30));
+        watch.done("first");
+        watch.done("second");
+        assert!(watch.parts[0].1 >= Duration::from_millis(30));
+        assert!(watch.parts[1].1 < Duration::from_millis(30));
     }
 }

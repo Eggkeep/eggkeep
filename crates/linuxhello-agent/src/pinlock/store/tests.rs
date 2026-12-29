@@ -240,3 +240,35 @@ fn a_restart_does_not_give_the_early_end_of_a_pause_back() {
     let mut restarted = file.load(5, 60, 3600, 0).unwrap();
     assert_eq!(restarted.end_pause(1000, Pause::On, true), EarlyEnd::UsedUp);
 }
+
+#[test]
+fn a_lockout_file_from_before_the_wrong_pins_is_trusted() {
+    let (tmp, file) = setup();
+    let path = tmp.path().join("pinlock.toml");
+    let text = "[[record]]\nuid = 1000\nfailures = 2\nlockouts = 0\nlocked_until = 0\n";
+    fs::write(&path, text).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(load(&file).unwrap().records()[0].wrong, None);
+}
+
+#[test]
+fn the_record_holds_no_pin() {
+    let (tmp, file) = setup();
+    let mut lock = counter();
+    for now in [10_000, 10_060, 10_120] {
+        lock.record_failure(1000, now);
+    }
+    lock.record_pin_success(1000);
+    file.save(&lock).unwrap();
+    // A number and two times, and how many were told: nothing else.
+    let text = fs::read_to_string(tmp.path().join("pinlock.toml")).unwrap();
+    let (_, wrong) = text
+        .split_once("[record.wrong]\n")
+        .expect("a record of them");
+    let lines: Vec<&str> = wrong.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(
+        lines,
+        ["number = 3", "first = 10000", "last = 10120", "told = 0"]
+    );
+    assert_eq!(load(&file).unwrap().records(), lock.records());
+}
