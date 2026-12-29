@@ -58,14 +58,6 @@ function mayGoOn(step, hasPin, busy) {
     return !busy && (step !== "pin" || hasPin === true);
 }
 
-// The words for a test of the PIN, from pinResult; empty when the last action was no test.
-function testText(pinResult) {
-    if (pinResult === "testing") return "Testing your PIN…";
-    if (pinResult.indexOf("failure: not-recognised") === 0) return "That is not your PIN. Try again.";
-    if (pinResult.indexOf("locked") === 0 || pinResult.indexOf("failure: locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
-    return ["", "right", "running", "success"].indexOf(pinResult) >= 0 ? "" : "Linux Hello did not answer. Your PIN is set all the same.";
-}
-
 // Whether a first run opens the window: "yes" for a person who has no PIN, "no" for one who has, "wait"
 // while that is not known.
 function offer(reachable, hasPin) {

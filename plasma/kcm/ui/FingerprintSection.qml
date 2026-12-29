@@ -1,8 +1,8 @@
 // The finger section (#323, ADR-0027 point 2): the recorded fingers, each with Delete; recording
-// another after the PIN, with each touch shown as it happens, and one more touch that shows whether it works. One PIN is enough
+// another once the PIN counts, with each touch shown as it happens, and one more touch that shows whether it works. One PIN is enough
 // for a round of changes (#827). Where the Agent cannot reach a
-// fingerprint sensor it says what is missing instead (#776). The PIN goes to the Agent only through AgentSettings, which sends it over
-// the PIN socket (ADR-0021); the page starts no program.
+// fingerprint sensor it says what is missing instead (#776). The PIN is typed in Linux Hello's own window, never here (#879);
+// the page starts no program.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -45,32 +45,27 @@ ColumnLayout {
             QQC2.Button {
                 text: "Delete"
                 objectName: "delete-" + modelData
-                enabled: !section.busy && section.asked === ""
-                onClicked: section.ask(modelData, true)
+                enabled: !section.busy && !pinFirst.asking && section.asked === ""
+                onClicked: section.asked = modelData
             }
         }
     }
-    // The finger that a button was pressed for, until the PIN is typed or the person cancels, and whether to delete it.
-    property string asked: ""
-    property bool toDelete: false
+    PinFirst { id: pinFirst; objectName: "pin-first-flow"; settings: section.settings }
+    property string asked: "" // the finger that is deleted when the person says yes
     property string last: "" // the finger of the last action
-    property bool deleting: false // the last action was a deletion, for the words after a wrong PIN
-    // Whether the last change came too late for its round, so that the PIN is asked for again.
-    property bool late: false
-    // A deletion is always asked about; a recording only needs the PIN, and in an open round nothing.
-    function ask(finger, deletes) {
-        toDelete = deletes;
-        late = false;
-        if (settings.roundOpen && !deletes) change(finger, ""); else asked = finger;
-    }
-    function change(finger, pin) {
-        last = finger;
+    property bool deleting: false // whether the last action was a deletion
+    // Starts once the PIN counts, so that nobody touches the sensor while the window still asks for the PIN.
+    function begin(finger, deletes, again) {
         asked = "";
-        deleting = toDelete;
+        last = finger;
+        deleting = deletes;
+        pinFirst.run(change, again);
+    }
+    function change() {
         another = false;
         testing = false;
-        fresh = !toDelete;
-        if (toDelete) settings.deleteFinger(finger, pin); else settings.enrolFinger(finger, pin);
+        fresh = !deleting;
+        if (deleting) settings.deleteFinger(last); else settings.enrolFinger(last);
     }
     // One touch that shows whether a finger works: by itself after each recording, or when the person asks for it.
     property bool testing: false
@@ -84,19 +79,18 @@ ColumnLayout {
     readonly property string result: settings.fingerResult
     onResultChanged: {
         if (result === "recorded" && !testing) Qt.callLater(test);
-        else if (result === "round-closed") { late = true; asked = last; }
+        else if (result === "round-closed") Qt.callLater(begin, last, deleting, true);
     }
     // While the print is shown, its own Done stands next to what the person looks at.
     RoundBar { objectName: "round"; Layout.fillWidth: true; visible: section.settings.roundOpen && !section.showsPrint; settings: section.settings; busy: section.busy }
-    AskPin {
-        objectName: "ask-pin"
-        needsPin: !section.settings.roundOpen
-        hint: section.late ? Fingers.roundClosedText() : ""
-        question: section.asked === "" ? "" : (section.toDelete ? "Delete your " : "Record your ") + Fingers.fingerWords(section.asked).toLowerCase() + "?"
-        action: section.toDelete ? "Delete" : "Record"
-        onConfirmed: pin => section.change(section.asked, pin)
+    AskFirst {
+        objectName: "ask-first"
+        question: section.asked === "" ? "" : "Delete your " + Fingers.fingerWords(section.asked).toLowerCase() + "?"
+        action: "Delete"
+        onConfirmed: section.begin(section.asked, true)
         onCancelled: section.asked = ""
     }
+    PinAsked { Layout.fillWidth: true; asking: pinFirst.asking; late: pinFirst.late; said: pinFirst.said; onCancelled: section.settings.cancel() }
     // While a finger is recorded, and until the person goes on, the print takes the place of the form.
     property bool another: false
     readonly property bool recording: settings.fingerResult === "recording"
@@ -110,7 +104,7 @@ ColumnLayout {
     ColumnLayout {
         objectName: "form"
         Layout.fillWidth: true
-        visible: section.enrolled !== null && !section.showsPrint && hands.addable.length > 0 && section.asked === ""
+        visible: section.enrolled !== null && !section.showsPrint && hands.addable.length > 0 && section.asked === "" && !pinFirst.asking
         QQC2.Label { text: "Click the finger you want to add:" }
         Hands {
             id: hands
@@ -126,14 +120,14 @@ ColumnLayout {
                 objectName: "record"
                 text: "Record"
                 enabled: hands.chosen !== "" && !section.busy
-                onClicked: section.ask(hands.chosen, false)
+                onClicked: section.begin(hands.chosen, false)
             }
             QQC2.Button {
                 objectName: "test"
                 text: "Test a finger"
                 visible: section.enrolled !== null && section.enrolled.length > 0
                 enabled: !section.busy
-                onClicked: { section.fresh = false; section.another = false; section.test(); }
+                onClicked: { pinFirst.said = ""; section.fresh = false; section.another = false; section.test(); }
             }
         }
     }
@@ -175,9 +169,7 @@ ColumnLayout {
     }
     Feedback {
         objectName: "finger-feedback"
-        result: section.showsPrint || section.testing || section.result === "recorded" || section.result === "round-closed" ? "" : section.result
-        text: section.deleting ? Fingers.deletingText(section.settings.fingerResult) : Fingers.resultText(section.settings.fingerResult)
-        // After a wrong PIN the person can type it again at once.
-        onAcknowledged: if (section.settings.fingerResult === "failure: not-recognised") section.asked = section.last
+        result: pinFirst.asking || pinFirst.said !== "" || section.showsPrint || section.testing || section.result === "recorded" || section.result === "round-closed" ? "" : section.result
+        text: Fingers.resultText(section.settings.fingerResult)
     }
 }

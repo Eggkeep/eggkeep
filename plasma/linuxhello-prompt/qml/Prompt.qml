@@ -42,7 +42,7 @@ Rectangle {
         case "finger-delete": return "Delete a finger";
         case "face-add": return "Add your face";
         case "face-delete": return "Delete your face";
-        case "fingers-and-face": return "Change your fingers and your face";
+        case "fingers-and-face": return "Change how you sign in";
         case "passkey-list": return "Show your passkeys";
         case "policy-change": return "Change a rule of Linux Hello";
         }

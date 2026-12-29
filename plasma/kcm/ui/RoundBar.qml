@@ -10,7 +10,7 @@ QQC2.Control {
     id: bar
     required property var settings
     property bool busy: false
-    visible: settings.roundOpen
+    visible: settings !== null && settings.roundOpen
     padding: Kirigami.Units.largeSpacing
     background: Rectangle {
         radius: 6
