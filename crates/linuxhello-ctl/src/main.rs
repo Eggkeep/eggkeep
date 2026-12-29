@@ -1,4 +1,5 @@
-//! linuxhello-ctl: skeleton. Implementation starts after Milestone 0.
+//! linuxhello-ctl: the command a person uses to set their PIN and see what needs attention, and the
+//! administrator's commands on the policy, the checks and the removal of one account's data.
 //!
 //! C4 container: `cli` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
@@ -6,6 +7,8 @@
 
 mod agent_client;
 mod ask;
+mod help;
+mod json;
 mod policy;
 mod probe;
 mod purge;
@@ -85,17 +88,12 @@ fn passkey_file_command(args: &[String], out: &mut dyn std::io::Write) -> u8 {
     )
 }
 
-/// Without arguments prints the skeleton line; with arguments runs the command and exits with its
-/// code (0 done, 1 failed, 2 usage error).
+/// Prints the help, names a command it does not know, or runs the command, and exits with its code
+/// (0 done, 1 failed, 2 usage error).
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        println!(
-            "linuxhello-ctl {} (skeleton, bus name {})",
-            env!("CARGO_PKG_VERSION"),
-            linuxhello_dbus::AGENT_BUS_NAME
-        );
-        return ExitCode::SUCCESS;
+    if let Some(code) = help::answer(&args, &mut std::io::stdout(), &mut std::io::stderr()) {
+        return ExitCode::from(code);
     }
     // A missing /etc/passwd only means user names cannot be resolved; a numeric uid still works.
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
@@ -113,6 +111,9 @@ fn main() -> ExitCode {
         status::notify::run(&host, &mut status::notify::SessionNotifier::default())
     } else if args == ["notify", "--stay"] {
         status::notify::stay(&host, &mut status::notify::SessionNotifier::default())
+    } else if args[0] == "notify" {
+        eprintln!("usage: linuxhello-ctl notify [--stay]");
+        2
     } else if matches!(args[0].as_str(), "status" | "doctor") {
         status::run(
             &args,
@@ -126,6 +127,14 @@ fn main() -> ExitCode {
         )
     } else if args[0] == "purge" {
         purge::run(&args, state_root, &passwd, &mut out, &mut err)
+    } else if args[0] == "policy" && args.get(1).is_some_and(|word| word == "effective") {
+        let files = policy::effective::Files {
+            admin_dir: std::path::Path::new(ADMIN_POLICY_DIR),
+            admin_owner_uid: 0,
+            user_root: state_root,
+            passwd: &passwd,
+        };
+        policy::effective::run(&args[2..], &host, &files, &mut out, &mut err)
     } else {
         policy::run(&args, state_root, &passwd, &mut out, &mut err)
     };
