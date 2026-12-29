@@ -24,11 +24,15 @@ const COMMANDS: [Section; 3] = [
         "For your own account:",
         &[
             (
-                "status",
+                "status [--json]",
                 "say whether Linux Hello is running and what needs your attention",
             ),
             ("pin set", "set your first PIN"),
             ("pin change", "change your PIN"),
+            (
+                "policy effective [--json]",
+                "print the rules that hold for you, and which of them an administrator set",
+            ),
             (
                 "passkey-file",
                 "set up your file of passkeys that work on several computers",
@@ -50,7 +54,7 @@ const COMMANDS: [Section; 3] = [
         "For the administrator, with sudo:",
         &[
             (
-                "doctor",
+                "doctor [--json]",
                 "check the whole installation and say how to fix what is wrong",
             ),
             (
@@ -58,8 +62,12 @@ const COMMANDS: [Section; 3] = [
                 "name the PINs and passkeys that a firmware update can take away",
             ),
             (
-                "status --user <name|uid>",
+                "status --user <name|uid> [--json]",
                 "say what needs attention for one account, also when Linux Hello is not running",
+            ),
+            (
+                "policy effective --user <name|uid> [--json]",
+                "print the rules that hold for one account",
             ),
             (
                 "policy show --user <name|uid>",

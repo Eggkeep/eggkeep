@@ -796,3 +796,114 @@ fn before_a_firmware_update_doctor_prints_no_control_characters_from_a_website_n
         "{out:?}"
     );
 }
+
+#[test]
+fn status_as_json_has_the_agents_conditions_with_code_severity_and_sentence() {
+    let t = sound_tree();
+    let host = FakeHost::all_ok().with_agent(Some(agent_says()));
+    let (code, out, err) = go_on(&host, &t, &t.users, &["status", "--json"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        r#"{
+  "format": 1,
+  "conditions": [
+    {"code": "policy-pin-only", "severity": "severe", "sentence": "Biometric sign-in is off because a policy file failed to load."},
+    {"code": "context-unsatisfiable: sudo", "severity": "severe", "sentence": "sudo cannot be unlocked with the configured methods."}
+  ]
+}
+"#
+    );
+    let (_, out, _) = go(&t, &t.users, &["status", "--json"]);
+    assert_eq!(out, "{\n  \"format\": 1,\n  \"conditions\": [\n  ]\n}\n");
+}
+
+#[test]
+fn status_as_json_without_an_agent_says_so_with_the_condition_agent_unreachable() {
+    let t = sound_tree();
+    let host = FakeHost::all_ok()
+        .with_agent(None)
+        .with_file("/proc/self/status", "Uid:\t1000\t1000\t1000\t1000\n");
+    let (code, out, _) = go_on(&host, &t, &t.users, &["status", "--json"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains(r#"{"code": "agent-unreachable", "severity": "severe", "#),
+        "{out}"
+    );
+}
+
+#[test]
+fn status_for_a_user_as_json_never_holds_a_file_name() {
+    let t = damaged();
+    for words in [
+        ["status", "--user", "anna", "--json"],
+        ["status", "--json", "--user", "1000"],
+    ] {
+        let (code, out, _) = go(&t, &t.users, &words);
+        assert_eq!(code, 0);
+        assert!(out.contains(r#""code": "policy-pin-only""#), "{out}");
+        assert!(!out.contains(".toml"), "{out}");
+        assert!(!out.contains(t.tmp.path().to_str().unwrap()), "{out}");
+        assert!(!out.contains("detail"), "{out}");
+    }
+}
+
+#[test]
+fn doctor_as_json_names_the_scope_the_detail_and_the_fix() {
+    let t = damaged();
+    let host = FakeHost::all_ok().with_unit(Some(false));
+    let (code, out, err) = go_on(&host, &t, &t.users, &["doctor", "--json"]);
+    assert_eq!((code, err.as_str()), (1, ""));
+    let policy = out
+        .lines()
+        .find(|l| l.contains("policy-pin-only"))
+        .expect("the policy condition");
+    assert!(
+        policy.contains(".toml: does not parse\", \"fix\": \""),
+        "{out}"
+    );
+    let unit = out
+        .lines()
+        .find(|l| l.contains("agent-unit-inactive"))
+        .expect("the unit's condition");
+    assert!(unit.contains(r#"{"scope": "machine", "#), "{out}");
+    assert!(
+        unit.contains(r#""detail": null, "fix": "Run `systemctl"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_as_json_with_nothing_wrong_is_an_empty_list_and_exit_0() {
+    let t = sound_tree();
+    let (code, out, _) = go(&t, &t.users, &["doctor", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "{\n  \"format\": 1,\n  \"conditions\": [\n  ]\n}\n");
+}
+
+#[test]
+fn json_changes_no_exit_code() {
+    for t in [sound_tree(), damaged()] {
+        for words in [
+            &["status"][..],
+            &["status", "--user", "1000"],
+            &["status", "--user", "nobody-here"],
+            &["doctor"],
+        ] {
+            let mut with_json = words.to_vec();
+            with_json.push("--json");
+            assert_eq!(
+                go(&t, &t.users, words).0,
+                go(&t, &t.users, &with_json).0,
+                "{words:?}"
+            );
+        }
+        // No JSON there, and a second --json is a word it does not know.
+        for words in [
+            &["doctor", "--before-firmware-update", "--json"][..],
+            &["status", "--json", "--json"],
+        ] {
+            assert_eq!(go(&t, &t.users, words).0, 2, "{words:?}");
+        }
+    }
+}

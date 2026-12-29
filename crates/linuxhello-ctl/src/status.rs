@@ -26,6 +26,9 @@
 //! `doctor` every locked user (`doctor_names_each_locked_user`), and a file that cannot be trusted
 //! is `pin-lock-damaged`, never a clean result (#215).
 //!
+//! With `--json` both print the same conditions as one JSON object, for tools
+//! (`json_changes_no_exit_code`).
+//!
 //! `doctor --before-firmware-update` names the users whose PIN key a cleared TPM would take away and
 //! the websites whose passkeys go with it, and what to do before a firmware update (see `firmware`).
 
@@ -35,7 +38,8 @@ use std::path::Path;
 mod firmware;
 pub mod notify;
 
-use crate::ask;
+use crate::ask::{self, Reported};
+use crate::json;
 use crate::probe::Host;
 use linuxhello_agent::pinlock::service::MAX_LOCKOUT_SECS;
 use linuxhello_agent::pinlock::store::PinLockFile;
@@ -45,7 +49,7 @@ use linuxhello_dbus::status;
 
 /// The usage line printed on every usage error.
 const USAGE: &str =
-    "usage: linuxhello-ctl status [--user <name|uid>] | doctor [--before-firmware-update]";
+    "usage: linuxhello-ctl status [--user <name|uid>] [--json] | doctor [--json | --before-firmware-update]";
 
 /// What `status` says when the running Agent reports no condition.
 const NOTHING_TO_REPORT: &str = "Linux Hello is running. Nothing needs your attention.";
@@ -328,26 +332,34 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let json = json::asked_for(&mut words);
     match words.as_slice() {
         ["status", "--user", user] => {
             let Some(uid) = crate::policy::resolve_user(user, passwd) else {
                 return usage(err, "not a number or a local account name");
             };
-            let path = UserPolicyStore::new(user_root).path(uid);
-            let mut conditions = conditions_of(&load(admin_dir, &path, admin_owner_uid));
-            conditions.extend(lock_conditions_of(user_root, uid));
-            if conditions.is_empty() {
-                let _ = writeln!(out, "{NOTHING_IN_THE_FILES}");
-            }
-            for condition in &conditions {
-                let _ = writeln!(out, "{}", line(condition));
-            }
+            let found = conditions_in_the_files(admin_dir, admin_owner_uid, user_root, uid);
+            print_status(&found, NOTHING_IN_THE_FILES, json, out);
             0
         }
-        ["status"] => own_status(host, admin_dir, admin_owner_uid, user_root, out),
-        ["doctor"] => doctor(host, admin_dir, admin_owner_uid, user_root, out),
-        ["doctor", "--before-firmware-update"] => firmware::run(user_root, passwd, out, err),
+        ["status"] => {
+            let found = own_conditions(host, admin_dir, admin_owner_uid, user_root);
+            print_status(&found, NOTHING_TO_REPORT, json, out);
+            0
+        }
+        ["doctor"] => {
+            let findings = findings(host, admin_dir, admin_owner_uid, user_root);
+            if json {
+                print_findings_as_json(&findings, out);
+            } else {
+                print_findings(&findings, out);
+            }
+            u8::from(!findings.is_empty())
+        }
+        ["doctor", "--before-firmware-update"] if !json => {
+            firmware::run(user_root, passwd, out, err)
+        }
         _ => usage(
             err,
             "expected: status, status --user <name|uid>, doctor or doctor --before-firmware-update",
@@ -355,80 +367,128 @@ pub fn run(
     }
 }
 
-/// `status` without `--user`: the running Agent's conditions for the caller. When the Agent does
-/// not answer, `agent-unreachable` and then what the policy files say about the caller, which is
-/// the same as `status --user <the caller>` (ADR-0024, point 7).
-fn own_status(
-    host: &dyn Host,
+/// What the policy files and the file of wrong PINs say about `uid`, as a person may read it:
+/// without the detail that names a file (`status_never_prints_a_file_name`).
+fn conditions_in_the_files(
     admin_dir: &Path,
     admin_owner_uid: u32,
     user_root: &Path,
-    out: &mut dyn Write,
-) -> u8 {
-    if let Some(reported) = ask::get_status(host) {
-        if reported.is_empty() {
-            let _ = writeln!(out, "{NOTHING_TO_REPORT}");
-        }
-        for r in &reported {
-            let _ = writeln!(out, "{}  {}  {}", r.code, r.severity, r.sentence);
-        }
-        return 0;
-    }
-    let _ = writeln!(
-        out,
-        "{}  {}  {}",
-        ask::AGENT_UNREACHABLE,
-        Severity::Severe.word(),
-        ask::AGENT_UNREACHABLE_SENTENCE
-    );
-    let Some(uid) = ask::own_uid(host) else {
-        let _ = writeln!(
-            out,
-            "{}",
-            line(&fact_unreadable(
-                "the caller's user id",
-                "Run `linuxhello-ctl status --user <name|uid>` instead."
-            ))
-        );
-        return 0;
-    };
+    uid: u32,
+) -> Vec<Reported> {
     let path = UserPolicyStore::new(user_root).path(uid);
     let mut conditions = conditions_of(&load(admin_dir, &path, admin_owner_uid));
     conditions.extend(lock_conditions_of(user_root, uid));
-    for condition in &conditions {
-        let _ = writeln!(out, "{}", line(condition));
-    }
-    0
+    conditions.iter().map(reported).collect()
 }
 
-/// The one line `status` prints for `condition`: code, severity, sentence.
-fn line(condition: &Condition) -> String {
-    format!(
-        "{}  {}  {}",
-        condition.code,
-        condition.severity.word(),
-        condition.sentence
-    )
-}
-
-/// `doctor`: the admin layers, then every stored user layer in ascending uid order. A user layer
-/// that fails only because the admin layers failed (the same code and detail) is not reported again.
-/// It also probes four machine facts.
-fn doctor(
+/// `status` without `--user`: the running Agent's conditions for the caller. When the Agent does
+/// not answer, `agent-unreachable` and then what the policy files say about the caller, which is
+/// the same as `status --user <the caller>` (ADR-0024, point 7).
+fn own_conditions(
     host: &dyn Host,
     admin_dir: &Path,
     admin_owner_uid: u32,
     user_root: &Path,
-    out: &mut dyn Write,
-) -> u8 {
+) -> Vec<Reported> {
+    if let Some(said) = ask::get_status(host) {
+        return said;
+    }
+    let mut found = vec![Reported {
+        code: ask::AGENT_UNREACHABLE.to_string(),
+        severity: Severity::Severe.word().to_string(),
+        sentence: ask::AGENT_UNREACHABLE_SENTENCE.to_string(),
+    }];
+    match ask::own_uid(host) {
+        Some(uid) => found.extend(conditions_in_the_files(
+            admin_dir,
+            admin_owner_uid,
+            user_root,
+            uid,
+        )),
+        None => found.push(reported(&fact_unreadable(
+            "the caller's user id",
+            "Run `linuxhello-ctl status --user <name|uid>` instead.",
+        ))),
+    }
+    found
+}
+
+/// `condition` without what only an administrator sees.
+fn reported(condition: &Condition) -> Reported {
+    Reported {
+        code: condition.code.clone(),
+        severity: condition.severity.word().to_string(),
+        sentence: condition.sentence.clone(),
+    }
+}
+
+/// The one line `status` prints for `condition`: code, severity, sentence.
+fn line(condition: &Reported) -> String {
+    format!(
+        "{}  {}  {}",
+        condition.code, condition.severity, condition.sentence
+    )
+}
+
+/// The code, the severity and the sentence of `condition` as the first fields of a JSON object.
+fn json_fields(condition: &Reported) -> String {
+    format!(
+        "\"code\": {}, \"severity\": {}, \"sentence\": {}",
+        json::string(&condition.code),
+        json::string(&condition.severity),
+        json::string(&condition.sentence)
+    )
+}
+
+/// Prints `objects`, the inside of one JSON object per condition, as the whole answer.
+fn print_json(objects: &[String], out: &mut dyn Write) {
+    let list: Vec<String> = objects
+        .iter()
+        .map(|fields| format!("\n    {{{fields}}}"))
+        .collect();
+    let _ = writeln!(
+        out,
+        "{{\n  \"format\": {},\n  \"conditions\": [{}\n  ]\n}}",
+        json::FORMAT,
+        list.join(",")
+    );
+}
+
+/// Prints what `status` found: one line per condition, or `nothing` when there is none; with `json`
+/// one object, whose list is then empty.
+fn print_status(found: &[Reported], nothing: &str, json: bool, out: &mut dyn Write) {
+    if json {
+        return print_json(&found.iter().map(json_fields).collect::<Vec<_>>(), out);
+    }
+    if found.is_empty() {
+        let _ = writeln!(out, "{nothing}");
+    }
+    for condition in found {
+        let _ = writeln!(out, "{}", line(condition));
+    }
+}
+
+/// What `doctor` finds, each with its scope, in the order it is printed: the admin layers, then every
+/// stored user layer in ascending uid order, the PIN lockouts, and four machine facts. A user layer
+/// that fails only because the admin layers failed (the same code and detail) is not reported again.
+fn findings(
+    host: &dyn Host,
+    admin_dir: &Path,
+    admin_owner_uid: u32,
+    user_root: &Path,
+) -> Vec<(String, Condition)> {
     let admin = conditions_of(&load(admin_dir, Path::new(NO_USER_LAYER), admin_owner_uid));
-    let mut reported: Vec<(String, Vec<Condition>)> = vec![("admin".to_string(), admin.clone())];
+    let mut found: Vec<(String, Condition)> = Vec::new();
+    let mut add = |scope: &str, conditions: Vec<Condition>| {
+        found.extend(conditions.into_iter().map(|c| (scope.to_string(), c)));
+    };
+    add("admin", admin.clone());
     match stored_uids(user_root) {
         Ok(uids) => {
             let store = UserPolicyStore::new(user_root);
             for uid in uids {
                 let policy = load(admin_dir, &store.path(uid), admin_owner_uid);
-                let own: Vec<Condition> = conditions_of(&policy)
+                let own = conditions_of(&policy)
                     .into_iter()
                     .filter(|c| {
                         !admin
@@ -436,48 +496,52 @@ fn doctor(
                             .any(|a| a.code == c.code && a.detail == c.detail)
                     })
                     .collect();
-                reported.push((format!("uid {uid}"), own));
+                add(&format!("uid {uid}"), own);
             }
         }
-        Err(()) => reported.push(("state".to_string(), vec![state_directory_unreadable()])),
+        Err(()) => add("state", vec![state_directory_unreadable()]),
     }
     match lockouts(user_root) {
-        Ok(locked) => reported.extend(
-            locked
-                .into_iter()
-                .map(|(uid, seconds)| (format!("uid {uid}"), vec![pin_locked(seconds)])),
-        ),
-        Err(()) => reported.push(("state".to_string(), vec![pin_lock_damaged()])),
-    }
-
-    let machine_conditions = machine_conditions(host);
-    let mut failures = 0_u32;
-    for (scope, conditions) in &reported {
-        for condition in conditions {
-            failures += 1;
-            let _ = writeln!(out, "[{scope}] {}", line(condition));
-            if let Some(detail) = &condition.detail {
-                let _ = writeln!(out, "  detail: {detail}");
+        Ok(locked) => {
+            for (uid, seconds) in locked {
+                add(&format!("uid {uid}"), vec![pin_locked(seconds)]);
             }
-            let _ = writeln!(out, "  fix: {}", condition.fix);
         }
+        Err(()) => add("state", vec![pin_lock_damaged()]),
     }
+    add("machine", machine_conditions(host));
+    found
+}
 
-    for condition in &machine_conditions {
-        failures += 1;
-        let _ = writeln!(out, "[machine] {}", line(condition));
+/// Prints what `doctor` found, each with its detail and its fix, or `ok`.
+fn print_findings(findings: &[(String, Condition)], out: &mut dyn Write) {
+    for (scope, condition) in findings {
+        let _ = writeln!(out, "[{scope}] {}", line(&reported(condition)));
         if let Some(detail) = &condition.detail {
             let _ = writeln!(out, "  detail: {detail}");
         }
         let _ = writeln!(out, "  fix: {}", condition.fix);
     }
-
-    if failures == 0 {
+    if findings.is_empty() {
         let _ = writeln!(out, "ok");
-        0
-    } else {
-        1
     }
+}
+
+/// Prints what `doctor` found as one JSON object.
+fn print_findings_as_json(findings: &[(String, Condition)], out: &mut dyn Write) {
+    let objects: Vec<String> = findings
+        .iter()
+        .map(|(scope, condition)| {
+            format!(
+                "\"scope\": {}, {}, \"detail\": {}, \"fix\": {}",
+                json::string(scope),
+                json_fields(&reported(condition)),
+                json::string_or_null(condition.detail.as_deref()),
+                json::string(condition.fix)
+            )
+        })
+        .collect();
+    print_json(&objects, out);
 }
 
 /// The uids that have a stored layer under `root`, ascending. A directory that does not exist has
