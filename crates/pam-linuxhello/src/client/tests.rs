@@ -2270,6 +2270,25 @@ fn the_admin_window_is_told_in_a_message_what_it_takes() {
     assert!(!agent.asked_status.is_empty());
 }
 
+/// KDE's window keeps showing the last message, so after the word it must not go on asking for the PIN.
+#[test]
+fn the_admin_window_asks_for_the_password_after_the_word() {
+    let mut agent = Script {
+        signals: [active(&["pin"])].into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("password")].into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    assert_eq!(code, Code::Unavailable);
+    assert_eq!(
+        person.shown.last().map(String::as_str),
+        Some("info: Now type your account password and press Enter.")
+    );
+}
+
 /// A wrong PIN is refused, so that the window asks again and never takes the next try for the account password (P-32);
 /// a locked PIN goes on to the password.
 #[test]

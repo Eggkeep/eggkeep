@@ -71,6 +71,10 @@ const ADMIN_WINDOW_RULES: &str = "sudo";
 /// What the lock screen says after the word "password", which stays in its field.
 const CLEAR_FIELD_LINE: &str = "Now clear the field, type your account password and press Enter.";
 
+/// What the administrator window says after the word "password". It empties its field, but the last message stays,
+/// and that one asks for the PIN (`the_admin_window_asks_for_the_password_after_the_word`).
+const PASSWORD_NOW_LINE: &str = "Now type your account password and press Enter.";
+
 /// What the person is told when the fingerprint reader the question named cannot be used any more and
 /// the PIN still can: it was unplugged, or libfprint switched it off for a while to let it cool down
 /// (#767).
@@ -953,8 +957,10 @@ impl Attempt<'_> {
         // Never sent and never counted as a PIN
         // (`the_word_password_switches_to_the_password_and_is_not_sent_as_a_pin`, #805).
         if is_password_word(&pin) {
-            if self.context == LOCK_SCREEN {
-                self.conversation.info(CLEAR_FIELD_LINE);
+            match self.context {
+                LOCK_SCREEN => self.conversation.info(CLEAR_FIELD_LINE),
+                ADMIN_WINDOW => self.conversation.info(PASSWORD_NOW_LINE),
+                _ => {}
             }
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
         }
