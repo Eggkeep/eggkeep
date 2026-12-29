@@ -1521,6 +1521,48 @@ impl Api {
         self.audited(&caller, result)
     }
 
+    /// The caller's notification told them about their wrong PINs (ADR-0024, amendment of 2026-12-29).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Denied`] without a caller uid; [`ApiError::Unavailable`] without a counter of wrong PINs;
+    /// [`ApiError::Damaged`] when it cannot be trusted.
+    pub fn wrong_pins_told(&self, caller: &Caller) -> Result<(), ApiError> {
+        self.own_wrong_pins(
+            caller,
+            crate::pinlock::service::PinLockService::wrong_pins_told,
+        )
+    }
+
+    /// The caller has seen their wrong PINs on the settings page; the Agent forgets them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::wrong_pins_told`].
+    pub fn wrong_pins_seen(&self, caller: &Caller) -> Result<(), ApiError> {
+        self.own_wrong_pins(
+            caller,
+            crate::pinlock::service::PinLockService::wrong_pins_seen,
+        )
+    }
+
+    /// Does `change` to the wrong PINs of the caller, and of nobody else: there is no argument that names a person
+    /// (`nobody_else_learns_of_wrong_pins`).
+    fn own_wrong_pins(
+        &self,
+        caller: &Caller,
+        change: fn(
+            &crate::pinlock::service::PinLockService,
+            u32,
+        ) -> Result<(), crate::pinlock::PinLockError>,
+    ) -> Result<(), ApiError> {
+        let result = caller.uid.ok_or(ApiError::Denied).and_then(|uid| {
+            let lock = self.pin_lock.as_ref().ok_or(ApiError::Unavailable)?;
+            change(lock, uid).map_err(|_| ApiError::Damaged)
+        });
+        self.audited(caller, result)
+    }
+
     /// The websites (relying party ids) for which the caller has a passkey in the TPM that `index`
     /// records, sorted, each once and by name alone. Only ever the caller's own: there is no
     /// argument (`the_passkey_websites_are_only_the_callers_own`, ADR-0027, amendment of
@@ -1879,10 +1921,10 @@ impl Api {
         use crate::pinrecord::Expiry;
         use linuxhello_dbus::status::{
             context_unsatisfiable_on_the_bus, pin_expires_soon_code, pin_expires_soon_sentence,
-            pin_locked_sentence, tpm_limit_low_sentence, Severity, PIN_EXPIRED,
-            PIN_EXPIRED_SENTENCE, PIN_LOCKED, PIN_LOCK_DAMAGED, PIN_LOCK_DAMAGED_SENTENCE,
-            POLICY_PIN_ONLY, POLICY_PIN_ONLY_SENTENCE, TPM_CLEARED, TPM_CLEARED_SENTENCE,
-            TPM_LIMIT_LOW,
+            pin_locked_sentence, tpm_limit_low_sentence, wrong_pins_code, wrong_pins_sentence,
+            Severity, PIN_EXPIRED, PIN_EXPIRED_SENTENCE, PIN_LOCKED, PIN_LOCK_DAMAGED,
+            PIN_LOCK_DAMAGED_SENTENCE, POLICY_PIN_ONLY, POLICY_PIN_ONLY_SENTENCE, TPM_CLEARED,
+            TPM_CLEARED_SENTENCE, TPM_LIMIT_LOW,
         };
         let policy = self.policy_of(uid)?;
         let (layer, reason) = match &policy {
@@ -1951,6 +1993,23 @@ impl Api {
                     detail: Some("the lockout file cannot be trusted".to_string()),
                 }),
             }
+        }
+        // Not among the codes that a sign-in screen gets (`the_sign_in_screens_say_nothing_of_wrong_pins`).
+        if let Some(wrong) = self
+            .pin_lock
+            .as_ref()
+            .and_then(|lock| lock.wrong_pins(uid, (self.clock)()))
+        {
+            items.push(StatusItem {
+                code: wrong_pins_code(wrong.number, wrong.first, wrong.last),
+                severity: if wrong.untold() {
+                    Severity::Warning
+                } else {
+                    Severity::Info
+                },
+                sentence: wrong_pins_sentence(wrong.number),
+                detail: None,
+            });
         }
         let changed_at = probe.and_then(|probe| probe.pin_changed_at(uid));
         // Only a person who has a PIN hears that every PIN is paused
@@ -3476,6 +3535,69 @@ mod tests {
             .with_clock(at_1000)
             .with_key_probe(Some(Arc::new(probe)));
         (api, tmp)
+    }
+
+    #[test]
+    fn nobody_else_learns_of_wrong_pins() {
+        let (api, _tmp) = counting_api(Some(0));
+        let lock = api.pin_lock.clone().unwrap();
+        for _ in 0..4 {
+            let _ = lock.record_failure(1000, 900);
+        }
+        lock.record_pin_success(1000).unwrap();
+        let said = |uid| -> Vec<(String, String)> {
+            let status = api.get_status(status_caller(uid)).unwrap();
+            let codes = status
+                .into_iter()
+                .map(|(code, severity, _)| (code, severity));
+            codes
+                .filter(|(code, _)| code.starts_with("wrong-pins"))
+                .collect()
+        };
+        let code = "wrong-pins: 4,900,900".to_string();
+        assert_eq!(said(1000), [(code.clone(), "warning".to_string())]);
+        assert!(said(1001).is_empty() && said(0).is_empty());
+        // Nobody else can tell it or make it go away, root included: the calls name no person.
+        for uid in [0, 1001] {
+            api.wrong_pins_told(&status_caller(uid)).unwrap();
+            api.wrong_pins_seen(&status_caller(uid)).unwrap();
+        }
+        assert_eq!(said(1000), [(code.clone(), "warning".to_string())]);
+        api.wrong_pins_told(&status_caller(1000)).unwrap();
+        assert_eq!(said(1000), [(code, "info".to_string())]);
+        api.wrong_pins_seen(&status_caller(1000)).unwrap();
+        assert!(said(1000).is_empty());
+        let nobody = Caller {
+            uid: None,
+            ..status_caller(1000)
+        };
+        assert_eq!(api.wrong_pins_seen(&nobody), Err(ApiError::Denied));
+    }
+
+    #[test]
+    fn the_sign_in_screens_say_nothing_of_wrong_pins() {
+        let (mut api, _tmp) = counting_api(Some(0));
+        let lock = api.pin_lock.clone().unwrap();
+        for _ in 0..4 {
+            let _ = lock.record_failure(1000, 900);
+        }
+        let id = prompt("p1");
+        api.open_prompt_from(on_peer(0, ":1.1"), ":1.1", &id, Some(1000))
+            .unwrap();
+        for context in linuxhello_dbus::status::CONTEXTS {
+            let said = api
+                .get_prompt_status(on_peer(0, ":1.1"), id.as_str(), context)
+                .unwrap();
+            assert!(
+                said.iter().all(|(code, _, _)| !code.contains("wrong")),
+                "{said:?}"
+            );
+        }
+        assert!(api
+            .get_status(status_caller(1000))
+            .unwrap()
+            .iter()
+            .any(|(code, _, _)| code.starts_with("wrong-pins")));
     }
 
     #[test]

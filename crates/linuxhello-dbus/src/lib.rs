@@ -106,6 +106,8 @@ pub const CAPABILITIES: &[&str] = &[
     "TestFingerprint",
     "Unsubscribe",
     "WatchPrompts",
+    "WrongPinsSeen",
+    "WrongPinsTold",
 ];
 
 /// What `GetPasskeyMethods` names instead of `fingerprint` while the reader is being started: a touch
@@ -207,6 +209,7 @@ pub mod status {
         TPM_CLEARED,
         PIN_EXPIRES_SOON,
         PIN_EXPIRED,
+        WRONG_PINS,
     ];
 
     /// The code of a user whose PIN is locked after too many wrong attempts.
@@ -221,6 +224,44 @@ pub mod status {
             "Your PIN is locked for 1 minute.".to_string()
         } else {
             format!("Your PIN is locked for {minutes} minutes.")
+        }
+    }
+
+    /// The code of wrong PINs that were typed for a person and that they have not seen yet (ADR-0024, amendment of
+    /// 2026-12-29). Said only to the signed-in person, never at a sign-in.
+    pub const WRONG_PINS: &str = "wrong-pins";
+
+    /// The code of [`WRONG_PINS`] on the bus: the base code, `: `, how many, and when the first and the last were
+    /// typed in seconds since the Unix epoch, with commas between them.
+    #[must_use]
+    pub fn wrong_pins_code(number: u32, first: u64, last: u64) -> String {
+        format!("{WRONG_PINS}: {number},{first},{last}")
+    }
+
+    /// The number and the two times of a `wrong-pins` code; `None` for any other code and for a parameter that is
+    /// not three numbers, the first of them at least 1.
+    #[must_use]
+    pub fn wrong_pins_of(code: &str) -> Option<(u32, u64, u64)> {
+        let (base, parameter) = split_code(code);
+        let mut parts = parameter.filter(|_| base == WRONG_PINS)?.split(',');
+        let mut next = || {
+            let part = parts.next()?;
+            let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+            digits.then(|| part.parse::<u64>().ok()).flatten()
+        };
+        let (number, first, last) = (next()?, next()?, next()?);
+        let number = u32::try_from(number).ok().filter(|number| *number > 0)?;
+        parts.next().is_none().then_some((number, first, last))
+    }
+
+    /// The sentence of [`WRONG_PINS`]. It has no times: the Agent does not know the person's time zone, so whoever
+    /// shows it takes them from the code.
+    #[must_use]
+    pub fn wrong_pins_sentence(number: u32) -> String {
+        if number == 1 {
+            "Somebody typed a wrong PIN for your account.".to_string()
+        } else {
+            format!("Somebody typed {number} wrong PINs for your account.")
         }
     }
 
@@ -1147,6 +1188,30 @@ mod tests {
             assert_eq!(days_of_pin_expires_soon(odd), None, "{odd}");
         }
         assert_eq!(split_code("tpm-cleared"), ("tpm-cleared", None));
+    }
+
+    #[test]
+    fn wrong_pins_carry_their_number_and_times() {
+        use super::status::{split_code, wrong_pins_code, wrong_pins_of, CODES};
+        let code = wrong_pins_code(8, 1_766_700_000, 1_766_700_900);
+        assert_eq!(code, "wrong-pins: 8,1766700000,1766700900");
+        assert!(CODES.contains(&split_code(&code).0));
+        assert_eq!(
+            wrong_pins_of(&code),
+            Some((8, 1_766_700_000, 1_766_700_900))
+        );
+        for other in [
+            "wrong-pins",
+            "wrong-pins: 8",
+            "wrong-pins: 8,1",
+            "wrong-pins: 0,1,2",
+            "wrong-pins: 8,1,2,3",
+            "wrong-pins: 8,+1,2",
+            "wrong-pins: 8,,2",
+            "pin-paused: 8,1,2",
+        ] {
+            assert_eq!(wrong_pins_of(other), None, "{other}");
+        }
     }
 
     #[test]

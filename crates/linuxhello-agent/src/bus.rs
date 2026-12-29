@@ -2170,6 +2170,28 @@ impl AgentService {
         self.api().get_pin_state(caller).map_err(to_bus)
     }
 
+    /// The caller's notification told them that somebody typed wrong PINs for their account; from now on that is no
+    /// news any more (ADR-0024, amendment of 2026-12-29).
+    async fn wrong_pins_told(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        self.api().wrong_pins_told(&caller).map_err(to_bus)
+    }
+
+    /// The caller has seen on the settings page that somebody typed wrong PINs for their account; the Agent forgets
+    /// it. The PIN lock keeps its count.
+    async fn wrong_pins_seen(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        self.api().wrong_pins_seen(&caller).map_err(to_bus)
+    }
+
     /// Returns the websites for which the caller has a passkey in the TPM that the Agent keeps a
     /// record of: names only, and only ever the caller's own (ADR-0027, amendment of 2026-12-22).
     async fn list_passkey_websites(
