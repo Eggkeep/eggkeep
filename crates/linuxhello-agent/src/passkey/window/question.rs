@@ -288,7 +288,8 @@ fn check_within(
                 // A refusal or a closed prompt that came while the PIN was checked wins over it.
                 Ok(()) if cancel.is_cancelled() || seat.refused() => return Err(cancelled()),
                 Ok(()) => return Ok(()),
-                Err(end) if seat.opened && end == failure(PromptReason::NotRecognised) => {
+                // Asked for counts, not open: the PIN may be faster than systemd's answer.
+                Err(end) if seat.asked() && end == failure(PromptReason::NotRecognised) => {
                     seat.ask_again();
                 }
                 Err(end) => return Err(end),

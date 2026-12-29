@@ -231,6 +231,19 @@ fn a_wrong_pin_in_the_window_asks_again_and_counts() {
 }
 
 #[test]
+fn a_wrong_pin_that_is_faster_than_the_window_asks_again_too() {
+    let rig = Rig::new();
+    let change = rig.change("a");
+    // Not waited for: the window may not have been started yet.
+    rig.ask(&change).unwrap();
+    let first = rig.desk.question(ALICE).unwrap();
+    rig.send(&change, WRONG);
+    eventually(|| rig.desk.question(ALICE).expect("it still asks").request != first.request);
+    rig.send(&change, RIGHT);
+    assert_eq!(change.ended.join().unwrap(), Ok(()));
+}
+
+#[test]
 fn a_refused_question_changes_nothing() {
     let rig = Rig::new();
     let change = rig.change("a");

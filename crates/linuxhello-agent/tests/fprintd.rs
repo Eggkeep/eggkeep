@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 
 use common::pin::{pin_extras, private_dir, send_pin};
 use common::{call, connect, is_error, my_uid, next_within, pid, run, signals, Daemon};
-use linuxhello_agent::bus::{serve_with_extras, Extras, Fingerprints};
+use linuxhello_agent::bus::{serve_with_extras, Extras, Fingerprints, PromptWindow};
 use linuxhello_agent::methods::fingerprint::{FingerprintMethod, Fprintd};
 use linuxhello_agent::methods::pin::{PinVerifier, VerifyError};
 use linuxhello_agent::orchestrator::{Cancel, Method, MethodEnd};
+use linuxhello_agent::passkey::window::WindowUnit;
 use linuxhello_agent::passkeylist::Locks;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
+use linuxhello_agent::promptpeer::PromptPeer;
 use linuxhello_agent::state::Config;
 use linuxhello_dbus::{EnrolStep, PromptReason, PromptResult};
 use zbus::connection::Builder;
@@ -1259,4 +1261,241 @@ fn a_finger_test_signs_nobody_in() {
             );
         });
     }
+}
+
+/// Notes when the prompt window is started and stopped.
+#[derive(Clone, Default)]
+struct WindowLog(Arc<Mutex<Vec<&'static str>>>);
+
+impl WindowUnit for WindowLog {
+    fn start(&self, _uid: u32) -> bool {
+        self.0.lock().unwrap().push("start");
+        true
+    }
+    fn stop(&self, _uid: u32) {
+        self.0.lock().unwrap().push("stop");
+    }
+}
+
+/// A page, the prompt window, the PIN socket, what the fingerprint service was asked and what the window did.
+struct Asking {
+    page: zbus::Connection,
+    window: zbus::Connection,
+    socket: std::path::PathBuf,
+    log: Log,
+    shown: WindowLog,
+}
+
+impl Asking {
+    /// The question the window is told, once it is told one that is not number `old`.
+    async fn question(&self, old: Option<u64>) -> (u64, String) {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(reply) = call(&self.window, "GetPinRequest", &()).await {
+                let (request, reason): (u64, String) = reply.body().deserialize().unwrap();
+                if Some(request) != old {
+                    return (request, reason);
+                }
+            }
+            assert!(Instant::now() < until, "the window was never told");
+            async_io::Timer::after(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// The person types `pin` in the window for question `request`.
+    async fn types(&self, request: u64, pin: &[u8]) {
+        call(&self.window, "ExpectRequestedPin", &(request,))
+            .await
+            .expect("announced");
+        send_pin(&self.socket, pin);
+    }
+}
+
+/// Runs `test` with an Agent that takes one connection for its prompt window.
+fn asking(test: impl AsyncFnOnce(Asking)) {
+    let daemon = Daemon::start();
+    run(async {
+        let mut setup = Setup::with(vec![]);
+        setup.enrolled.push("left-thumb");
+        let (_fprintd, log) = fake_fprintd(&daemon, setup).await;
+        let dir = private_dir();
+        let (extras, socket) = pin_extras(dir.path());
+        let (page, window) = (connect(&daemon).await, connect(&daemon).await);
+        let own = window.unique_name().unwrap().to_string();
+        let shown = WindowLog::default();
+        let extras = Extras {
+            prompt_window: Some(PromptWindow {
+                desk: Arc::default(),
+                check: Arc::new(move |_, caller, waiting| {
+                    let is_window = caller.as_str() == own && waiting.contains(&my_uid());
+                    Box::pin(async move {
+                        if is_window {
+                            PromptPeer::Pinned
+                        } else {
+                            PromptPeer::Refused
+                        }
+                    })
+                }),
+                unit: Arc::new(shown.clone()),
+            }),
+            ..extras
+        };
+        let _agent = agent_with(&daemon, Some(dir.path()), extras).await;
+        test(Asking {
+            page,
+            window,
+            socket,
+            log,
+            shown,
+        })
+        .await;
+    });
+}
+
+const DENIED: &str = "io.github.LinuxHello.Error.Denied";
+const INVALID: &str = "io.github.LinuxHello.Error.InvalidArgument";
+const BUSY: &str = "io.github.LinuxHello.Error.LimitReached";
+
+#[test]
+fn a_pin_from_the_window_lets_the_change_of_the_page_happen() {
+    asking(async |on| {
+        let id = open_prompt(&on.page, "ask").await;
+        let mut results = signals(&on.page, "Result").await;
+        call(&on.page, "DeleteFingerprint", &(id.as_str(), "left-thumb"))
+            .await
+            .unwrap();
+        call(&on.page, "AskForPin", &(id.as_str(),)).await.unwrap();
+        let (first, reason) = on.question(None).await;
+        assert_eq!(reason, "finger-delete");
+        // A wrong PIN is not the end: the window hears a new number, and the page hears nothing.
+        on.types(first, b"0000").await;
+        let (second, reason) = on.question(Some(first)).await;
+        assert_eq!(reason, "finger-delete");
+        assert!(on.log.lines().is_empty(), "{:?}", on.log.lines());
+        assert!(is_error(
+            &call(&on.window, "ExpectRequestedPin", &(first,)).await,
+            DENIED
+        ));
+        on.types(second, b"1234").await;
+        let signal = next_within(&mut results, 5_000).await.expect("a result");
+        let (_p, result, _r, _s): (String, String, String, u32) =
+            signal.body().deserialize().unwrap();
+        assert_eq!(result, "success");
+        let lines = on.log.lines();
+        assert!(lines.contains(&"DeleteEnrolledFinger left-thumb".to_string()));
+        assert_eq!(*on.shown.0.lock().unwrap(), ["start", "stop"]);
+        assert!(is_error(
+            &call(&on.window, "GetPinRequest", &()).await,
+            DENIED
+        ));
+    });
+}
+
+#[test]
+fn a_page_asks_and_only_the_window_gets_the_question() {
+    asking(async |on| {
+        let id = open_prompt(&on.page, "ask").await;
+        let mut results = signals(&on.page, "Result").await;
+        call(&on.page, "OpenEnrolment", &(id.as_str(),))
+            .await
+            .unwrap();
+        // Nobody asked yet, so the window is told nothing either.
+        for client in [&on.page, &on.window] {
+            assert!(is_error(&call(client, "GetPinRequest", &()).await, DENIED));
+        }
+        call(&on.page, "AskForPin", &(id.as_str(),)).await.unwrap();
+        let (request, _) = on.question(None).await;
+        // The page that asked is refused like any other program.
+        for refused in [
+            call(&on.page, "GetPinRequest", &()).await,
+            call(&on.page, "ExpectRequestedPin", &(request,)).await,
+            call(&on.page, "RefusePinRequest", &(request,)).await,
+            // It is no passkey request.
+            call(&on.window, "GetPasskeyRequest", &()).await,
+            call(&on.window, "ExpectPasskeyPin", &(request,)).await,
+        ] {
+            assert!(is_error(&refused, DENIED), "{refused:?}");
+        }
+        // One question at a time.
+        assert!(is_error(
+            &call(&on.page, "AskForPin", &(id.as_str(),)).await,
+            BUSY
+        ));
+        // The person refuses, and nothing is opened.
+        call(&on.window, "RefusePinRequest", &(request,))
+            .await
+            .expect("refused");
+        let signal = next_within(&mut results, 5_000).await.expect("a result");
+        let (_p, result, _r, _s): (String, String, String, u32) =
+            signal.body().deserialize().unwrap();
+        assert_eq!(result, "cancelled");
+        assert_eq!(
+            change(&on.page, &on.socket, &id, DELETE_THUMB, None).await,
+            None,
+            "no round is open"
+        );
+    });
+}
+
+#[test]
+fn the_window_is_told_the_reason_by_the_agent() {
+    asking(async |on| {
+        for (n, (member, finger, reason)) in [
+            ("EnrolFingerprint", Some("left-thumb"), "finger-add"),
+            ("DeleteFingerprint", Some("left-thumb"), "finger-delete"),
+            ("OpenEnrolment", None, "fingers-and-face"),
+            (
+                "SetUserPolicy",
+                Some("[methods]\nbiometrics_allowed = false\n"),
+                "policy-change",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = open_prompt(&on.page, &format!("ask-{n}")).await;
+            let started = change(&on.page, &on.socket, &id, (member, finger), None).await;
+            assert_eq!(started, None, "{member} waits for the PIN");
+            // The call takes the prompt alone, so the page has no word in it.
+            call(&on.page, "AskForPin", &(id.as_str(),)).await.unwrap();
+            let (request, told) = on.question(None).await;
+            assert_eq!(told, reason);
+            let mut results = signals(&on.page, "Result").await;
+            call(&on.window, "RefusePinRequest", &(request,))
+                .await
+                .unwrap();
+            next_within(&mut results, 5_000).await.expect("a result");
+        }
+    });
+}
+
+#[test]
+fn only_the_opener_of_the_prompt_asks_for_the_pin_in_the_window() {
+    asking(async |on| {
+        let id = open_prompt(&on.page, "ask").await;
+        call(&on.page, "OpenEnrolment", &(id.as_str(),))
+            .await
+            .unwrap();
+        // Another connection of the same person.
+        assert!(is_error(
+            &call(&on.window, "AskForPin", &(id.as_str(),)).await,
+            DENIED
+        ));
+        assert!(on.shown.0.lock().unwrap().is_empty(), "no window opened");
+    });
+}
+
+#[test]
+fn a_change_without_a_reason_is_not_asked_about_in_the_window() {
+    asking(async |on| {
+        // Nothing runs on the prompt, and then a finger test, which needs no PIN.
+        let id = open_prompt(&on.page, "ask").await;
+        let ask = async || call(&on.page, "AskForPin", &(id.as_str(),)).await;
+        assert!(is_error(&ask().await, INVALID));
+        call(&on.page, "TestFingerprint", &(id.as_str(),))
+            .await
+            .unwrap();
+        assert!(is_error(&ask().await, INVALID));
+        assert!(on.shown.0.lock().unwrap().is_empty(), "no window opened");
+    });
 }
