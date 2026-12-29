@@ -2302,14 +2302,23 @@ impl AgentService {
 
     /// Tells the prompt window which request it must show: the request's number and the website, as
     /// the request names it. Only the window the Agent started for the caller's waiting request
-    /// gets an answer (ADR-0034, point 3).
+    /// gets an answer (ADR-0034, point 3). The window asks this first, whatever it was started for. When a
+    /// question of a settings page waits for it instead, the answer is `Denied` as well, but it is no
+    /// refusal of the caller and is not recorded
+    /// (`the_windows_own_first_look_is_not_audited_as_a_refusal`).
     async fn get_passkey_request(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(u64, String), AgentError> {
-        let (caller, found) = self.window_request(&header, connection).await;
+        // One look at the caller and the desk: `Some(None)` is the window with a page's question.
+        let read = |desk: &Desk, uid| match desk.waiting(uid) {
+            Some(waiting) => Some(Some(waiting)),
+            None => desk.question(uid).map(|_| None),
+        };
+        let (caller, found) = self.window_asks(&header, connection, read).await;
         let (_, _, waiting) = self.api().audited(&caller, found).map_err(to_bus)?;
+        let waiting = waiting.ok_or_else(|| to_bus(ApiError::Denied))?;
         Ok((waiting.request, waiting.rp_id))
     }
 
