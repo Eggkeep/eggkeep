@@ -26,6 +26,7 @@ fn no_arguments_help_and_its_flags_print_every_command() {
             "notify [--stay]",
             "doctor",
             "doctor --before-firmware-update",
+            "policy check <file>...",
             "policy show --user <name|uid>",
             "policy reset --user <name|uid>",
             "purge --user <name|uid>",

@@ -17,8 +17,9 @@ use std::io::Write;
 type Section = (&'static str, &'static [(&'static str, &'static str)]);
 
 /// Every way to call the program, in the order of the help: first what everybody runs for their own
-/// account, then what reads or changes files that only root and the Agent can open.
-const COMMANDS: [Section; 2] = [
+/// account, then what an administrator runs without root, then what reads or changes files that only
+/// root and the Agent can open.
+const COMMANDS: [Section; 3] = [
     (
         "For your own account:",
         &[
@@ -37,6 +38,13 @@ const COMMANDS: [Section; 2] = [
                 "show what needs attention on the desktop; Plasma starts this when you sign in",
             ),
         ],
+    ),
+    (
+        "For the administrator, without sudo:",
+        &[(
+            "policy check <file>...",
+            "say whether policy files are good, before you place them",
+        )],
     ),
     (
         "For the administrator, with sudo:",
