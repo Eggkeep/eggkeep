@@ -145,6 +145,34 @@ fn a_file_that_cannot_be_trusted_refuses_every_attempt() {
 }
 
 #[test]
+fn a_file_that_cannot_be_looked_at_is_not_a_missing_file() {
+    // Only "there is no such file" is a first start. Here a file stands where the directory should be.
+    let (tmp, file) = setup();
+    fs::write(tmp.path().join("pinlock.toml"), "").unwrap();
+    let below = PinLockFile::new(tmp.path().join("pinlock.toml/lock"), file.owner_uid);
+    assert_eq!(load(&below).err(), Some(PinLockError::BadRecords));
+}
+
+#[test]
+fn a_file_of_one_mebibyte_is_read_and_a_larger_one_refuses_every_attempt() {
+    let (_tmp, file) = setup();
+    let record = "[[record]]\nuid = 1000\nfailures = 1\nlockouts = 0\nlocked_until = 0\n#";
+    let sized = |bytes: usize| format!("{record}{}", "x".repeat(bytes - record.len()));
+    write_new_file(&file.path, sized(1_048_576).as_bytes()).unwrap();
+    assert_eq!(load(&file).unwrap().records().len(), 1);
+    write_new_file(&file.path, sized(1_048_577).as_bytes()).unwrap();
+    assert_eq!(load(&file).err(), Some(PinLockError::BadRecords));
+}
+
+#[test]
+fn a_directory_that_cannot_be_synced_is_an_error() {
+    // A save must not say that it is done when the new file's name may not survive a crash.
+    let (tmp, file) = setup();
+    assert!(sync_directory_of(&file.path).is_ok());
+    assert!(sync_directory_of(&tmp.path().join("absent/pinlock.toml")).is_err());
+}
+
+#[test]
 fn save_replaces_the_file_with_mode_0600() {
     let (tmp, file) = setup();
     let path = tmp.path().join("pinlock.toml");

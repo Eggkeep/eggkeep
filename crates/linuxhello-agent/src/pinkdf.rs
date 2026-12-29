@@ -33,7 +33,9 @@ use argon2::{
     Algorithm, Argon2, AssociatedData, Block, Params as Argon2Params, ParamsBuilder, Version,
 };
 use unicode_normalization::{is_nfkc_quick, IsNormalized};
-use zeroize::{Zeroize, Zeroizing};
+#[cfg(test)]
+use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// The bytes of the salt: random, one per user, kept with the user's root-key record.
 pub const SALT_BYTES: usize = 16;
@@ -337,11 +339,6 @@ fn stretch_in(
     // `normalised` is wiped when it goes out of scope; say so for the part that was in use too.
     drop(normalised);
     Ok(Stretched(out))
-}
-
-/// Wipes a buffer; for callers that hold a PIN of their own.
-pub fn wipe(buffer: &mut [u8]) {
-    buffer.zeroize();
 }
 
 #[cfg(test)]
