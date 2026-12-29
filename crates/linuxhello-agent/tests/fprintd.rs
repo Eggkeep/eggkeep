@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use common::pin::{pin_extras, private_dir, send_pin};
 use common::{call, connect, is_error, my_uid, next_within, pid, run, signals, Daemon};
+use linuxhello_agent::audit::{Audit, AuditSink, Event};
 use linuxhello_agent::bus::{serve_with_extras, Extras, Fingerprints, PromptWindow};
 use linuxhello_agent::methods::fingerprint::{FingerprintMethod, Fprintd};
 use linuxhello_agent::methods::pin::{PinVerifier, VerifyError};
@@ -1277,13 +1278,36 @@ impl WindowUnit for WindowLog {
     }
 }
 
-/// A page, the prompt window, the PIN socket, what the fingerprint service was asked and what the window did.
+/// Keeps what the Agent audits.
+#[derive(Clone, Default)]
+struct Audited(Arc<Mutex<Vec<Event>>>);
+
+impl AuditSink for Audited {
+    fn record(&self, event: &Event) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+impl Audited {
+    /// How many refused requests were recorded.
+    fn refusals(&self) -> usize {
+        let events = self.0.lock().unwrap();
+        events
+            .iter()
+            .filter(|event| format!("{event:?}").contains("kind: Denied"))
+            .count()
+    }
+}
+
+/// A page, the prompt window, the PIN socket, what the fingerprint service was asked, what the window did and
+/// what was audited.
 struct Asking {
     page: zbus::Connection,
     window: zbus::Connection,
     socket: std::path::PathBuf,
     log: Log,
     shown: WindowLog,
+    audited: Audited,
 }
 
 impl Asking {
@@ -1323,7 +1347,9 @@ fn asking(test: impl AsyncFnOnce(Asking)) {
         let (page, window) = (connect(&daemon).await, connect(&daemon).await);
         let own = window.unique_name().unwrap().to_string();
         let shown = WindowLog::default();
+        let audited = Audited::default();
         let extras = Extras {
+            audit: Some(Audit::new(Box::new(audited.clone()))),
             prompt_window: Some(PromptWindow {
                 desk: Arc::default(),
                 check: Arc::new(move |_, caller, waiting| {
@@ -1347,6 +1373,7 @@ fn asking(test: impl AsyncFnOnce(Asking)) {
             socket,
             log,
             shown,
+            audited,
         })
         .await;
     });
@@ -1434,6 +1461,33 @@ fn a_page_asks_and_only_the_window_gets_the_question() {
             None,
             "no round is open"
         );
+    });
+}
+
+#[test]
+fn the_windows_own_first_look_is_not_audited_as_a_refusal() {
+    asking(async |on| {
+        let id = open_prompt(&on.page, "ask").await;
+        let mut results = signals(&on.page, "Result").await;
+        call(&on.page, "OpenEnrolment", &(id.as_str(),))
+            .await
+            .unwrap();
+        call(&on.page, "AskForPin", &(id.as_str(),)).await.unwrap();
+        // The window looks for a passkey request first. None waits, but its own question does.
+        let look = async |client| call(client, "GetPasskeyRequest", &()).await;
+        assert!(is_error(&look(&on.window).await, DENIED));
+        assert_eq!(on.audited.refusals(), 0);
+        // Any other program that looks is recorded, with the same answer.
+        assert!(is_error(&look(&on.page).await, DENIED));
+        assert_eq!(on.audited.refusals(), 1);
+        // So is the window, once its question has ended.
+        let (request, _) = on.question(None).await;
+        call(&on.window, "RefusePinRequest", &(request,))
+            .await
+            .expect("refused");
+        next_within(&mut results, 5_000).await.expect("a result");
+        assert!(is_error(&look(&on.window).await, DENIED));
+        assert_eq!(on.audited.refusals(), 2);
     });
 }
 
