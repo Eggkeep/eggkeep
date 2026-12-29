@@ -918,7 +918,8 @@ pub async fn serve_with_extras(
 
 /// Whether the person confirmed `action` with the account password, asked by polkit about the connection `sender`; root
 /// needs no polkit. Otherwise how the job ends: `cancelled` for a closed dialog or prompt, `failure` for a wrong
-/// password and without polkit.
+/// password and without polkit. While polkit asks, the administrator window gets no method for that person; that ends
+/// with the answer, and at once when the caller closes the prompt or leaves (`the_wait_ends_when_the_caller_leaves`).
 fn confirmed(
     polkit: Option<&Polkit>,
     start: &ResetStart,
@@ -931,7 +932,11 @@ fn confirmed(
     };
     if start.needs_polkit {
         let answer = polkit.map_or(Answer::Unavailable, |polkit| {
-            futures_lite::future::block_on(polkit.check(sender, action))
+            let _waiting = start.waits.begin(start.subject);
+            futures_lite::future::block_on(futures_lite::future::or(
+                polkit.check(sender, action),
+                stopped(&start.stop),
+            ))
         });
         match answer {
             Answer::Yes => {}
@@ -944,6 +949,17 @@ fn confirmed(
         return Err(Outcome::new(PromptResult::Cancelled));
     }
     Ok(())
+}
+
+/// How often a job that waits for polkit looks whether its prompt was closed.
+const STOP_CHECK: Duration = Duration::from_millis(100);
+
+/// Ends once `stop` is set: the answer to a question that nobody waits for any more.
+async fn stopped(stop: &Cancel) -> Answer {
+    while !stop.is_cancelled() {
+        async_io::Timer::after(STOP_CHECK).await;
+    }
+    Answer::Dismissed
 }
 
 /// Applies the orchestrator's reports to the state store, one at a time, and sends the signals
@@ -1563,7 +1579,10 @@ impl AgentService {
     }
 
     /// Starts the authentication of a prompt for a context: the Agent runs the methods the
-    /// context allows, or for the lock screen a part of them (`unlock:pin`, `unlock:sensors`), and reports by the signals and `GetState`. Returns at once.
+    /// context allows, or for the lock screen a part of them (`unlock:pin`, `unlock:sensors`), and reports by the
+    /// signals and `GetState`. `admin-window` is polkit's administrator window: the rules of `sudo`, no method at all
+    /// unless the person is at this machine, and `Unavailable` while the Agent itself waits for that person's account
+    /// password (ADR-0027, amendment of 2026-12-29, second part; #799). Returns at once.
     async fn authenticate(
         &self,
         prompt_id: &str,
@@ -1622,12 +1641,17 @@ impl AgentService {
         self.spawn_job(&prompt, opener, move || {
             let mut methods = methods;
             if let Some((probe, audit)) = seat_check {
-                // The PIN is never refused for this reason: it is what the TPM checks, from anywhere.
-                let locality =
-                    process.map_or(Locality::Unknown, |pid| probe.locality(pid, start.subject));
+                let locality = if start.admin_window {
+                    probe.of_admin_window(start.opener_uid, process, start.subject)
+                } else {
+                    process.map_or(Locality::Unknown, |pid| probe.locality(pid, start.subject))
+                };
                 if let Some(why) = locality.refusal() {
                     audit.record(Event::sensors_refused(start.subject, why));
-                    methods.retain(|method| method.kind() == AuthMethod::Pin);
+                    // The PIN is never refused for this reason: it is what the TPM checks, from anywhere. Only the
+                    // administrator window is for somebody at this machine, and has the password for everybody else.
+                    methods
+                        .retain(|method| !start.admin_window && method.kind() == AuthMethod::Pin);
                 }
             }
             let mut reporter = ChannelReporter {

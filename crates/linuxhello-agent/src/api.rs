@@ -11,7 +11,7 @@
 //! C4 component: `dbusApi` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use linuxhello_dbus::{
     AuthMethod, PromptId, PromptReason, PromptResult, PromptState, SignIn, SignInPart, SIGNALS,
@@ -120,6 +120,68 @@ pub const PASSKEY_PROMPT: &str = "passkey";
 /// connection has it, and no caller passes the opener check for such a prompt.
 pub const AGENT_OPENER: &str = "linuxhello-agent";
 
+/// The argument of `Authenticate` for polkit's administrator window, KDE's "Authentication Required" (ADR-0027,
+/// amendment of 2026-12-29, second part; #799). It is no context of the policy: the rules are those of
+/// `sudo`.
+pub const ADMIN_WINDOW: &str = "admin-window";
+
+/// The policy context whose rules hold for [`ADMIN_WINDOW`] (`the_admin_window_follows_the_rules_of_sudo`).
+const ADMIN_WINDOW_RULES: &str = "sudo";
+
+/// For which users the Agent waits for the account password now, because it has asked polkit for a reset or for the
+/// early end of a lock or a pause, and how many such questions are open. polkit asks through the same PAM service for
+/// every action and does not tell it which one, so meanwhile the administrator window gets no method for that person:
+/// else the PIN would answer where the password is meant
+/// (`while_the_agent_waits_for_the_password_the_admin_window_gets_no_method`).
+#[derive(Clone, Debug, Default)]
+pub struct PasswordWaits(Arc<Mutex<HashMap<u32, usize>>>);
+
+impl PasswordWaits {
+    /// Notes that the Agent waits for the account password of `uid`, until what this returns is dropped. Call it
+    /// before polkit is asked: the window for that question can only open afterwards.
+    #[must_use]
+    pub fn begin(&self, uid: u32) -> PasswordWait {
+        *self.counts().entry(uid).or_default() += 1;
+        PasswordWait {
+            waits: self.clone(),
+            uid,
+        }
+    }
+
+    /// Whether the Agent waits for the account password of `uid`.
+    #[must_use]
+    pub fn waits_for(&self, uid: u32) -> bool {
+        self.counts().contains_key(&uid)
+    }
+
+    /// The counts. A thread that panicked while it held them left them whole: each change is one step.
+    fn counts(&self) -> MutexGuard<'_, HashMap<u32, usize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One open question for the account password; it ends when this is dropped, by a panic too.
+#[derive(Debug)]
+pub struct PasswordWait {
+    /// Where it is counted.
+    waits: PasswordWaits,
+    /// Whose password it is.
+    uid: u32,
+}
+
+impl Drop for PasswordWait {
+    /// Counts the question off, and forgets the user with the last one.
+    fn drop(&mut self) {
+        let mut counts = self.waits.counts();
+        if let Some(count) = counts.get_mut(&self.uid) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.uid);
+            }
+        }
+    }
+}
+
 /// Why the request layer refused a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
@@ -204,6 +266,8 @@ pub struct AuthStart {
     pub context: String,
     /// Which part of the sign-in was asked for.
     pub part: SignInPart,
+    /// Whether polkit's administrator window asks ([`ADMIN_WINDOW`]).
+    pub admin_window: bool,
     /// The methods the context allows for the subject, and how many must succeed.
     pub rule: MethodRule,
     /// Set when the prompt closes; the orchestrator stops at once.
@@ -255,6 +319,8 @@ pub struct ResetStart {
     pub subject: u32,
     /// Whether polkit must be asked first: for anyone but root.
     pub needs_polkit: bool,
+    /// Where to note that the Agent waits for the subject's account password while polkit asks for it.
+    pub waits: PasswordWaits,
     /// Set when the prompt closes; the job stops at once.
     pub stop: Cancel,
     /// Which job this is: its reports reach the prompt only while this is the prompt's current
@@ -318,6 +384,8 @@ pub struct Api {
     running_subject: HashMap<(u32, PromptId), u32>,
     /// What each running job does, for the audit record of its end.
     running_action: HashMap<(u32, PromptId), Action>,
+    /// For whom the Agent waits for the account password now.
+    password_waits: PasswordWaits,
     /// The PIN lock, when the Agent has one.
     pin_lock: Option<Arc<PinLockService>>,
     /// What says whether a user's PIN key is still in the TPM, when the Agent has one.
@@ -355,6 +423,7 @@ impl Api {
             audit: Arc::new(Audit::none()),
             running: HashMap::new(),
             retiring: HashMap::new(),
+            password_waits: PasswordWaits::default(),
             next_generation: 1,
             running_subject: HashMap::new(),
             running_action: HashMap::new(),
@@ -921,7 +990,8 @@ impl Api {
 
     /// Starts the authentication of a prompt (`Authenticate`, ADR-0023 amendment 2026-11-19):
     /// checks that the caller opened the prompt, which user it is for and what the policy of that
-    /// user allows in `context` (which may name a part of the lock screen's sign-in, [`SignIn`]), and records that one authentication is running. The caller then
+    /// user allows in `context` (which may name a part of the lock screen's sign-in, [`SignIn`], or the administrator
+    /// window, [`ADMIN_WINDOW`]), and records that one authentication is running. The caller then
     /// runs the orchestrator with what this returns and reports through
     /// [`Api::agent_report`]. Only the connection that opened the prompt may ask.
     ///
@@ -929,9 +999,10 @@ impl Api {
     ///
     /// [`ApiError::Denied`] without a caller uid or connection name, for a prompt that is not the
     /// caller's, one that does not exist and one with no subject (one text for all);
-    /// [`ApiError::InvalidArgument`] for a malformed id or a context that is not one of the four;
+    /// [`ApiError::InvalidArgument`] for a malformed id or a context that is not one of these;
     /// [`ApiError::LimitReached`] while an authentication of this prompt runs;
-    /// [`ApiError::Unavailable`] without a policy store.
+    /// [`ApiError::Unavailable`] without a policy store, and for the administrator window while the Agent waits for
+    /// the account password of the prompt's user.
     pub fn begin_authentication(
         &mut self,
         caller: Caller,
@@ -951,12 +1022,21 @@ impl Api {
     ) -> Result<AuthStart, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
+        let admin_window = context == ADMIN_WINDOW;
+        let context = if admin_window {
+            ADMIN_WINDOW_RULES
+        } else {
+            context
+        };
         let SignIn { context, part } = SignIn::parse(context).ok_or(ApiError::InvalidArgument)?;
         let peer = Peer(caller.peer.ok_or(ApiError::Denied)?.as_str().to_string());
         let subject = self
             .store
             .subject_of(uid, &prompt, Some(&peer))?
             .ok_or(ApiError::Denied)?;
+        if admin_window && self.password_waits.waits_for(subject) {
+            return Err(ApiError::Unavailable);
+        }
         if self.running.contains_key(&(uid, prompt.clone())) {
             return Err(ApiError::LimitReached);
         }
@@ -970,6 +1050,7 @@ impl Api {
             subject,
             context: context.to_string(),
             part,
+            admin_window,
             rule,
             stop,
             generation,
@@ -1201,6 +1282,7 @@ impl Api {
             prompt,
             subject,
             needs_polkit: uid != 0,
+            waits: self.password_waits.clone(),
             stop,
             generation,
         })
@@ -4309,6 +4391,58 @@ mod tests {
             let started = api.begin_pin_change(root(), &id, change, has_pin);
             assert!(matches!(started, Err(ApiError::Denied)));
         }
+    }
+
+    #[test]
+    fn the_admin_window_follows_the_rules_of_sudo() {
+        let (mut api, _recorder, _tmp, id) = authentication_setup();
+        let opener = on_peer(1000, ":1.1");
+        let mut started = |context| {
+            let start = api.begin_authentication(opener, &id, context).unwrap();
+            let ended = Update::Result(Outcome::new(PromptResult::Failure));
+            api.agent_report(1000, &start.prompt, ended);
+            start
+        };
+        let (window, sudo) = (started(ADMIN_WINDOW), started("sudo"));
+        assert_eq!((window.context, window.part), (sudo.context, sudo.part));
+        assert_eq!(window.rule, sudo.rule);
+        assert!(window.admin_window && !sudo.admin_window);
+        for other in ["admin-window:pin", "Admin-window", "admin-window "] {
+            let refused = api.begin_authentication(opener, &id, other);
+            assert_eq!(refused.err(), Some(ApiError::InvalidArgument), "{other}");
+        }
+    }
+
+    #[test]
+    fn two_questions_for_the_password_are_one_wait_until_both_end() {
+        let waits = PasswordWaits::default();
+        let (first, second) = (waits.begin(1000), waits.begin(1000));
+        assert!(waits.waits_for(1000) && !waits.waits_for(1001));
+        drop(first);
+        assert!(waits.waits_for(1000));
+        // A job that panics ends its question too.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _second = second;
+            panic!("the job fails");
+        }));
+        assert!(panicked.is_err() && !waits.waits_for(1000));
+    }
+
+    #[test]
+    fn the_wait_for_one_persons_password_refuses_only_that_persons_admin_window() {
+        let (mut api, _recorder, _tmp, id) = authentication_setup();
+        let opener = on_peer(1000, ":1.1");
+        let other = api.password_waits.begin(1001);
+        assert!(api.begin_authentication(opener, &id, ADMIN_WINDOW).is_ok());
+        drop(other);
+        let (mut api, _recorder, _tmp, id) = authentication_setup();
+        let _own = api.password_waits.begin(1000);
+        // Who may not use the prompt learns nothing about the wait.
+        let stranger = api.begin_authentication(on_peer(1000, ":1.2"), &id, ADMIN_WINDOW);
+        assert_eq!(stranger.err(), Some(ApiError::Denied));
+        let refused = api.begin_authentication(opener, &id, ADMIN_WINDOW);
+        assert_eq!(refused.err(), Some(ApiError::Unavailable));
+        assert!(api.begin_authentication(opener, &id, "sudo").is_ok());
     }
 
     #[test]
