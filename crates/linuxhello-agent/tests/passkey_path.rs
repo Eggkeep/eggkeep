@@ -493,20 +493,19 @@ impl WholePath {
         std::thread::spawn(move || act_as_window(&window, &opened, &at_window, &pins));
 
         let desk = Arc::new(Desk::default());
-        let windows = Windows {
+        let windows: Arc<dyn WindowUnit> = Arc::new(Windows {
             person: Arc::clone(&person),
             asked_for: Arc::clone(&asked_for),
             opened: Mutex::new(open),
-        };
+        });
         let presence =
-            WindowPresence::new(Arc::clone(&desk), Arc::new(windows), Arc::new(|_| true)).with_pin(
-                PinCheck {
+            WindowPresence::new(Arc::clone(&desk), Arc::clone(&windows), Arc::new(|_| true))
+                .with_pin(PinCheck {
                     inbox,
                     lock: Arc::clone(&lock),
                     verifier: Arc::clone(&verifier) as Arc<dyn PinVerifier>,
                     clock: || 1_000,
-                },
-            );
+                });
         let route = Route {
             provider: RpProvider::Tpm,
             methods: 1,
@@ -524,7 +523,11 @@ impl WholePath {
             ctap_account: Some(my_uid()),
             key_holders: Some(Arc::new(Holds)),
             ctap_backend: Some(Arc::new(backend)),
-            prompt_window: Some(PromptWindow { desk, check }),
+            prompt_window: Some(PromptWindow {
+                desk,
+                check,
+                unit: windows,
+            }),
             ..Extras::default()
         };
         let (kernel, devices) = channel();

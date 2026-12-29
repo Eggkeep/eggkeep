@@ -21,6 +21,8 @@ QtObject {
     property bool secondPasskey: false
     property bool newPasskey: false
     property bool pinPaused: false
+    property string pinReason: ""
+    property bool pinWrong: false
     property string coloursJson: ""
     property var calls: []
     function load() { calls.push("load"); website = "stand-in.example"; phase = "waiting"; }

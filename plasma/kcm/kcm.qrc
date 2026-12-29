@@ -18,7 +18,10 @@
 <file alias="Feedback.qml">ui/Feedback.qml</file>
 <file alias="feedback.js">ui/feedback.js</file>
 <file alias="MoreInformation.qml">ui/MoreInformation.qml</file>
-<file alias="AskPin.qml">ui/AskPin.qml</file>
+<file alias="AskFirst.qml">ui/AskFirst.qml</file>
+<file alias="PinFirst.qml">ui/PinFirst.qml</file>
+<file alias="PinAsked.qml">ui/PinAsked.qml</file>
+<file alias="pinwindow.js">ui/pinwindow.js</file>
 <file alias="FingerPrint.qml">ui/FingerPrint.qml</file>
 <file alias="MethodPicture.qml">ui/MethodPicture.qml</file>
 <file alias="ResetSection.qml">ui/ResetSection.qml</file>

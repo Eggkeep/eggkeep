@@ -2245,6 +2245,98 @@ fn the_lock_screen_is_told_in_a_message_what_it_takes() {
     assert!(shown("sudo").is_empty(), "the question says it there");
 }
 
+/// KDE's administrator window drops the question of a module and shows its messages. The Agent is told that it is this
+/// window, and the conditions are those of `sudo`, because the status knows only the contexts of the policy.
+#[test]
+fn the_admin_window_is_told_in_a_message_what_it_takes() {
+    let mut agent = Script {
+        signals: [active(&["fingerprint", "pin"]), result("success", "", 0)].into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("2468")].into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    assert_eq!(code, Code::Success);
+    assert_eq!(
+        person.shown,
+        ["info: Type your PIN, or touch the fingerprint sensor, and press Enter. To use your password instead, type: password"]
+    );
+    assert!(agent
+        .calls
+        .contains(&"Authenticate(p1,admin-window)".to_string()));
+    assert!(agent.asked_status.iter().all(|asked| asked == "p1,sudo"));
+    assert!(!agent.asked_status.is_empty());
+}
+
+/// KDE's window keeps showing the last message, so after the word it must not go on asking for the PIN.
+#[test]
+fn the_admin_window_asks_for_the_password_after_the_word() {
+    let mut agent = Script {
+        signals: [active(&["pin"])].into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("password")].into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    assert_eq!(code, Code::Unavailable);
+    assert_eq!(
+        person.shown.last().map(String::as_str),
+        Some("info: Now type your account password and press Enter.")
+    );
+}
+
+/// A wrong PIN is refused, so that the window asks again and never takes the next try for the account password (P-32);
+/// a locked PIN goes on to the password.
+#[test]
+fn a_wrong_pin_in_the_admin_window_is_refused() {
+    for (end, code) in [("failed", Code::Denied), ("locked-out", Code::Unavailable)] {
+        let mut agent = Script {
+            signals: [active(&["fingerprint", "pin"]), pin_ended(end, 180)].into(),
+            ..Script::default()
+        };
+        let mut person = Person {
+            answers: [Some("1111")].into(),
+            ..Person::default()
+        };
+        assert_eq!(go_with("admin-window", &mut agent, &mut person).0, code);
+        assert_eq!(person.asked.len(), 1, "{end}");
+    }
+}
+
+/// While the Agent waits for the account password it refuses the window (P-100): the module steps aside, without a
+/// question, and the next one asks for the password.
+#[test]
+fn an_admin_window_the_agent_refuses_goes_on_to_the_password() {
+    let mut agent = Script {
+        refuse: vec!["Authenticate"],
+        ..Script::default()
+    };
+    let mut person = Person::default();
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    assert_eq!(code, Code::Unavailable);
+    assert!(person.asked.is_empty());
+    assert_eq!(
+        person.shown,
+        ["info: Use your account password here, not your PIN."]
+    );
+}
+
+/// polkit's helper is in no logind session, so the module does not look for one; the Agent looks at the person's own
+/// (P-100). Only this name is taken, and it has no parts.
+#[test]
+fn the_admin_window_is_not_held_to_a_session_of_its_own() {
+    assert!(!needs_local_seat(Some("admin-window")));
+    assert!(needs_local_seat(Some("sudo")) && needs_local_seat(Some("session")));
+    assert!(sign_in("admin-window").is_some());
+    for other in ["admin-window:pin", "admin-window ", "Admin-window", "admin"] {
+        assert!(sign_in(other).is_none(), "{other}");
+    }
+}
+
 /// Runs the flow with the PAM argument `argument`; the code and how long it took.
 fn go_with(argument: &str, agent: &mut Script, person: &mut Person) -> (Code, Duration) {
     let limits = Limits {

@@ -11,6 +11,8 @@
 //! 2026-11-22). An unknown severe code shows the Agent's sentence. It starts no program
 //! (ADR-0026) and shows nothing when the Agent does not answer. A notification about wrong PINs ends with a
 //! link to its answer on the website, where the desktop shows links and opens them itself (#853).
+//! One about a paused PIN also names the button that ends the pause, if this person may still use it and the
+//! settings pages are installed (#871); a file that they bring along, the only file it reads, says so.
 //!
 //! With `--stay`, as the autostart entry starts it, it then stays open and asks the Agent again each
 //! time the screen is unlocked, because that is when a person comes back to a computer at which somebody
@@ -20,12 +22,13 @@
 //! session bus.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Duration;
 
 use futures_lite::StreamExt;
 use linuxhello_dbus::status::{
     days_of_pin_expires_soon, minutes_of_pin_paused, split_code, tries_of_pin_pause_near,
-    PIN_EXPIRED, PIN_EXPIRES_SOON, PIN_PAUSED, PIN_PAUSE_NEAR,
+    PIN_EXPIRED, PIN_EXPIRES_SOON, PIN_PAUSED, PIN_PAUSED_WAY_OUT, PIN_PAUSE_NEAR,
 };
 use zbus::message::Type;
 use zbus::{Connection, MatchRule, MessageStream, Variant};
@@ -83,8 +86,21 @@ fn pause_in_words(minutes: u64) -> String {
     }
 }
 
-/// The notification for `condition`, or `None` when it is not one to show after login.
-fn note_for(condition: &Reported) -> Option<Note> {
+/// The file that the settings pages bring along: their category in the system settings. Without it there is
+/// no page to send anybody to.
+const SETTINGS_PAGES: &str = "/usr/share/systemsettings/categories/settings-linuxhello.desktop";
+
+/// How to end a pause at once, in the words of the settings page.
+const PAUSE_WAY_OUT: &str = "To use it now, open Linux Hello in the system settings, choose PIN and press \"Unlock the PIN now\". It asks for your account password.";
+
+/// Whether this computer has the settings page that ends a pause.
+fn has_settings_pages(host: &dyn Host) -> bool {
+    host.read(Path::new(SETTINGS_PAGES)).is_some()
+}
+
+/// The notification for `condition`, or `None` when it is not one to show after login. `pages` says whether
+/// the settings pages are installed.
+fn note_for(condition: &Reported, pages: bool) -> Option<Note> {
     let (base, _) = split_code(&condition.code);
     if base == PIN_EXPIRES_SOON {
         let days = days_of_pin_expires_soon(&condition.code)?;
@@ -113,10 +129,16 @@ fn note_for(condition: &Reported) -> Option<Note> {
     }
     if base == PIN_PAUSED {
         let time = pause_in_words(minutes_of_pin_paused(&condition.code)?);
+        // The Agent says who may still end the pause; its sentence is read for that alone (#871).
+        let way_out = if pages && condition.sentence.ends_with(PIN_PAUSED_WAY_OUT) {
+            format!(" {PAUSE_WAY_OUT}")
+        } else {
+            String::new()
+        };
         return Some(Note {
             summary: "Too many wrong PINs on this computer".to_string(),
             body: format!(
-                "Your PIN is paused to protect the computer's security chip. You can use it again in at most {time}. {NOT_YOU}"
+                "Your PIN is paused to protect the computer's security chip. You can use it again in at most {time}.{way_out} {NOT_YOU}"
             ),
             urgent: false,
             answer: Some(PIN_PAUSED_ANSWER),
@@ -141,9 +163,13 @@ fn note_for(condition: &Reported) -> Option<Note> {
 
 /// The notifications for `conditions`, at most three, severe ones first
 /// (`a_pin_that_expires_soon_gives_one_notification`, `only_what_to_act_on_is_notified`,
-/// `a_paused_pin_gives_one_notification_after_the_sign_in`).
-pub fn notes_for(conditions: &[Reported]) -> Vec<Note> {
-    let mut notes: Vec<Note> = conditions.iter().filter_map(note_for).collect();
+/// `a_paused_pin_gives_one_notification_after_the_sign_in`). `pages` says whether the settings pages are
+/// installed: only then a paused PIN names the way out there (`a_paused_pin_names_the_way_out_where_there_is_one`).
+pub fn notes_for(conditions: &[Reported], pages: bool) -> Vec<Note> {
+    let mut notes: Vec<Note> = conditions
+        .iter()
+        .filter_map(|condition| note_for(condition, pages))
+        .collect();
     notes.sort_by_key(|note| !note.urgent);
     notes.truncate(MAX_NOTIFICATIONS);
     notes
@@ -194,7 +220,7 @@ impl Told {
         let (now, worst) = Used::worst(&conditions);
         if now > self.0 {
             let shown = worst
-                .and_then(note_for)
+                .and_then(|condition| note_for(condition, has_settings_pages(host)))
                 .is_some_and(|note| notifier.show(&note));
             if !shown {
                 return;
@@ -211,7 +237,7 @@ pub fn stay(host: &dyn Host, notifier: &mut SessionNotifier) -> u8 {
     // Listens first, so that no unlock during the first question is missed.
     let unlocks = futures_lite::future::block_on(notifier.unlocks());
     let conditions = ask::get_status(host);
-    let code = show_all(conditions.as_deref(), notifier);
+    let code = show_all(conditions.as_deref(), has_settings_pages(host), notifier);
     let Ok(mut unlocks) = unlocks else {
         return 1;
     };
@@ -252,17 +278,18 @@ impl Unlocks {
 /// Returns 0 when everything there was to show was shown (also when there was nothing), 1 when
 /// the Agent did not answer or the service refused a notification.
 pub fn run(host: &dyn Host, notifier: &mut dyn Notifier) -> u8 {
-    show_all(ask::get_status(host).as_deref(), notifier)
+    let conditions = ask::get_status(host);
+    show_all(conditions.as_deref(), has_settings_pages(host), notifier)
 }
 
 /// Shows what to act on of `conditions`, the Agent's answer, through `notifier`; returns what [`run`]
-/// returns.
-fn show_all(conditions: Option<&[Reported]>, notifier: &mut dyn Notifier) -> u8 {
+/// returns. `pages` is as in [`notes_for`].
+fn show_all(conditions: Option<&[Reported]>, pages: bool, notifier: &mut dyn Notifier) -> u8 {
     let Some(conditions) = conditions else {
         return 1;
     };
     let mut code = 0;
-    for note in notes_for(conditions) {
+    for note in notes_for(conditions, pages) {
         if !notifier.show(&note) {
             code = 1;
         }

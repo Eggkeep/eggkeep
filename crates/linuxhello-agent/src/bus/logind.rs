@@ -32,6 +32,7 @@
 //! [fail closed]: https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/12-glossary.md#fail-closed
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -129,6 +130,23 @@ pub fn judge_managed(uid: u32, sessions: &[SessionFacts]) -> Locality {
 pub trait SessionProbe: Send + Sync {
     /// The locality of the process; [`Locality::Unknown`] when it cannot be told.
     fn locality(&self, pid: u32, subject: u32) -> Locality;
+
+    /// Whether the person `subject` is at this machine, whatever program asks: the verdict of [`judge_managed`] on
+    /// that person's sessions; [`Locality::Unknown`] when it cannot be told.
+    fn person(&self, subject: u32) -> Locality;
+
+    /// The locality for polkit's administrator window, which `opener` asked for from `process`. polkit's helper is
+    /// root and may be in no session, so root is asked only about the person. Any other program must also be at this
+    /// machine itself, as for `sudo`: else one that an SSH session left behind could start the reader by naming the
+    /// window (`only_root_asks_for_the_admin_window_from_outside_a_session`).
+    fn of_admin_window(&self, opener: u32, process: Option<u32>, subject: u32) -> Locality {
+        match self.person(subject) {
+            Locality::Local if opener != 0 => {
+                process.map_or(Locality::Unknown, |pid| self.locality(pid, subject))
+            }
+            person => person,
+        }
+    }
 }
 
 /// The probe that asks logind over the system bus.
@@ -157,18 +175,30 @@ impl LogindProbe {
     }
 }
 
-impl SessionProbe for LogindProbe {
-    fn locality(&self, pid: u32, subject: u32) -> Locality {
-        let address = self.address.clone();
-        // The question runs on a thread of its own so that the limit holds even when logind never
-        // answers; such a thread is left to end by itself.
+impl LogindProbe {
+    /// The answer to `question`, or [`Locality::Unknown`] after the limit. The question runs on a thread of its own so
+    /// that the limit holds even when logind never answers; such a thread is left to end by itself.
+    fn within_the_limit(
+        &self,
+        question: impl Future<Output = Locality> + Send + 'static,
+    ) -> Locality {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = sender.send(futures_lite::future::block_on(ask(address, pid, subject)));
+            let _ = sender.send(futures_lite::future::block_on(question));
         });
         receiver
             .recv_timeout(self.limit)
             .unwrap_or(Locality::Unknown)
+    }
+}
+
+impl SessionProbe for LogindProbe {
+    fn locality(&self, pid: u32, subject: u32) -> Locality {
+        self.within_the_limit(ask(self.address.clone(), pid, subject))
+    }
+
+    fn person(&self, subject: u32) -> Locality {
+        self.within_the_limit(ask_person(self.address.clone(), subject))
     }
 }
 
@@ -256,6 +286,17 @@ async fn ask_managed(connection: &Connection, pid: u32, subject: u32) -> Localit
         return Locality::NoSeat;
     }
     match sessions_on(connection).await {
+        Some(sessions) => judge_managed(subject, &sessions),
+        None => Locality::Unknown,
+    }
+}
+
+/// Where the person `subject` is, from the facts of every session.
+async fn ask_person(address: Option<String>, subject: u32) -> Locality {
+    let Ok(connection) = connect(address.as_deref()).await else {
+        return Locality::Unknown;
+    };
+    match sessions_on(&connection).await {
         Some(sessions) => judge_managed(subject, &sessions),
         None => Locality::Unknown,
     }
@@ -637,6 +678,43 @@ fn facts_of(properties: &HashMap<String, OwnedVariant>) -> Option<(bool, String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Says where the person is, and where the process 7 is; no other process is known.
+    struct Told {
+        person: Locality,
+        process: Locality,
+    }
+
+    impl SessionProbe for Told {
+        fn locality(&self, pid: u32, _subject: u32) -> Locality {
+            assert_eq!(pid, 7);
+            self.process
+        }
+        fn person(&self, _subject: u32) -> Locality {
+            self.person
+        }
+    }
+
+    #[test]
+    fn only_root_asks_for_the_admin_window_from_outside_a_session() {
+        use Locality::{Inactive, Local, NoSeat, Remote, Unknown};
+        let window = |person, process, opener, pid| {
+            Told { person, process }.of_admin_window(opener, pid, 1000)
+        };
+        // polkit's helper: root, in no session.
+        assert_eq!(window(Local, NoSeat, 0, Some(7)), Local);
+        assert_eq!(window(Local, NoSeat, 0, None), Local);
+        // Any other program is asked about itself as well.
+        assert_eq!(window(Local, Local, 1000, Some(7)), Local);
+        assert_eq!(window(Local, NoSeat, 1000, Some(7)), NoSeat);
+        assert_eq!(window(Local, Local, 1000, None), Unknown);
+        // Nobody gets past a person who is not at this machine, root included.
+        for away in [Remote, NoSeat, Inactive, Unknown] {
+            for opener in [0, 1000] {
+                assert_eq!(window(away, Local, opener, Some(7)), away);
+            }
+        }
+    }
 
     #[test]
     fn only_sudo_and_session_need_a_seat() {

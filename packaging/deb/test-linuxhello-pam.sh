@@ -11,6 +11,7 @@ root="$here/../.."
 mkdir "$dir/share" "$dir/vendor" "$dir/xdg"
 cp "$root"/scripts/prototype/{pam-insert.awk,lock-screen-pam.sh} "$root"/crates/pam-linuxhello/pam.d/kde-{unavailable,sensors} "$dir/share/"
 export LH_PAM_ETC="$dir" LH_PAM_VENDOR="$dir/vendor" LH_XDG="$dir/xdg" LINUXHELLO_SHARE="$dir/share" LH_PAM_ETC_TEST=yes
+export LH_POLKIT_HELPER_UNIT="$dir/polkit-helper.service"
 cmd="$here/linuxhello-pam"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
@@ -82,6 +83,35 @@ reset; cp "$dir/sudo-i" "$dir/before"
 check "disable sudo gives back the file of sudo -i too" 'cmp -s "$dir/sudo-i" "$dir/before" && [ ! -e "$dir/sudo-i.linuxhello-orig" ]'
 rm "$dir/sudo-i"
 check "a computer without a file for sudo -i is no failure" '"$cmd" enable sudo >/dev/null && [ ! -e "$dir/sudo-i" ] && "$cmd" disable sudo >/dev/null'
+
+# KDE's administrator window (ADR-0027, amendment of 2026-12-29, second part; #799). Ubuntu 26.04 ships polkit's PAM
+# file in /usr/lib/pam.d alone, and polkit starts its helper as a unit.
+reset
+printf '#%%PAM-1.0\n@include common-auth\n@include common-account\n' > "$dir/vendor/polkit-1"
+"$cmd" enable sudo >/dev/null
+check "admin window: a polkit nobody has tried is left alone" '[ ! -e "$dir/polkit-1" ] && "$cmd" status > "$dir/status" \&\& grep -qx "sudo    enabled" "$dir/status"'
+touch "$LH_POLKIT_HELPER_UNIT"
+check "admin window: status says that it is left out" '"$cmd" status > "$dir/status" \&\& grep -q "^sudo    enabled (not for KDE.s administrator window;" "$dir/status"'
+"$cmd" complete >/dev/null; "$cmd" complete >/dev/null
+check "admin window: complete adds it once where sudo is on, before common-auth, with its own context" \
+  '[ "$(count "$dir/polkit-1")" = 1 ] && [ "$(line_of "$dir/polkit-1" "context=admin-window # linux-hello")" = 2 ] && [ "$(line_of "$dir/polkit-1" common-auth)" = 3 ]'
+check "admin window: the file of Ubuntu is not touched" '[ "$(count "$dir/vendor/polkit-1")" = 0 ]'
+check "admin window: status is plain again" '"$cmd" status > "$dir/status" \&\& grep -qx "sudo    enabled" "$dir/status"'
+check "admin window: disable sudo says so and leaves nothing behind" \
+  '"$cmd" disable sudo > "$dir/said" && grep -q "off for sudo and KDE.s administrator window\\." "$dir/said" && [ -z "$(ls "$dir"/polkit-1* 2>/dev/null)" ]'
+"$cmd" complete >/dev/null
+check "admin window: complete turns nothing on where sudo is off" '[ -z "$(ls "$dir"/polkit-1* 2>/dev/null)" ]'
+"$cmd" enable sudo >/dev/null; "$cmd" enable sudo >/dev/null
+check "admin window: enable sudo turns it on, twice leaves one line" '[ "$(count "$dir/polkit-1")" = 1 ]'
+"$cmd" disable --all >/dev/null
+check "admin window: disable --all leaves nothing behind" '[ -z "$(ls "$dir"/polkit-1* 2>/dev/null)" ]'
+"$cmd" enable sudo >/dev/null; echo '# mine' >> "$dir/polkit-1"; "$cmd" disable sudo >/dev/null
+check "admin window: a copy that was changed is kept, without Linux Hello" 'grep -q "^# mine" "$dir/polkit-1" && [ "$(count "$dir/polkit-1")" = 0 ]'
+rm -f "$dir"/polkit-1*
+printf 'auth required pam_unix.so\n' > "$dir/polkit-1"; cp "$dir/polkit-1" "$dir/before"
+"$cmd" enable sudo >/dev/null; "$cmd" disable sudo >/dev/null
+check "admin window: the administrator's own file comes back as it was" 'cmp -s "$dir/polkit-1" "$dir/before" && [ "$(cd "$dir" && echo polkit-1*)" = polkit-1 ]'
+rm -f "$dir"/polkit-1* "$dir/vendor/polkit-1" "$LH_POLKIT_HELPER_UNIT"
 
 reset
 check "an unknown context is refused" '! "$cmd" enable ssh 2>/dev/null'

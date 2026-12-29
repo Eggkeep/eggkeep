@@ -31,17 +31,18 @@ TestCase {
             function refresh() { calls.push("refresh"); }
             function openAnswer(name) { calls.push("openAnswer " + name); }
             function setPin(pin) { calls.push("setPin " + pin); pinResult = "running"; }
-            function testPin(pin) { calls.push("testPin " + pin); pinResult = "testing"; }
-            function enrolFinger(finger, pin) { calls.push("enrolFinger " + finger + " " + pin); fingerResult = "recording"; }
-            function enrolFace(pin) { calls.push("enrolFace " + pin); faceResult = "recording"; }
+            function enrolFinger(finger) { calls.push("enrolFinger " + finger); fingerResult = "recording"; }
+            function enrolFace() { calls.push("enrolFace"); faceResult = "recording"; }
             function testFace() { calls.push("testFace"); faceResult = "testing"; }
             property bool roundOpen: false
-            function openRound(pin) { calls.push("openRound " + pin); }
-            function finishRound() { calls.push("finishRound"); roundOpen = false; }
+            property string roundResult: ""
+            function openRound() { calls.push("openRound"); roundResult = "asking"; }
+            function finishRound() { calls.push("finishRound"); roundOpen = false; roundResult = ""; }
             function testFinger() { calls.push("testFinger"); fingerResult = "testing"; }
             function cancel() { calls.push("cancel"); }
         }
     }
+    TextInput { id: paste }
     Component { id: setupItem; Setup { width: 780; height: 640 } }
     Component { id: finishedSpy; SignalSpy { signalName: "finished" } }
 
@@ -50,6 +51,11 @@ TestCase {
         var setup = createTemporaryObject(setupItem, test, { settings: settings, reachable: true });
         if (step) setup.step = step;
         return setup;
+    }
+    // The person answers Linux Hello's own window: "open" for the right PIN, or how it ended.
+    function answer(setup, result) {
+        if (result === "open") setup.settings.roundOpen = true;
+        setup.settings.roundResult = result;
     }
     // Records the face and lets the countdown run out.
     function picture(setup) {
@@ -172,9 +178,10 @@ TestCase {
         compare(part(setup, "finger-name").text, "Left ring finger");
         mouseClick(part(setup, "left-thumb"));
         compare(part(setup, "hands").chosen, "left-ring-finger", "a recorded finger cannot be chosen");
-        part(setup, "finger-pin").text = "246810";
         part(setup, "record-finger").clicked();
-        compare(setup.settings.calls, ["enrolFinger left-ring-finger 246810"]);
+        compare(setup.settings.calls, ["openRound"], "nothing is recorded before the PIN");
+        answer(setup, "open");
+        compare(setup.settings.calls, ["openRound", "enrolFinger left-ring-finger"]);
     }
 
     function test_the_print_fills_with_every_touch() {
@@ -209,13 +216,11 @@ TestCase {
 
     function proven(extra) {
         var setup = show(Object.assign({ pinJson: '{"set":true}', fingersJson: "[]", faceJson: '{"has":false}' }, extra || {}), "pin");
-        part(setup, "test-field").text = "246810"; setup.testPin();
-        compare(part(setup, "test-field").text, "");
-        compare(setup.settings.calls, ["testPin 246810"], "no round before the Agent said so");
-        setup.settings.pinResult = "right";
-        compare(setup.settings.calls[1], "openRound 246810");
-        compare(setup.tryingPin, "", "the wizard keeps no PIN");
-        setup.settings.roundOpen = true;
+        part(setup, "try-pin").clicked();
+        compare(setup.settings.calls, ["openRound"]);
+        verify(!setup.pinWorks && part(setup, "test-said").text.indexOf("in the window") > 0);
+        answer(setup, "open");
+        verify(setup.pinWorks);
         setup.settings.calls = [];
         return setup;
     }
@@ -224,28 +229,32 @@ TestCase {
         var setup = proven();
         verify(part(setup, "pin-works").head.indexOf("It works") === 0);
         setup.goOn();
-        verify(!part(setup, "finger-pin").visible);
         setup.recordFinger();
-        compare(setup.settings.calls, ["enrolFinger right-index-finger "]);
+        compare(setup.settings.calls, ["enrolFinger right-index-finger"]);
         setup.settings.fingerResult = "recorded";
         verify(!part(setup, "finger-form").visible, "first the finished print");
         compare(part(setup, "print").complete, true);
         tryCompare(setup.settings, "fingerResult", "testing");
         compare(part(setup, "finger-said").text, "Now try it out: touch the sensor once more with this finger.");
         verify(part(setup, "skip-test").visible && !part(setup, "another-finger").visible);
+        verify(!part(setup, "print").complete, "grey: one more touch is needed");
+        tryCompare(part(setup, "print"), "shown", 0);
+        compare(part(setup, "print").Accessible.name, "Not tested yet");
         setup.settings.fingerResult = "failure: not-recognised";
-        verify(!part(setup, "print").complete && part(setup, "test-again").visible);
+        verify(!part(setup, "print").complete && part(setup, "print").missed && part(setup, "test-again").visible);
         part(setup, "test-again").clicked();
         setup.settings.fingerResult = "recognised";
         verify(part(setup, "finger-said").text.indexOf("It works.") === 0 && !part(setup, "test-again").visible);
+        verify(part(setup, "print").complete, "green: the finger works");
+        tryCompare(part(setup, "print"), "shown", 1);
         part(setup, "another-finger").clicked();
-        verify(part(setup, "finger-form").visible && !part(setup, "finger-pin").visible);
+        verify(part(setup, "finger-form").visible);
         compare(part(setup, "finger-said").text, "");
         setup.settings.calls = [];
         setup.recordFinger();
         setup.settings.fingerResult = "failure: duplicate";
         picture(setup);
-        compare(setup.settings.calls, ["enrolFinger right-index-finger ", "enrolFace "]);
+        compare(setup.settings.calls, ["enrolFinger right-index-finger", "enrolFace"]);
         setup.finished();
         verify(!setup.settings.roundOpen, "closing the window ends the round");
     }
@@ -255,24 +264,21 @@ TestCase {
         setup.goOn(); setup.recordFinger();
         setup.settings.roundOpen = false;
         setup.settings.fingerResult = "round-closed";
-        verify(part(setup, "finger-pin").visible && part(setup, "finger-form").visible);
-        verify(part(setup, "finger-said").text.indexOf("without your PIN is over") > 0);
         setup.settings.calls = [];
-        setup.recordFinger();
-        compare(setup.settings.calls, [], "nothing more is recorded without the PIN");
-        part(setup, "finger-pin").text = "246810"; setup.recordFinger();
-        compare(setup.settings.calls, ["enrolFinger right-index-finger 246810"]);
+        tryCompare(setup.settings, "roundResult", "asking");
+        compare(setup.settings.calls, ["openRound"], "nothing more is recorded without the PIN");
+        verify(part(setup, "finger-said").text.indexOf("without your PIN is over") > 0);
+        answer(setup, "open");
+        compare(setup.settings.calls, ["openRound", "enrolFinger right-index-finger"]);
     }
 
-    function test_a_wrong_pin_at_the_test_is_said_and_not_kept() {
+    function test_trying_out_the_pin_can_be_left() {
         var setup = show({ pinJson: '{"set":true}' }, "pin");
-        part(setup, "test-field").text = "999999"; setup.testPin();
-        setup.settings.pinResult = "failure: not-recognised";
-        compare(setup.tryingPin, "");
-        compare(setup.settings.calls, ["testPin 999999"]);
-        verify(!setup.pinWorks);
-        compare(part(setup, "test-said").text, "That is not your PIN. Try again.");
-        compare(part(setup, "pin-said").text, "");
+        part(setup, "try-pin").clicked();
+        verify(!part(setup, "next").enabled, "the window waits for the person");
+        answer(setup, "cancelled: ");
+        verify(!setup.pinWorks && part(setup, "try-pin").visible);
+        compare(part(setup, "test-said").text, "Nothing was changed.");
         verify(part(setup, "next").enabled, "the test can be left out");
     }
 
@@ -287,25 +293,22 @@ TestCase {
         type("246810"); keyClick(Qt.Key_Return);
         compare(setup.settings.calls, ["setPin 246810"]);
         setup.settings.pinResult = "success"; setup.settings.pinJson = '{"set":true}';
-        type("246810"); keyClick(Qt.Key_Return);
-        compare(setup.settings.calls[1], "testPin 246810");
-        setup.settings.pinResult = "right";
-        compare(setup.settings.calls[2], "openRound 246810");
-        setup.settings.roundOpen = true;
+        keyClick(Qt.Key_Return);
+        compare(setup.settings.calls[1], "openRound");
+        answer(setup, "open");
         keyClick(Qt.Key_Return);
         compare(setup.step, "finger");
-        verify(!part(setup, "finger-pin").visible, "the PIN is not asked for twice in a row");
         part(setup, "record-finger").forceActiveFocus(); keyClick(Qt.Key_Return);
-        compare(setup.settings.calls[3], "enrolFinger right-index-finger ");
+        compare(setup.settings.calls[2], "enrolFinger right-index-finger", "the PIN is not asked for twice in a row");
         setup.settings.fingerResult = "recorded"; setup.settings.fingersJson = '["right-index-finger"]';
-        tryVerify(function () { return setup.settings.calls[4] === "testFinger"; });
+        tryVerify(function () { return setup.settings.calls[3] === "testFinger"; });
         setup.settings.fingerResult = "recognised";
         keyClick(Qt.Key_Return);
         compare(setup.step, "face");
         part(setup, "countdown").second = 1;
         keyClick(Qt.Key_Return);
-        tryVerify(function () { return setup.settings.calls.length === 6; });
-        compare(setup.settings.calls[5], "enrolFace ", "one PIN for the finger and the face");
+        tryVerify(function () { return setup.settings.calls.length === 5; });
+        compare(setup.settings.calls[4], "enrolFace", "one PIN for the finger and the face");
     }
 
     function test_two_different_pins_or_a_broken_rule_never_reach_the_agent() {
@@ -331,15 +334,7 @@ TestCase {
         part(setup, "new-pin").text = "246810"; part(setup, "again").text = "246810";
         setup.savePin();
         compare(part(setup, "new-pin").text + part(setup, "again").text, "");
-        setup.settings.pinResult = "success";
-        setup.step = "finger";
-        part(setup, "finger-pin").text = "246810"; setup.recordFinger();
-        compare(part(setup, "finger-pin").text, "");
-        setup.settings.fingerResult = "recorded";
-        setup.step = "face";
-        part(setup, "face-pin").text = "246810"; picture(setup);
-        compare(part(setup, "face-pin").text, "");
-        for (var name of ["new-pin", "again", "finger-pin", "face-pin"])
+        for (var name of ["new-pin", "again"])
             compare(part(setup, name).echoMode, TextInput.Password, name);
     }
 
@@ -347,8 +342,22 @@ TestCase {
         var setup = show({ pinJson: '{"set":true}' }, "done");
         verify(part(setup, "no-face").visible);
         verify(part(setup, "no-face").text.indexOf("Howdy") > 0);
-        verify(part(setup, "no-face").text.indexOf("sudo linuxhello-face install") > 0);
+        verify(part(setup, "no-face").text.indexOf("the line below") > 0);
         verify(part(setup, "no-face").text.indexOf("appears in this window") > 0);
+    }
+
+    function test_the_wizard_lets_the_person_copy_the_command_that_installs_howdy() {
+        var setup = show({ pinJson: '{"set":true}' }, "done");
+        var command = part(setup, "face-command");
+        verify(command.visible);
+        verify(command.readOnly);
+        compare(command.text, "sudo linuxhello-face install");
+        part(setup, "copy-face-command").clicked();
+        compare(command.selectedText, command.text);
+        paste.text = ""; paste.paste();
+        compare(paste.text, "sudo linuxhello-face install");
+        setup.settings.faceJson = '{"has":false}';
+        verify(!command.visible, "the face can be used");
     }
 
     function test_the_face_step_appears_by_itself_once_howdy_is_there() {
@@ -391,11 +400,12 @@ TestCase {
         compare(part(setup, "finger-said").text, "That finger is already recorded, for you or for someone else.");
     }
 
-    function test_a_wrong_pin_and_a_face_that_does_not_match_are_told_apart() {
+    function test_a_window_that_was_closed_and_a_face_that_does_not_match_are_told_apart() {
         var setup = show({ pinJson: '{"set":true}', faceJson: '{"has":true}' }, "face");
-        part(setup, "face-pin").text = "999999"; picture(setup);
-        setup.settings.faceResult = "failure: not-recognised";
-        compare(part(setup, "face-said").text, "The PIN is not right. No face was recorded.");
+        part(setup, "record-face").clicked();
+        answer(setup, "cancelled: ");
+        compare(setup.settings.calls, ["openRound"]);
+        compare(part(setup, "face-said").text, "Nothing was changed.");
         part(setup, "test-face").clicked();
         setup.settings.faceResult = "failure: not-recognised";
         compare(part(setup, "face-said").text, "Not recognised.");
@@ -482,21 +492,22 @@ TestCase {
         var setup = show({ pinJson: '{"set":true}', faceJson: '{"has":false}' }, "face");
         var countdown = part(setup, "countdown");
         countdown.second = 200;
-        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        setup.recordFace();
+        verify(!countdown.counting && setup.busy, "the PIN first");
+        answer(setup, "open");
+        setup.settings.calls = [];
         compare(countdown.text, "3");
         compare(setup.settings.calls, [], "the camera waits");
         verify(setup.busy, "and nothing else starts meanwhile");
         tryCompare(countdown, "text", "2");
         tryCompare(countdown, "text", "1");
         tryVerify(function () { return setup.settings.calls.length === 1; });
-        compare(setup.settings.calls, ["enrolFace 246810"]);
-        compare(countdown.pin, "", "the PIN is not kept");
+        compare(setup.settings.calls, ["enrolFace"]);
         // Leaving the step ends it.
         setup.settings.faceResult = "failure: no-face";
         setup.settings.calls = [];
-        part(setup, "face-pin").text = "246810"; setup.recordFace();
+        setup.recordFace();
         setup.step = "pin";
-        compare(countdown.pin, "");
         wait(700);
         compare(setup.settings.calls, []);
     }

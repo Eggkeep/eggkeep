@@ -66,6 +66,8 @@ use crate::pinlock::service::PinLockService;
 use crate::pinsocket::PinTarget;
 use crate::policy::Policy;
 
+pub mod question;
+
 #[cfg(test)]
 mod tests;
 
@@ -153,12 +155,22 @@ struct Entry {
     answer: Sender<Ended>,
 }
 
-/// The requests that wait for a window, at most one per user.
+/// Everything that may wait for a window, behind one lock, so that a person has one question at a time.
+#[derive(Default)]
+struct Waits {
+    /// The passkey request of each uid that has one.
+    requests: HashMap<u32, Entry>,
+    /// The changes on settings pages that wait for a PIN, by the prompt they run on.
+    pages: HashMap<PinTarget, question::Page>,
+}
+
+/// What waits for a window: passkey requests, and the changes on settings pages that ask for the PIN there
+/// ([`question`]). At most one question per user.
 #[derive(Default)]
 pub struct Desk {
-    /// The request of each uid that has one.
-    entries: Mutex<HashMap<u32, Entry>>,
-    /// The number of the next request; never used twice while the Agent runs.
+    /// The requests and the changes.
+    entries: Mutex<Waits>,
+    /// The number of the next request or question; never used twice while the Agent runs.
     next: AtomicU64,
     /// Held while a window is started or stopped together with its entry, so that the end of one
     /// request cannot stop the window of the next (`a_newer_request_takes_over_and_keeps_its_window`).
@@ -166,22 +178,27 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// The map of requests.
-    fn lock(&self) -> MutexGuard<'_, HashMap<u32, Entry>> {
+    /// Everything that waits.
+    fn lock(&self) -> MutexGuard<'_, Waits> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The users whose request waits: the only ones whose window the Agent listens to
+    /// The users whose request or question waits: the only ones whose window the Agent listens to
     /// (`crate::promptpeer`).
     #[must_use]
     pub fn waiting_uids(&self) -> BTreeSet<u32> {
-        self.lock().keys().copied().collect()
+        let waits = self.lock();
+        let asked = waits.pages.values().filter_map(question::Page::asks);
+        waits.requests.keys().copied().chain(asked).collect()
     }
 
     /// What the window of `uid` must show, or `None` when no request waits.
     #[must_use]
     pub fn waiting(&self, uid: u32) -> Option<Waiting> {
-        self.lock().get(&uid).map(|entry| entry.waiting.clone())
+        self.lock()
+            .requests
+            .get(&uid)
+            .map(|entry| entry.waiting.clone())
     }
 
     /// Ends the wait of request `request` of `uid` with `answer`: a gesture the Agent has checked,
@@ -199,7 +216,7 @@ impl Desk {
         answer: Result<Gesture, NoGesture>,
     ) -> Result<(), ApiError> {
         let entry = {
-            let mut entries = self.lock();
+            let entries = &mut self.lock().requests;
             match entries.get(&uid) {
                 Some(entry)
                     if entry.waiting.request == request
@@ -225,8 +242,8 @@ impl Desk {
     /// [`ApiError::Denied`] when that request does not wait (any more), or an account was picked
     /// already; [`ApiError::InvalidArgument`] when there is no such account.
     pub fn choose(&self, uid: u32, request: u64, account: usize) -> Result<(), ApiError> {
-        let mut entries = self.lock();
-        let waiting = match entries.get_mut(&uid) {
+        let mut waits = self.lock();
+        let waiting = match waits.requests.get_mut(&uid) {
             Some(entry) if entry.waiting.request == request => &mut entry.waiting,
             _ => return Err(ApiError::Denied),
         };
@@ -243,6 +260,7 @@ impl Desk {
     /// Whether request `request` of `uid` waits and a gesture for it counts now.
     fn takes_gesture(&self, uid: u32, request: u64) -> bool {
         self.lock()
+            .requests
             .get(&uid)
             .is_some_and(|e| e.waiting.request == request && e.waiting.takes_gesture())
     }
@@ -250,7 +268,7 @@ impl Desk {
     /// Notes what the reader does for request `request` of `uid`; nothing when that request does
     /// not wait any more.
     fn set_reader(&self, uid: u32, request: u64, reader: Reader) {
-        if let Some(entry) = self.lock().get_mut(&uid) {
+        if let Some(entry) = self.lock().requests.get_mut(&uid) {
             if entry.waiting.request == request {
                 entry.waiting.reader = reader;
             }
@@ -258,6 +276,8 @@ impl Desk {
     }
 
     /// Puts a request of `uid` for `rp_id` on the desk, in place of an older one, whose wait ends.
+    /// `None` while a settings page asks the same person for the PIN: that window is theirs until it ends
+    /// (`one_question_at_a_time_for_a_person`).
     fn put(
         &self,
         uid: u32,
@@ -265,7 +285,11 @@ impl Desk {
         takes_pin: bool,
         accounts: &[Account],
         notices: &[&'static str],
-    ) -> (u64, Receiver<Ended>) {
+    ) -> Option<(u64, Receiver<Ended>)> {
+        let mut waits = self.lock();
+        if waits.pages.values().any(|page| page.asks() == Some(uid)) {
+            return None;
+        }
         let request = self.next.fetch_add(1, Ordering::SeqCst);
         let (answer, receiver) = channel();
         let waiting = Waiting {
@@ -277,8 +301,8 @@ impl Desk {
             chosen: None,
             notices: notices.to_vec(),
         };
-        self.lock().insert(uid, Entry { waiting, answer });
-        (request, receiver)
+        waits.requests.insert(uid, Entry { waiting, answer });
+        Some((request, receiver))
     }
 }
 
@@ -300,7 +324,7 @@ impl Drop for Seat<'_> {
         let desk = &self.presence.desk;
         let _turn = desk.turn.lock().unwrap_or_else(PoisonError::into_inner);
         {
-            let mut entries = desk.lock();
+            let entries = &mut desk.lock().requests;
             match entries.get(&self.uid) {
                 // A newer request has the window now.
                 Some(entry) if entry.waiting.request != request => return,
@@ -612,7 +636,10 @@ impl WindowPresence {
                 return (Err(NoGesture::Cancelled), None);
             }
             let pin = self.pin.as_ref().filter(|_| !paused);
-            let (request, receiver) = self.desk.put(uid, rp_id, pin.is_some(), accounts, &notices);
+            let put = self.desk.put(uid, rp_id, pin.is_some(), accounts, &notices);
+            let Some((request, receiver)) = put else {
+                return (Err(NoGesture::Refused), None);
+            };
             seat.request = Some(request);
             // Before the window starts, so that no PIN it sends can come too early.
             let pins = pin.and_then(|pin| pin.inbox.expect_for(pin_target(uid, request)));

@@ -183,9 +183,12 @@ fn a_refusal_names_the_request_that_was_shown() {
     let daemon = Daemon::start();
     futures_lite::future::block_on(async {
         let (_agent, calls, client) = setup(&daemon, Some(7)).await;
-        assert_eq!(refuse_request(&client, 7).await, Ok(()));
+        assert_eq!(refuse_request(&client, Shown::Passkey(7)).await, Ok(()));
         // A request that has ended: the one that waits now is not refused in its place.
-        assert_eq!(refuse_request(&client, 6).await, Err("Denied".to_string()));
+        assert_eq!(
+            refuse_request(&client, Shown::Passkey(6)).await,
+            Err("Denied".to_string())
+        );
         assert_eq!(
             *calls.lock().unwrap(),
             ["RefusePasskeyRequest 7", "RefusePasskeyRequest 6"]
@@ -201,13 +204,13 @@ fn the_pin_is_announced_for_the_shown_request_and_sent_only_over_the_pin_socket(
     futures_lite::future::block_on(async {
         let (_agent, calls, client) = setup(&daemon, Some(7)).await;
         let taken = socket.take_one(0);
-        let sent = answer_with_pin(&client, &socket.path, 7, &pin()).await;
+        let sent = answer_with_pin(&client, &socket.path, Shown::Passkey(7), &pin()).await;
         assert_eq!(sent, Ok(()));
         assert_eq!(taken.join().unwrap(), b"\0\x06246810");
         assert_eq!(*calls.lock().unwrap(), ["ExpectPasskeyPin 7"]);
         // A PIN the socket refuses is not reported as sent.
         let taken = socket.take_one(1);
-        let sent = answer_with_pin(&client, &socket.path, 7, &pin()).await;
+        let sent = answer_with_pin(&client, &socket.path, Shown::Passkey(7), &pin()).await;
         assert_eq!(sent, Err("Refused".to_string()));
         taken.join().unwrap();
     });
@@ -221,7 +224,7 @@ fn no_pin_is_sent_when_the_agent_refuses_the_announcement() {
     socket.listener.set_nonblocking(true).unwrap();
     futures_lite::future::block_on(async {
         let (_agent, _calls, client) = setup(&daemon, Some(7)).await;
-        let sent = answer_with_pin(&client, &socket.path, 6, &pin()).await;
+        let sent = answer_with_pin(&client, &socket.path, Shown::Passkey(6), &pin()).await;
         assert_eq!(sent, Err("Denied".to_string()));
         assert!(socket.listener.accept().is_err(), "nobody connected");
     });
@@ -351,4 +354,132 @@ fn without_the_notices_the_window_asks_as_usual() {
             assert_eq!(told, expected, "{codes:?}");
         });
     }
+}
+
+/// An Agent on which a settings page asks for the PIN: the question's numbers, one after another, and then
+/// nothing any more.
+struct AskingAgent {
+    calls: Calls,
+    numbers: Arc<Mutex<Vec<u64>>>,
+}
+
+impl AskingAgent {
+    fn is_now(&self, call: String, request: u64) -> Result<(), FakeError> {
+        self.calls.lock().unwrap().push(call);
+        match self.numbers.lock().unwrap().first() {
+            Some(now) if *now == request => Ok(()),
+            _ => Err(FakeError::Denied("no".into())),
+        }
+    }
+}
+
+#[zbus::interface(name = "io.github.LinuxHello.Agent1")]
+impl AskingAgent {
+    async fn get_passkey_request(&self) -> Result<(u64, String), FakeError> {
+        Err(FakeError::Denied("no".into()))
+    }
+    async fn get_pin_request(&self) -> Result<(u64, String), FakeError> {
+        let now = self.numbers.lock().unwrap().first().copied();
+        now.map(|number| (number, "finger-add".to_string()))
+            .ok_or_else(|| FakeError::Denied("no".into()))
+    }
+    async fn expect_requested_pin(&self, request: u64) -> Result<(), FakeError> {
+        self.is_now(format!("ExpectRequestedPin {request}"), request)
+    }
+    async fn refuse_pin_request(&self, request: u64) -> Result<(), FakeError> {
+        self.is_now(format!("RefusePinRequest {request}"), request)
+    }
+}
+
+/// The Agent's connection, its calls, the numbers of its question, and a client connection.
+async fn asking(
+    daemon: &Daemon,
+    numbers: Vec<u64>,
+) -> (Connection, Calls, Arc<Mutex<Vec<u64>>>, Connection) {
+    let (calls, numbers) = (Calls::default(), Arc::new(Mutex::new(numbers)));
+    let address = daemon.address.as_str();
+    let fake = AskingAgent {
+        calls: Arc::clone(&calls),
+        numbers: Arc::clone(&numbers),
+    };
+    let agent = zbus::connection::Builder::address(address)
+        .name(AGENT_BUS_NAME)
+        .serve_at(AGENT_OBJECT_PATH, fake)
+        .build()
+        .await
+        .unwrap();
+    let client = zbus::connection::Builder::address(address)
+        .build()
+        .await
+        .unwrap();
+    (agent, calls, numbers, client)
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn the_window_shows_the_question_of_a_page_when_no_passkey_waits() {
+    let daemon = Daemon::start();
+    futures_lite::future::block_on(async {
+        let (_agent, _calls, _numbers, client) = asking(&daemon, vec![4]).await;
+        let found = load_all(&client).await.unwrap();
+        assert_eq!(found.shown, Shown::Page(4));
+        assert_eq!((&*found.reason, &*found.website), ("finger-add", ""));
+    });
+    futures_lite::future::block_on(async {
+        // A passkey request waits, and it is the one that is shown.
+        let (_agent, _calls, client) = setup(&daemon, Some(7)).await;
+        let found = load_all(&client).await.unwrap();
+        assert_eq!(found.shown, Shown::Passkey(7));
+        assert_eq!((&*found.reason, &*found.website), ("", "bank.example"));
+    });
+    futures_lite::future::block_on(async {
+        let (_agent, _calls, _numbers, client) = asking(&daemon, vec![]).await;
+        assert_eq!(load_all(&client).await.err(), Some("Denied".to_string()));
+    });
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn a_new_number_says_that_the_pin_was_wrong() {
+    let daemon = Daemon::start();
+    futures_lite::future::block_on(async {
+        let (_agent, _calls, numbers, client) = asking(&daemon, vec![4, 5]).await;
+        assert_eq!(standing(&client, 4).await, Standing::Same);
+        numbers.lock().unwrap().remove(0);
+        assert_eq!(standing(&client, 4).await, Standing::Again(5));
+        assert_eq!(standing(&client, 5).await, Standing::Same);
+        numbers.lock().unwrap().clear();
+        assert_eq!(standing(&client, 5).await, Standing::Ended);
+    });
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn the_pin_of_a_page_is_announced_for_its_question() {
+    let daemon = Daemon::start();
+    let socket = PinSocket::bind("page");
+    futures_lite::future::block_on(async {
+        let (_agent, calls, _numbers, client) = asking(&daemon, vec![4]).await;
+        let taken = socket.take_one(0);
+        let sent = answer_with_pin(&client, &socket.path, Shown::Page(4), &pin()).await;
+        assert_eq!(sent, Ok(()));
+        assert_eq!(taken.join().unwrap(), b"\0\x06246810");
+        assert_eq!(refuse_request(&client, Shown::Page(4)).await, Ok(()));
+        // A question that has ended takes neither, and no PIN leaves the window.
+        socket.listener.set_nonblocking(true).unwrap();
+        let denied = Err("Denied".to_string());
+        let late = answer_with_pin(&client, &socket.path, Shown::Page(3), &pin()).await;
+        assert_eq!(late, denied);
+        assert!(socket.listener.accept().is_err(), "nobody connected");
+        assert_eq!(refuse_request(&client, Shown::Page(3)).await, denied);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                "ExpectRequestedPin 4",
+                "RefusePinRequest 4",
+                "ExpectRequestedPin 3",
+                "RefusePinRequest 3"
+            ]
+        );
+    });
 }

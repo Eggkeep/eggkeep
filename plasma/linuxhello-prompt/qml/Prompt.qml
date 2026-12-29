@@ -10,6 +10,9 @@
 // Each way to answer is a card with a large picture, a fingerprint or the number keys, so that the
 // person knows what to do before they read (#774). What belongs to the PIN is inside its card, and
 // refusing is apart from it. A face is not among them: it never counts for a passkey (ADR-0020).
+//
+// The same window asks for the PIN when a settings page needs it (ADR-0034, amendment of 2026-12-29). The Agent
+// names what the PIN is for by a code, and the sentence for it is here, so no program can put its own words in.
 import QtQuick
 import QtQuick.Controls.Basic
 
@@ -17,7 +20,7 @@ Rectangle {
     id: prompt
     objectName: "prompt"
 
-    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey, pinPaused, coloursJson; load(), choose(number),
+    // website, phase, fingerprint, fingerprintStarting, pin, accountsJson, chosen, newPasskey, secondPasskey, pinPaused, pinReason, pinWrong, coloursJson; load(), choose(number),
     // askMethods(), refuse(), sendPin(pin).
     required property var request
 
@@ -30,6 +33,22 @@ Rectangle {
     // Also while the PIN is checked: the Agent lets a refusal win over it. Not while an answer is on
     // its way.
     readonly property bool refusable: waiting || request.phase === "sent"
+
+    // Whether a settings page asks, and no website.
+    readonly property bool forPage: request.pinReason !== ""
+    readonly property string purpose: {
+        switch (request.pinReason) {
+        case "finger-add": return "Add a finger";
+        case "finger-delete": return "Delete a finger";
+        case "face-add": return "Add your face";
+        case "face-delete": return "Delete your face";
+        case "fingers-and-face": return "Change how you sign in";
+        case "passkey-list": return "Show your passkeys";
+        case "policy-change": return "Change a rule of Linux Hello";
+        }
+        // A newer Agent may have a reason this window does not know.
+        return "Change something in Linux Hello";
+    }
 
     // The accounts to pick from; empty when there is nothing to pick.
     readonly property var accounts: request.accountsJson ? JSON.parse(request.accountsJson) : []
@@ -97,6 +116,7 @@ Rectangle {
         : choosing ? "Choose the account to sign in with."
         : request.fingerprint && request.pin ? "Touch the fingerprint sensor, or type your PIN."
         : request.fingerprint ? "Touch the fingerprint sensor."
+        : forPage && request.pinWrong ? "Wrong PIN. Please try again."
         : request.pin ? "Type your Linux Hello PIN."
         : pinOut ? "Your PIN is locked for now."
         : "Waiting for Linux Hello…"
@@ -105,7 +125,8 @@ Rectangle {
     Timer {
         interval: 250
         // Nothing can answer before the account is picked.
-        running: prompt.waiting && !prompt.choosing
+        // For a page it also tells whether the PIN that was sent was wrong.
+        running: prompt.waiting && !prompt.choosing || prompt.forPage && prompt.request.phase === "sent"
         repeat: true
         triggeredOnStart: true
         onTriggered: prompt.request.askMethods()
@@ -116,6 +137,7 @@ Rectangle {
         function onPhaseChanged() {
             var phase = prompt.request.phase;
             if (phase === "failed" || phase === "refused") prompt.finished();
+            else if (phase === "waiting" && prompt.forPage) field.forceActiveFocus();
         }
         function onPinChanged() {
             if (prompt.request.pin) field.forceActiveFocus();
@@ -144,17 +166,17 @@ Rectangle {
                 spacing: 4
                 Text {
                     objectName: "what"
-                    text: prompt.request.newPasskey ? "A website wants to make a new passkey for you" : "A website asks for your passkey"
+                    text: prompt.forPage ? "Linux Hello asks for your PIN" : prompt.request.newPasskey ? "A website wants to make a new passkey for you" : "A website asks for your passkey"
                     color: prompt.colours.text
                     font.pixelSize: 13
                 }
                 Text {
                     objectName: "website"
-                    text: prompt.request.website
+                    text: prompt.forPage ? prompt.purpose : prompt.request.website
                     // Never read as markup, and never shortened: the end of the name says whose site it is.
                     textFormat: Text.PlainText
                     elide: Text.ElideNone
-                    wrapMode: Text.WrapAnywhere
+                    wrapMode: prompt.forPage ? Text.WordWrap : Text.WrapAnywhere
                     width: parent.width
                     color: prompt.colours.text
                     font.pixelSize: 22
@@ -429,7 +451,7 @@ Rectangle {
             id: refusal
             objectName: "refuse"
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Refuse"
+            text: prompt.forPage ? "Cancel" : "Refuse"
             enabled: prompt.refusable
             opacity: enabled ? 1 : 0.45
             width: 130

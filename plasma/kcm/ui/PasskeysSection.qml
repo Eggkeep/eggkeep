@@ -1,7 +1,7 @@
 // The passkey section (#762; ADR-0027, amendment of 2026-12-26): the websites that have a passkey in the
 // TPM, and after the PIN each passkey with its account and a button to delete it. The Agent keeps the list
 // open for this page alone, for five minutes at most and until the screen locks; the names leave the page
-// when it closes. The PIN goes to the Agent only through AgentSettings, over the PIN socket (ADR-0021).
+// when it closes. The PIN is typed in Linux Hello's own window, never here (#879).
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -28,7 +28,7 @@ ColumnLayout {
 
     function focusNext() {
         if (list !== null) hide.forceActiveFocus(Qt.TabFocusReason);
-        else if (pin.visible) pin.forceActiveFocus(Qt.TabFocusReason);
+        else if (show.visible) show.forceActiveFocus(Qt.TabFocusReason);
     }
 
     Connections {
@@ -92,23 +92,13 @@ ColumnLayout {
                     font { bold: true; pointSize: Kirigami.Theme.defaultFont.pointSize * 1.25 }
                     text: Passkeys.lockedTitle()
                 }
-                RowLayout {
-                    spacing: Kirigami.Units.smallSpacing
-                    Kirigami.PasswordField {
-                        id: pin
-                        objectName: "passkeys-pin"
-                        placeholderText: "Your PIN"
-                        Accessible.name: "PIN"
-                        onAccepted: if (show.enabled) show.clicked()
-                    }
-                    QQC2.Button {
-                        id: show
-                        objectName: "show-accounts"
-                        text: "Show my passkeys"
-                        highlighted: true
-                        enabled: pin.text !== "" && !section.busy
-                        onClicked: { section.settings.showPasskeys(pin.text); pin.text = ""; }
-                    }
+                QQC2.Button {
+                    id: show
+                    objectName: "show-accounts"
+                    text: "Show my passkeys"
+                    highlighted: true
+                    enabled: !section.busy
+                    onClicked: section.settings.showPasskeys()
                 }
                 QQC2.Label {
                     Layout.fillWidth: true
