@@ -285,6 +285,7 @@ fn a_capped_service_locks_at_the_lowered_limit_and_says_so() {
             allowed: 2
         })
     );
+    assert!(service.tpm_limit_known(), "nobody has to ask the TPM again");
     assert_eq!(service.record_failure(1000, 1_000), Ok(0));
     assert_eq!(
         service.record_failure(1000, 1_000),
@@ -348,6 +349,64 @@ fn the_lockout_clock_runs_with_the_boot_clock_and_not_with_the_system_clock() {
     let second = wall_clock_seconds();
     assert!(second >= first);
     assert!(second - first < 5);
+}
+
+#[test]
+fn the_lockout_clock_starts_at_the_time_of_day() {
+    // The lockout file keeps these times, so after a restart they mean something only when they are
+    // seconds since 1970 and not, for example, since the Agent started.
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(system_clock_seconds().abs_diff(today) < 5);
+    // The anchor may be as old as this test process, and somebody may set the clock meanwhile.
+    assert!(wall_clock_seconds().abs_diff(today) < 3600);
+}
+
+#[test]
+fn the_boot_clock_counts_since_the_computer_started() {
+    // The kernel says the same in /proc/uptime. A clock that stood still would never end a lockout.
+    let uptime = fs::read_to_string("/proc/uptime").unwrap();
+    let uptime: u64 = uptime.split('.').next().unwrap().parse().unwrap();
+    assert!(boot_clock_seconds().abs_diff(uptime) < 5);
+}
+
+/// Ends the pause of every PIN for user 1000, as the account password does, and returns what it found.
+fn end_pause(service: &PinLockService) -> EarlyEnd {
+    service.end_early(1000, 1_000, Pause::On, true).unwrap()
+}
+
+#[test]
+fn a_try_of_a_pause_that_got_no_answer_is_given_back() {
+    let dir = crate::private_tempdir();
+    let service = Arc::new(PinLockService::start(file_in(&dir), LIMITS));
+    assert!(service.reserve_pause_try(1000).is_none(), "still paused");
+    assert_eq!(end_pause(&service), EarlyEnd::Possible);
+    // More of them than the three tries there are.
+    for n in 0..5 {
+        assert!(service.reserve_pause_try(1000).is_some(), "try {n}");
+    }
+    for n in 0..3 {
+        let running = service.reserve_pause_try(1000);
+        running.unwrap_or_else(|| panic!("wrong PIN {n}")).failed();
+    }
+    assert!(service.reserve_pause_try(1000).is_none(), "three in all");
+}
+
+#[test]
+fn the_end_of_a_pause_lets_a_person_end_the_next_one_also_after_a_restart() {
+    let dir = crate::private_tempdir();
+    let service = Arc::new(PinLockService::start(file_in(&dir), LIMITS));
+    assert_eq!(end_pause(&service), EarlyEnd::Possible);
+    for _ in 0..3 {
+        service.reserve_pause_try(1000).unwrap().failed();
+    }
+    assert_eq!(end_pause(&service), EarlyEnd::UsedUp);
+    service.pause_over();
+    drop(service);
+    let restarted = PinLockService::start(file_in(&dir), LIMITS);
+    assert_eq!(end_pause(&restarted), EarlyEnd::Possible);
 }
 
 #[test]

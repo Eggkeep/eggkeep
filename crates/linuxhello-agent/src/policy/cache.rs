@@ -320,6 +320,7 @@ impl PolicyCache {
 
 #[cfg(test)]
 mod tests {
+    use super::{stamp_of, PolicyCache};
     use crate::policy::{load, Policy, UserPolicyStore};
     use crate::private_tempdir;
     use std::fs;
@@ -587,6 +588,52 @@ mod tests {
         let loads = store.loads();
         store.policy_of(1000);
         assert_eq!(store.loads(), loads + 1, "the cache is off");
+    }
+
+    #[test]
+    fn a_replaced_or_removed_admin_file_leaves_the_cache_on() {
+        // The kernel also says that the old file's own watch is gone. That is not a lost watch of
+        // the directory: without the difference, one edit would turn the cache off until a restart.
+        let (_root, admin, store) = setup(EIGHT);
+        write_admin(&admin, "20-more.toml", "");
+        store.policy_of(1000);
+        write_admin(&admin, "10-site.toml", TEN);
+        fs::remove_file(admin.join("20-more.toml")).unwrap();
+        assert_eq!(min_length(&store.policy_of(1000)), 10);
+        let loads = store.loads();
+        assert_eq!(min_length(&store.policy_of(1000)), 10);
+        assert_eq!(store.loads(), loads, "answered from the cache");
+    }
+
+    #[test]
+    fn a_user_layer_that_cannot_be_looked_at_is_not_an_absent_one() {
+        let root = private_tempdir();
+        let file = root.path().join("policy.toml");
+        assert_eq!(stamp_of(&file), Ok(None), "absent");
+        fs::write(&file, "").unwrap();
+        assert!(matches!(stamp_of(&file), Ok(Some(_))));
+        // A file stands where the directory should be.
+        assert_eq!(stamp_of(&file.join("policy.toml")), Err(()));
+    }
+
+    #[test]
+    fn a_forgotten_user_is_loaded_again_and_nobody_else() {
+        let (root, admin, store) = setup(EIGHT);
+        let cache = PolicyCache::watching(&admin).unwrap();
+        let absent = root.path().join("absent.toml");
+        let loads = |uid: u32| {
+            let mut loaded = false;
+            cache.get(uid, &absent, || {
+                loaded = true;
+                fresh(&store, &admin, uid)
+            });
+            loaded
+        };
+        assert!(loads(1000) && loads(1001));
+        assert!(!loads(1000) && !loads(1001));
+        cache.forget(1000);
+        assert!(loads(1000));
+        assert!(!loads(1001));
     }
 
     #[test]
