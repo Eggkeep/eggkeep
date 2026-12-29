@@ -166,6 +166,10 @@ put $p 644 "$rules/50-linuxhello-agent.rules" $polkit/rules.d/50-linuxhello-agen
 put $p 644 "$rules/52-linuxhello-kpxc-bridge.rules" $polkit/rules.d/52-linuxhello-kpxc-bridge.rules
 put $p 644 "$sec/polkit/io.github.LinuxHello.policy" $polkit/actions/io.github.LinuxHello.policy
 put $p 644 "$root/plasma/autostart/linuxhello-notify.desktop" /etc/xdg/autostart/linuxhello-notify.desktop
+# Where the administrator places policy files. The Agent refuses the directory if anyone but root can
+# change it or its parent, so both get their mode here and not from an administrator's umask.
+install -d -m755 "$work/$p/etc/linuxhello" "$work/$p/etc/linuxhello/policy.d"
+put $p 644 "$root/policy/policy.example.toml" /usr/share/doc/linuxhello/policy.example.toml
 finish $p
 
 p=libpam-linuxhello
