@@ -30,7 +30,7 @@ pub const LOGIN_LINE: &str = "/run/linuxhello/login.conf";
 pub enum Says {
     /// The PIN is needed first, and it is taken.
     PinFirst,
-    /// The PIN is needed first, and it is paused for somebody: only the account password works for everybody.
+    /// The PIN is needed first, and nobody's is taken: only the account password works.
     PinPaused,
 }
 
@@ -141,6 +141,13 @@ pub fn pin_needed_first(
     !holders.iter().any(|uid| typed(*uid)) && holders.iter().any(|uid| sensor(*uid))
 }
 
+/// Whether the login screen should say that the PIN is paused: `held_back` holds for every one of the
+/// `holders`. Whoever ended the pause with the account password has a PIN that works, and a line that names
+/// nobody must not hide it (`one_pin_that_works_is_asked_for`).
+pub fn pin_paused(holders: &[u32], held_back: impl Fn(u32) -> bool) -> bool {
+    !holders.is_empty() && holders.iter().all(|uid| held_back(*uid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +204,13 @@ mod tests {
     #[test]
     fn a_paused_pin_is_not_asked_for() {
         assert_eq!(followed(&[true]), [Says::PinPaused.file()]);
+    }
+
+    #[test]
+    fn one_pin_that_works_is_asked_for() {
+        assert!(pin_paused(&[1000, 1001], |_| true));
+        assert!(!pin_paused(&[1000, 1001], |uid| uid == 1001));
+        assert!(!pin_paused(&[], |_| true));
     }
 
     #[test]
