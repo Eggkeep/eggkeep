@@ -30,4 +30,4 @@ This folder is an Obsidian vault and renders on GitHub. Links are standard relat
 - Every note carries the frontmatter from [templates](templates/).
 - Diagrams: Mermaid in notes, Structurizr DSL for C4 (`architecture/workspace.dsl`).
 - Scripts and commands are marked **tested** or **untested**.
-- `main` is protected: edit on a branch, commit with `git commit -s`, open a pull request.
+- `main` is protected: edit on a branch, commit, open a pull request. A person signs off each commit with `git commit -s`, which adds a line saying that they may contribute the change. A coding agent never does; [CONTRIBUTING.md](../CONTRIBUTING.md#developer-certificate-of-origin) says who certifies its commits.
