@@ -1,5 +1,5 @@
 //! A round of changes to a person's fingers and face after one PIN (ADR-0027, amendment of 2026-12-28;
-//! #827): `OpenEnrolment` on a prompt with the PIN on the PIN socket, then each change on the same prompt
+//! #827): `OpenEnrolment` on a prompt, the PIN in the Agent's window (#879), then each change on the same prompt
 //! with no PIN, until the person presses Done, leaves the page, or [`QUIET`] passes without a change.
 //!
 //! The Agent decides whether the round is open; the page only stops counting on it a little earlier. When
@@ -12,9 +12,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use zbus::Connection;
-use zeroize::Zeroizing;
 
-use super::{act, call, open_flow, unless_stopped};
+use super::{act, call, open_flow, unless_stopped, Pins};
 
 /// How long the page keeps a round without a change: a little less than the Agent's minute.
 pub(crate) const QUIET: Duration = Duration::from_secs(55);
@@ -65,6 +64,8 @@ impl Change {
 pub(crate) enum Told {
     /// The PIN was right: changes need none now.
     Open,
+    /// No round opened, and why.
+    NotOpened(String),
     /// A touch of a finger recording: the step, how many are done and needed.
     Step(String, u32, u32),
     /// This change ended, with `Ok` or with why not.
@@ -73,50 +74,47 @@ pub(crate) enum Told {
     Closed,
 }
 
-/// Opens a round with `pin`, makes the change `first`, if there is one, and then every change that `orders`
-/// brings. Ends when
-/// the page drops its sender, when `quiet` passes without a change, when the person cancels one with `stop`,
-/// and when the Agent closed the round. A wrong PIN is told as the end of `first`, or as [`Told::Closed`] without one, and
-/// no round opens.
-#[allow(clippy::too_many_arguments)] // one round, told apart from what the page and a test give it
+/// Opens a round, for which the Agent's window asks for the PIN, and then makes every change that `orders` brings.
+/// Ends when the page drops its sender, when `quiet` passes without a change, when the person cancels one with
+/// `stop`, and when the Agent closed the round. When none opens, that is told as [`Told::NotOpened`] and nothing
+/// changes.
 pub(crate) async fn hold(
     connection: &Connection,
-    socket: &Path,
     uid: u32,
-    pin: Zeroizing<Vec<u8>>,
-    first: Option<Change>,
     orders: &mpsc::Receiver<Change>,
     stop: &AtomicBool,
     quiet: Duration,
     tell: &mut (dyn FnMut(Told) + Send),
 ) {
     let open = ("OpenEnrolment", None);
-    let pins = [pin];
+    // No PIN goes over the PIN socket from here.
+    let socket = Path::new("");
     let opening = async {
         let nothing = &mut |_: &str, _, _| {};
-        Ok(open_flow(connection, socket, uid, "round", open, &pins, nothing).await)
+        Ok(open_flow(
+            connection,
+            socket,
+            uid,
+            "round",
+            open,
+            Pins::Window,
+            nothing,
+        )
+        .await)
     };
     let (prompt, outcome) = match until_stopped(stop, opening).await {
         Ok(opened) => opened,
-        Err(why) => return tell(refused(first, why)),
+        Err(why) => return tell(Told::NotOpened(why)),
     };
-    drop(pins);
     if let Err(why) = outcome {
         let _ = call(connection, "ClosePrompt", &(prompt.as_str(),)).await;
-        return tell(refused(first, why));
+        return tell(Told::NotOpened(why));
     }
     tell(Told::Open);
-    let mut waiting = first;
     loop {
-        let next = match waiting.take() {
-            Some(change) => change,
-            None => match orders.recv_timeout(quiet) {
-                Ok(change) => change,
-                Err(_) => {
-                    tell(Told::Closed);
-                    break;
-                }
-            },
+        let Ok(next) = orders.recv_timeout(quiet) else {
+            tell(Told::Closed);
+            break;
         };
         let ended = {
             let mut step = |step: &str, done, needed| tell(Told::Step(step.into(), done, needed));
@@ -125,7 +123,7 @@ pub(crate) async fn hold(
                 socket,
                 prompt.as_str(),
                 next.member(),
-                &[],
+                Pins::None,
                 &mut step,
             );
             unless_stopped(stop, change).await
@@ -143,11 +141,6 @@ pub(crate) async fn hold(
         }
     }
     let _ = call(connection, "ClosePrompt", &(prompt.as_str(),)).await;
-}
-
-/// What the page is told when no round opened, because of `why`.
-pub(super) fn refused(first: Option<Change>, why: String) -> Told {
-    first.map_or(Told::Closed, |change| Told::Ended(change, Err(why)))
 }
 
 /// [`unless_stopped`] for an action with a value.

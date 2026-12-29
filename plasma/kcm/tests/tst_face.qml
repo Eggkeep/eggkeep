@@ -92,13 +92,4 @@ TestCase {
         compare(Face.resultText("odd"), "That did not work (odd).");
     }
 
-    function test_a_wrong_pin_while_recording_is_named_as_the_pin() {
-        compare(Face.recordingResultText("failure: not-recognised"), "The PIN is not right. No face was recorded.");
-        compare(Face.recordingResultText("recorded"), Face.resultText("recorded"));
-    }
-
-    function test_a_wrong_pin_at_a_deletion_is_named_as_the_pin() {
-        compare(Face.deletingText("failure: not-recognised"), "The PIN is not right. Your face was not deleted.");
-        compare(Face.deletingText("deleted"), Face.resultText("deleted"));
-    }
 }

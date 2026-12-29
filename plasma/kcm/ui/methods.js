@@ -4,6 +4,7 @@
 // person's own layer; the Agent refuses anything the defaults or the administrator do not allow,
 // and the page only shows that.
 .pragma library
+.import "pinwindow.js" as PinWindow
 
 var CONTEXTS = ["login", "unlock", "sudo", "session"];
 var METHODS = ["pin", "fingerprint", "face"];
@@ -70,11 +71,9 @@ function withMethods(text, context, list) {
 // The words for policyResult: how the last save of the person's own layer ended.
 function saveResultText(policyResult) {
     if (policyResult === "") return "";
-    if (policyResult === "saving") return "Saving…";
+    if (policyResult === "saving") return PinWindow.askingText();
     if (policyResult === "saved") return "Saved.";
-    if (policyResult.indexOf("failure: not-recognised") === 0) return "The PIN is not right. Nothing was changed.";
-    if (policyResult.indexOf("locked") === 0) return "The PIN is locked after too many wrong tries. Try again later. Nothing was changed.";
-    if (policyResult.indexOf("cancelled") === 0) return "Nothing was changed.";
+    if (policyResult === "LimitReached" || policyResult.indexOf("locked") === 0 || policyResult.indexOf("cancelled") === 0) return PinWindow.endedText(policyResult);
     if (policyResult === "Unavailable" || policyResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
     if (policyResult === "InvalidPolicy") return "That change is not allowed by the policy; nothing was saved.";
     if (policyResult === "InvalidArgument") return "Set a PIN first: changing where each method works needs your PIN.";

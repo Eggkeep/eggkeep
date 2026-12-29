@@ -19,7 +19,7 @@ TestCase {
             property string passkeysJson: ""
             property string passkeysResult: ""
             property var asked: []
-            function showPasskeys(pin) { asked = asked.concat(["show " + pin]); }
+            function showPasskeys() { asked = asked.concat(["show"]); }
             function deletePasskey(number) { asked = asked.concat(["delete " + number]); }
             function hidePasskeys() { asked = asked.concat(["hide"]); }
         }
@@ -49,11 +49,8 @@ TestCase {
         compare(all(section, "website").map(function (w) { return w.text; }), ["bank.example", "mail.example"]);
         compare(all(section, "website")[0].textFormat, Text.PlainText);
         compare(all(section, "account").length, 0);
-        verify(!all(section, "show-accounts")[0].enabled, "without a PIN");
-        all(section, "passkeys-pin")[0].text = "246810";
         all(section, "show-accounts")[0].clicked();
-        compare(section.settings.asked, ["show 246810"]);
-        compare(all(section, "passkeys-pin")[0].text, "", "the PIN leaves the field");
+        compare(section.settings.asked, ["show"], "the PIN is asked for in the window");
     }
 
     function test_a_passkey_is_deleted_only_after_a_second_question() {
@@ -115,8 +112,8 @@ TestCase {
     function test_the_keyboard_is_never_left_on_something_that_disappeared() {
         var section = make();
         test.Window.window.requestActivate();
-        var pin = all(section, "passkeys-pin")[0];
-        pin.forceActiveFocus(Qt.TabFocusReason);
+        var show = all(section, "show-accounts")[0];
+        show.forceActiveFocus(Qt.TabFocusReason);
         tryVerify(function () { return section.inUse; });
         section.settings.passkeysJson = two;
         tryVerify(function () { return all(section, "hide-accounts")[0].activeFocus; }, 1000, "the list opened");
@@ -126,7 +123,7 @@ TestCase {
         all(section, "cancel")[1].clicked();
         tryVerify(function () { return all(section, "hide-accounts")[0].activeFocus; }, 1000, "it was cancelled");
         section.settings.passkeysJson = "";
-        tryVerify(function () { return pin.activeFocus; }, 1000, "the list closed");
+        tryVerify(function () { return show.activeFocus; }, 1000, "the list closed");
     }
 
     function test_the_section_takes_no_focus_from_another_one() {
@@ -155,7 +152,8 @@ TestCase {
     }
 
     function test_every_end_has_words() {
-        verify(Passkeys.resultText("failure: not-recognised").indexOf("PIN is not right") > 0);
+        compare(Passkeys.resultText("cancelled: "), "Your passkeys stay hidden.");
+        verify(Passkeys.resultText("opening").indexOf("in the window") > 0);
         verify(Passkeys.resultText("locked-out: ").indexOf("locked") > 0);
         verify(Passkeys.resultText("Damaged").indexOf("damaged") > 0);
         verify(Passkeys.resultText("Unavailable").indexOf("Unavailable") > 0);

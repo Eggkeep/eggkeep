@@ -95,6 +95,9 @@ impl FakeAgent {
     async fn expect_pin(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("ExpectPin {id}"));
     }
+    async fn ask_for_pin(&self, id: &str) {
+        self.calls.lock().unwrap().push(format!("AskForPin {id}"));
+    }
     async fn close_prompt(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("ClosePrompt {id}"));
     }
@@ -319,61 +322,30 @@ fn a_refused_call_is_shown_as_its_error_name() {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn saving_the_policy_sends_the_toml_unchanged_and_the_pin_only_over_the_pin_socket() {
+fn saving_the_policy_sends_the_toml_unchanged_and_asks_in_the_window() {
     let daemon = Daemon::start();
-    let dir = std::env::temp_dir().join(format!("lh-settings-policy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let socket = dir.join("pin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let received: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
-    let got = Arc::clone(&received);
-    let pins = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut frame = Vec::new();
-        stream.read_to_end(&mut frame).unwrap();
-        got.lock().unwrap().push(frame[2..].to_vec());
-        stream.write_all(&[0]).unwrap();
-    });
     futures_lite::future::block_on(async {
         let (agent, calls, client) = setup(&daemon, false).await;
         let text = "[context.sudo]\nmethods = [\"pin\"] # ünïcode\n";
-        let answer = answer_when_called(agent, Arc::clone(&calls), "ExpectPin", ("success", ""));
-        let outcome = write_policy_flow(
-            &client,
-            &socket,
-            1000,
-            text,
-            Zeroizing::new(b"246810".to_vec()),
-        )
-        .await;
+        let answer = answer_when_called(agent, Arc::clone(&calls), "AskForPin", ("success", ""));
+        let outcome = write_policy_flow(&client, NO_SOCKET.as_ref(), 1000, text).await;
         let _agent = answer.join().unwrap();
-        pins.join().unwrap();
         assert_eq!(outcome, Ok(()));
-        assert_eq!(*received.lock().unwrap(), [b"246810".to_vec()]);
         let calls = calls.lock().unwrap();
-        assert!(
-            calls.iter().all(|c| !c.contains("246810")),
-            "the PIN was on the bus: {calls:?}"
-        );
-        let members: Vec<&str> = calls.iter().map(|c| c.split(' ').next().unwrap()).collect();
-        assert_eq!(
-            members,
-            [
-                "OpenPrompt",
-                "Subscribe",
-                "SetUserPolicy",
-                "ExpectPin",
-                "ClosePrompt"
-            ]
-        );
+        let expected = [
+            "OpenPrompt",
+            "Subscribe",
+            "SetUserPolicy",
+            "AskForPin",
+            "ClosePrompt",
+        ];
+        assert_eq!(names(&calls), expected);
         let set = calls
             .iter()
             .find(|c| c.starts_with("SetUserPolicy "))
             .unwrap();
         assert!(set.ends_with(&format!(" {text}")), "{set:?}");
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -630,45 +602,6 @@ fn steps_then_answer(
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn testing_the_pin_is_a_sign_in_at_the_lock_screen_with_the_pin_only_on_the_socket() {
-    let daemon = Daemon::start();
-    let dir = std::env::temp_dir().join(format!("lh-test-pin-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("pin.sock");
-    let _ = std::fs::remove_file(&path);
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    let socket = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut frame = Vec::new();
-        stream.read_to_end(&mut frame).unwrap();
-        stream.write_all(&[REPLY_ACCEPTED]).unwrap();
-        frame
-    });
-    futures_lite::future::block_on(async {
-        let (agent, calls, client) = setup(&daemon, false).await;
-        let answer = answer_when_called(
-            agent,
-            Arc::clone(&calls),
-            "ExpectPin",
-            ("failure", "not-recognised"),
-        );
-        let pin = Zeroizing::new(b"246810".to_vec());
-        let outcome = test_pin_flow(&client, &path, 1000, pin).await;
-        let _agent = answer.join().unwrap();
-        assert_eq!(outcome, Err("failure: not-recognised".to_string()));
-        let calls = calls.lock().unwrap().clone();
-        assert!(calls
-            .iter()
-            .any(|c| c.starts_with("Authenticate ") && c.ends_with(" unlock")));
-        assert!(!calls.iter().any(|c| c.contains("246810")));
-        assert!(calls.last().unwrap().starts_with("ClosePrompt "));
-    });
-    assert_eq!(&socket.join().unwrap()[2..], b"246810");
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn testing_the_face_asks_for_no_pin() {
     let daemon = Daemon::start();
     futures_lite::future::block_on(async {
@@ -733,31 +666,16 @@ fn an_error_of_another_kind_is_unavailable() {
     assert_eq!(error_name(&zbus::Error::InvalidReply), "Unavailable");
 }
 
-/// Opens the list with the right PIN over a fake PIN socket, and gives the test the connection, the id of
-/// the open prompt and the record of the calls.
-fn with_open_list(name: &str, test: impl FnOnce(&Connection, &PromptId, &Calls, &Connection)) {
+/// Opens the list, for which the fake Agent takes the PIN in its window, and gives the test the connection, the
+/// id of the open prompt and the record of the calls.
+fn with_open_list(test: impl FnOnce(&Connection, &PromptId, &Calls, &Connection)) {
     let daemon = Daemon::start();
-    let dir = std::env::temp_dir().join(format!("lh-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let socket = dir.join("pin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let pins = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut frame = Vec::new();
-        stream.read_to_end(&mut frame).unwrap();
-        stream.write_all(&[0]).unwrap();
-        frame[2..].to_vec()
-    });
     let (agent, calls, client) = futures_lite::future::block_on(setup(&daemon, false));
-    let answer = answer_when_called(agent, Arc::clone(&calls), "ExpectPin", ("success", ""));
-    let pin = Zeroizing::new(b"246810".to_vec());
-    let opened =
-        futures_lite::future::block_on(open_passkeys_flow(&client, &socket, 1000, pin)).unwrap();
+    let answer = answer_when_called(agent, Arc::clone(&calls), "AskForPin", ("success", ""));
+    let opening = open_passkeys_flow(&client, NO_SOCKET.as_ref(), 1000);
+    let opened = futures_lite::future::block_on(opening).unwrap();
     let agent = answer.join().unwrap();
-    assert_eq!(pins.join().unwrap(), b"246810");
     test(&client, &opened, &calls, &agent);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The members called since the fake Agent started, without their arguments.
@@ -773,10 +691,10 @@ fn members(calls: &Calls) -> Vec<String> {
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn the_names_of_a_passkey_reach_the_page_as_plain_text() {
-    with_open_list("names", |client, prompt, calls, _agent| {
+    with_open_list(|client, prompt, calls, _agent| {
         assert_eq!(
             members(calls),
-            ["OpenPrompt", "Subscribe", "OpenPasskeyList", "ExpectPin"],
+            ["OpenPrompt", "Subscribe", "OpenPasskeyList", "AskForPin"],
             "the prompt stays open, and the PIN was not on the bus"
         );
         let json = futures_lite::future::block_on(read_passkeys(client, prompt)).unwrap();
@@ -791,7 +709,7 @@ fn the_names_of_a_passkey_reach_the_page_as_plain_text() {
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn a_deleted_passkey_leaves_the_page_and_closing_the_page_closes_the_list() {
-    with_open_list("delete", |client, prompt, calls, _agent| {
+    with_open_list(|client, prompt, calls, _agent| {
         let (orders, taken) = mpsc::channel();
         orders.send(ListOrder::Delete(1)).unwrap();
         orders.send(ListOrder::Delete(1)).unwrap();
@@ -820,7 +738,7 @@ fn a_deleted_passkey_leaves_the_page_and_closing_the_page_closes_the_list() {
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
 fn the_names_leave_the_page_when_the_agent_closes_the_list() {
-    with_open_list("closed", |client, prompt, _calls, agent| {
+    with_open_list(|client, prompt, _calls, agent| {
         let (_orders, taken) = mpsc::channel();
         let object = futures_lite::future::block_on(async {
             agent
@@ -858,31 +776,10 @@ type Answer = (
     (&'static str, &'static str),
 );
 
-/// Plays the Agent for one round: answers each call of `script` in turn. The PIN socket takes one PIN.
-/// Returns what the page was told, the calls, and the PINs that came over the socket.
-fn round(
-    name: &str,
-    script: Vec<Answer>,
-    first: Change,
-    then: Vec<Change>,
-    quiet: Duration,
-) -> (Vec<Told>, Vec<String>, Vec<Vec<u8>>) {
+/// Plays the Agent for one round: answers each call of `script` in turn. Returns what the page was told and the
+/// calls.
+fn round(script: Vec<Answer>, changes: Vec<Change>, quiet: Duration) -> (Vec<Told>, Vec<String>) {
     let daemon = Daemon::start();
-    let dir = std::env::temp_dir().join(format!("lh-round-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let socket = dir.join("pin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let received: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
-    let got = Arc::clone(&received);
-    std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
-            let mut frame = Vec::new();
-            stream.read_to_end(&mut frame).unwrap();
-            got.lock().unwrap().push(frame[2..].to_vec());
-            stream.write_all(&[REPLY_ACCEPTED]).unwrap();
-        }
-    });
     let mut told = Vec::new();
     let calls = futures_lite::future::block_on(async {
         let (agent, calls, client) = setup(&daemon, false).await;
@@ -931,32 +828,24 @@ fn round(
             agent
         });
         let (orders, taken) = mpsc::channel();
-        for change in then {
+        for change in changes {
             orders.send(change).unwrap();
         }
-        let pin = Zeroizing::new(b"246810".to_vec());
         let stop = AtomicBool::new(false);
-        round::hold(
-            &client,
-            &socket,
-            1000,
-            pin,
-            Some(first),
-            &taken,
-            &stop,
-            quiet,
-            &mut |what| told.push(what),
-        )
+        round::hold(&client, 1000, &taken, &stop, quiet, &mut |what| {
+            told.push(what);
+        })
         .await;
         drop(orders);
         let _agent = playing.join().unwrap();
         let calls = calls.lock().unwrap().clone();
         calls
     });
-    let _ = std::fs::remove_dir_all(&dir);
-    let received = received.lock().unwrap().clone();
-    (told, calls, received)
+    (told, calls)
 }
+
+/// Where no PIN socket is: a flow that sends a PIN fails there.
+const NO_SOCKET: &str = "/nonexistent/pin.sock";
 
 /// A short wait for the next change.
 const SHORT: Duration = Duration::from_millis(200);
@@ -968,21 +857,19 @@ fn names(calls: &[String]) -> Vec<&str> {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn a_round_sends_one_pin_for_several_changes_and_only_over_the_pin_socket() {
+fn a_change_asks_in_the_window_and_sends_no_pin() {
     let done = ("success", "");
     let thumb = || Change::RecordFinger("right-thumb".into());
     let index = || Change::DeleteFinger("right-index-finger".into());
-    let (told, calls, pins) = round(
-        "several",
+    let (told, calls) = round(
         vec![
-            ("ExpectPin", vec![], done),
+            ("AskForPin", vec![], done),
             ("EnrolFingerprint", vec![], done),
             ("DeleteFingerprint", vec![], done),
             ("EnrolFace", vec![], ("failure", "no-face")),
             ("DeleteFace", vec![], done),
         ],
-        thumb(),
-        vec![index(), Change::RecordFace, Change::DeleteFace],
+        vec![thumb(), index(), Change::RecordFace, Change::DeleteFace],
         SHORT,
     );
     assert_eq!(
@@ -996,15 +883,14 @@ fn a_round_sends_one_pin_for_several_changes_and_only_over_the_pin_socket() {
             Told::Closed,
         ]
     );
-    assert_eq!(pins, [b"246810".to_vec()], "one PIN for all of them");
-    assert!(calls.iter().all(|c| !c.contains("246810")), "{calls:?}");
+    // One question for all of them.
     assert_eq!(
         names(&calls),
         [
             "OpenPrompt",
             "Subscribe",
             "OpenEnrolment",
-            "ExpectPin",
+            "AskForPin",
             "EnrolFingerprint",
             "DeleteFingerprint",
             "EnrolFace",
@@ -1017,26 +903,26 @@ fn a_round_sends_one_pin_for_several_changes_and_only_over_the_pin_socket() {
 
 #[test]
 #[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
-fn a_wrong_pin_opens_no_round_and_changes_nothing() {
-    let (told, calls, _) = round(
-        "wrong",
-        vec![("ExpectPin", vec![], ("failure", "not-recognised"))],
-        Change::DeleteFace,
-        vec![Change::DeleteFace],
-        SHORT,
-    );
-    let why = Err("failure: not-recognised".to_string());
-    assert_eq!(told, [Told::Ended(Change::DeleteFace, why)]);
-    assert_eq!(
-        names(&calls),
-        [
-            "OpenPrompt",
-            "Subscribe",
-            "OpenEnrolment",
-            "ExpectPin",
-            "ClosePrompt"
-        ]
-    );
+fn a_refused_question_opens_no_round_and_changes_nothing() {
+    for (result, why) in [
+        (("cancelled", ""), "cancelled: "),
+        (("locked-out", ""), "locked-out: "),
+        (("failure", ""), "failure: "),
+    ] {
+        let changes = vec![Change::DeleteFace];
+        let (told, calls) = round(vec![("AskForPin", vec![], result)], changes, SHORT);
+        assert_eq!(told, [Told::NotOpened(why.to_string())]);
+        assert_eq!(
+            names(&calls),
+            [
+                "OpenPrompt",
+                "Subscribe",
+                "OpenEnrolment",
+                "AskForPin",
+                "ClosePrompt"
+            ]
+        );
+    }
 }
 
 #[test]
@@ -1044,11 +930,9 @@ fn a_wrong_pin_opens_no_round_and_changes_nothing() {
 fn a_round_that_the_agent_closed_asks_for_the_pin_again() {
     let done = ("success", "");
     let late = || Change::DeleteFinger("left-thumb".into());
-    let (told, calls, _) = round(
-        "late",
-        vec![("ExpectPin", vec![], done), ("DeleteFace", vec![], done)],
-        Change::DeleteFace,
-        vec![late(), Change::RecordFace],
+    let (told, calls) = round(
+        vec![("AskForPin", vec![], done), ("DeleteFace", vec![], done)],
+        vec![Change::DeleteFace, late(), Change::RecordFace],
         SHORT,
     );
     assert_eq!(
@@ -1071,14 +955,12 @@ fn each_touch_of_a_finger_recording_reaches_the_page() {
     let done = ("success", "");
     let thumb = || Change::RecordFinger("right-thumb".into());
     let steps = vec![("waiting", 0), ("passed", 1), ("lift", 1)];
-    let (told, _, _) = round(
-        "steps",
+    let (told, _) = round(
         vec![
-            ("ExpectPin", vec![], done),
+            ("AskForPin", vec![], done),
             ("EnrolFingerprint", steps, done),
         ],
-        thumb(),
-        vec![],
+        vec![thumb()],
         SHORT,
     );
     assert_eq!(

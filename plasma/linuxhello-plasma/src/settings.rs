@@ -3,23 +3,26 @@
 //!
 //! `refresh()` reads the conditions (`GetStatus`), the PIN's state (`GetPinState`), the PIN rules
 //! (`GetPinRules`), the policy in force with what the administrator manages (`GetEffectivePolicy`)
-//! and the user's own layer (`GetUserPolicy`), and hands each to QML as JSON. `setUserPolicyText(text, pin)`
-//! writes the user's layer: `SetUserPolicy` on a prompt, with the PIN on the PIN socket, as the
-//! Agent asks before it changes how the person signs in (ADR-0018, amendment of 2026-12-06;
-//! `saving_the_policy_sends_the_toml_unchanged_and_the_pin_only_over_the_pin_socket`). The Agent
+//! and the user's own layer (`GetUserPolicy`), and hands each to QML as JSON. `setUserPolicyText(text)`
+//! writes the user's layer: `SetUserPolicy` on a prompt, for which the Agent wants the PIN (ADR-0018,
+//! amendment of 2026-12-06; `saving_the_policy_sends_the_toml_unchanged_and_asks_in_the_window`). The Agent
 //! refuses what the administrator forbids, the page only shows it; how the save ended is
 //! `policyResult`. `setPin(new)` and `changePin(current, new)` run a PIN change as
 //! `linuxhello-ctl pin` does: `OpenPrompt`, `Subscribe`, `SetPin` or `ChangePin`, then for each PIN
 //! `ExpectPin` and the PIN itself on the Agent's PIN socket, never on the bus (ADR-0021,
 //! `a_pin_goes_only_over_the_pin_socket_and_never_on_the_bus`), then the prompt's `Result`.
 //!
+//! Except where a PIN is chosen or changed and for the passkey file, no PIN comes to this code: after the call that
+//! needs one, `AskForPin` has the Agent open Linux Hello's own window, which asks (ADR-0034, amendment of 2026-12-29;
+//! #879, `a_change_asks_in_the_window_and_sends_no_pin`).
+//!
 //! The face sheet (#323, ADR-0027 point 3) works the same way: `refresh()` also asks `HasFace`;
-//! `enrolFace(pin)` and `deleteFace(pin)` make a change in a round ([`round`]): the PIN opens it with
-//! `OpenEnrolment`, and with an empty `pin` the change belongs to the round that is open (`roundOpen`).
+//! `enrolFace()` and `deleteFace()` make a change in a round ([`round`]), which `openRound()` opens with
+//! `OpenEnrolment` and the PIN in the window. How that went is `roundResult`; while it is open, `roundOpen` is true.
 //! `testFace()` runs `TestFace` on a prompt with no PIN. How each ended is `faceResult`.
 //!
-//! The fingers (#323): `refresh()` also asks `ListFingerprints`; `enrolFinger(finger, pin)` and
-//! `deleteFinger(finger, pin)` work in the same round, and each `EnrolProgress` step is shown in
+//! The fingers (#323): `refresh()` also asks `ListFingerprints`; `enrolFinger(finger)` and
+//! `deleteFinger(finger)` work in the same round, and each `EnrolProgress` step is shown in
 //! `fingerProgress` (`each_touch_of_a_finger_recording_reaches_the_page`); `testFinger()` runs
 //! `TestFingerprint` with no PIN, and `finishRound()` ends the round. "I forgot my PIN" is `reset()`: `Reset` on a
 //! prompt, which makes polkit ask the person for the account password (ADR-0003, ADR-0027 point 5);
@@ -74,6 +77,9 @@ const REPLY_ACCEPTED: u8 = 0;
 /// How long a PIN change may take before the page says the Agent gave no answer.
 const OUTCOME_WAIT: Duration = Duration::from_secs(60);
 
+/// How much longer when the person types the PIN in the Agent's window, which stays for two minutes at most.
+const WINDOW_WAIT: Duration = Duration::from_secs(120);
+
 /// The passkey file below the home directory (the same value as `FILE` in the KeePassXC bridge's
 /// `server.rs`, the one program that opens it).
 const PASSKEY_FILE: &str = ".local/share/linuxhello/passkeys.kdbx";
@@ -96,8 +102,7 @@ pub struct AgentSettingsRust {
     pub(crate) user_policy: QString,
     /// The name of the last error (`Denied`, `Unavailable`, `InvalidPolicy`, …), or empty.
     pub(crate) error: QString,
-    /// The last PIN change: empty, `running`, `success`, or why it failed; for a test of the PIN
-    /// `testing`, `right`, or why not.
+    /// The last PIN change: empty, `running`, `success`, or why it failed.
     pub(crate) pin_result: QString,
     /// `{"has": bool}`: whether the person has a face model; `null` when the Agent cannot say
     /// (no face helper, or Howdy not installed); the page then says what is missing.
@@ -144,6 +149,9 @@ pub struct AgentSettingsRust {
     pub(crate) passkeys_opening: u64,
     /// Whether a round of changes is open, so that the next one needs no PIN.
     pub(crate) round_open: bool,
+    /// How opening a round goes: empty, `asking` while the Agent's window asks for the PIN, `open`, or why not
+    /// (`cancelled: `, `locked-out: `, `LimitReached`, `failure: `, …).
+    pub(crate) round_result: QString,
     /// Tells the thread that holds the round what to change; dropping it ends the round.
     pub(crate) round: Option<mpsc::Sender<Change>>,
     /// The Cancel flag of that round, which is [`Self::stop`] while a change of the round runs.
@@ -297,10 +305,9 @@ where
     reply.body().deserialize::<T>()
 }
 
-/// Writes the user's own policy layer: `SetUserPolicy` on a prompt, with the caller's PIN on the
-/// PIN socket after it, as the Agent asks (ADR-0018, amendment of 2026-12-06). `text` goes to the
-/// Agent unchanged, and the PIN never goes on the bus
-/// (`saving_the_policy_sends_the_toml_unchanged_and_the_pin_only_over_the_pin_socket`). `Ok(())`
+/// Writes the user's own policy layer: `SetUserPolicy` on a prompt, and the PIN in the Agent's window
+/// (ADR-0018, amendment of 2026-12-06). `text` goes to the Agent unchanged
+/// (`saving_the_policy_sends_the_toml_unchanged_and_asks_in_the_window`). `Ok(())`
 /// once the layer is stored; otherwise as for [`pin_flow`] (`InvalidPolicy` for a text the schema
 /// refuses, `failure: not-recognised` for a wrong PIN).
 ///
@@ -312,7 +319,6 @@ pub(crate) async fn write_policy_flow(
     socket: &Path,
     uid: u32,
     text: &str,
-    pin: Zeroizing<Vec<u8>>,
 ) -> Result<(), String> {
     prompt_flow(
         connection,
@@ -320,7 +326,7 @@ pub(crate) async fn write_policy_flow(
         uid,
         "policy",
         ("SetUserPolicy", Some(text)),
-        &[pin],
+        Pins::Window,
         &mut |_, _, _| {},
     )
     .await
@@ -373,32 +379,7 @@ pub(crate) async fn pin_flow(
         uid,
         "pin",
         (member, None),
-        &pins,
-        &mut |_, _, _| {},
-    )
-    .await
-}
-
-/// Tests the caller's PIN by a sign-in as the lock screen does it: `Authenticate` for `unlock` on a prompt,
-/// with the PIN on the PIN socket. `Ok(())` when it signs in; otherwise as for [`pin_flow`]. A wrong PIN
-/// counts like one at the lock screen.
-///
-/// # Errors
-///
-/// As described; never the PIN.
-pub(crate) async fn test_pin_flow(
-    connection: &Connection,
-    socket: &Path,
-    uid: u32,
-    pin: Zeroizing<Vec<u8>>,
-) -> Result<(), String> {
-    prompt_flow(
-        connection,
-        socket,
-        uid,
-        "test-pin",
-        ("Authenticate", Some("unlock")),
-        &[pin],
+        Pins::Typed(&pins),
         &mut |_, _, _| {},
     )
     .await
@@ -424,7 +405,7 @@ pub(crate) async fn passkey_file_flow(
         uid,
         "passkey-file",
         ("SetPasskeyFile", None),
-        &[pin, password],
+        Pins::Typed(&[pin, password]),
         &mut |_, _, _| {},
     )
     .await
@@ -456,7 +437,7 @@ pub(crate) async fn test_face_flow(
         uid,
         "face",
         ("TestFace", None),
-        &[],
+        Pins::None,
         &mut |_, _, _| {},
     )
     .await
@@ -479,7 +460,7 @@ pub(crate) async fn test_finger_flow(
         uid,
         "finger",
         ("TestFingerprint", None),
-        &[],
+        Pins::None,
         &mut |_, _, _| {},
     )
     .await
@@ -504,7 +485,7 @@ pub(crate) async fn reset_flow(
         uid,
         "reset",
         ("Reset", None),
-        &[],
+        Pins::None,
         &mut |_, _, _| {},
     )
     .await
@@ -529,13 +510,13 @@ pub(crate) async fn end_pin_lock_flow(
         uid,
         "lock",
         member,
-        &[],
+        Pins::None,
         &mut |_, _, _| {},
     )
     .await
 }
 
-/// Opens the caller's list of passkeys: `OpenPasskeyList` on a prompt, with the PIN on the PIN socket
+/// Opens the caller's list of passkeys: `OpenPasskeyList` on a prompt, with the PIN in the Agent's window
 /// (ADR-0027, amendment of 2026-12-26). Returns the id of the prompt, which stays open: the list lives as
 /// long as it. On a failure the prompt is closed and the text is as for [`pin_flow`].
 ///
@@ -546,7 +527,6 @@ pub(crate) async fn open_passkeys_flow(
     connection: &Connection,
     socket: &Path,
     uid: u32,
-    pin: Zeroizing<Vec<u8>>,
 ) -> Result<PromptId, String> {
     let (prompt, outcome) = open_flow(
         connection,
@@ -554,7 +534,7 @@ pub(crate) async fn open_passkeys_flow(
         uid,
         "passkeys",
         ("OpenPasskeyList", None),
-        &[pin],
+        Pins::Window,
         &mut |_, _, _| {},
     )
     .await;
@@ -652,8 +632,19 @@ pub(crate) async fn hold_passkeys(
     show("", "closed");
 }
 
+/// Where the Agent gets the PIN of a call from.
+#[derive(Clone, Copy)]
+pub(crate) enum Pins<'a> {
+    /// It wants none.
+    None,
+    /// The person typed them on the page: each goes over the PIN socket after an `ExpectPin`.
+    Typed(&'a [Zeroizing<Vec<u8>>]),
+    /// The Agent's own window asks for it (`AskForPin`), and this program never has it.
+    Window,
+}
+
 /// Runs `member` (with the argument after the prompt id, if any) on a new prompt of the caller's
-/// that `purpose` names, sends each of `pins` on the PIN socket after an `ExpectPin`, hands each
+/// that `purpose` names, sees to the PIN as `pins` says, hands each
 /// `EnrolProgress` step of the prompt to `on_step`, and waits for the prompt's `Result`. `Ok(())`
 /// for `success`; otherwise the Agent's error name, or the result and its reason. The prompt is
 /// closed in every case.
@@ -667,7 +658,7 @@ async fn prompt_flow(
     uid: u32,
     purpose: &str,
     member: (&str, Option<&str>),
-    pins: &[Zeroizing<Vec<u8>>],
+    pins: Pins<'_>,
     on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
 ) -> Result<(), String> {
     let (prompt, outcome) =
@@ -683,7 +674,7 @@ async fn open_flow(
     uid: u32,
     purpose: &str,
     member: (&str, Option<&str>),
-    pins: &[Zeroizing<Vec<u8>>],
+    pins: Pins<'_>,
     on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
 ) -> (PromptId, Result<(), String>) {
     let nanos = std::time::SystemTime::now()
@@ -704,14 +695,14 @@ async fn open_flow(
     (prompt, outcome)
 }
 
-/// Opens the prompt `id`, calls `member` on it, sends the `pins` and waits for the `Result`.
+/// Opens the prompt `id`, calls `member` on it, sees to the `pins` and waits for the `Result`.
 async fn run_flow(
     connection: &Connection,
     socket: &Path,
     uid: u32,
     id: &str,
     member: (&str, Option<&str>),
-    pins: &[Zeroizing<Vec<u8>>],
+    pins: Pins<'_>,
     on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
 ) -> Result<(), String> {
     call(connection, "OpenPrompt", &(id, i64::from(uid)))
@@ -723,13 +714,13 @@ async fn run_flow(
     act(connection, socket, id, member, pins, on_step).await
 }
 
-/// Calls `member` on the open prompt `id`, sends the `pins` and waits for the `Result`.
+/// Calls `member` on the open prompt `id`, sees to the `pins` and waits for the `Result`.
 async fn act(
     connection: &Connection,
     socket: &Path,
     id: &str,
     (member, argument): (&str, Option<&str>),
-    pins: &[Zeroizing<Vec<u8>>],
+    pins: Pins<'_>,
     on_step: &mut (dyn FnMut(&str, u32, u32) + Send),
 ) -> Result<(), String> {
     // Listen before anything starts, so that neither a step nor the outcome can be missed.
@@ -747,12 +738,22 @@ async fn act(
             None => call(connection, member, &(id,)).await,
         }
         .map_err(|e| error_name(&e))?;
-        for pin in pins {
-            call(connection, "ExpectPin", &(id,))
-                .await
-                .map_err(|e| error_name(&e))?;
-            if !send_pin(socket, pin)? {
-                return Err("Refused".to_string());
+        match pins {
+            Pins::None => {}
+            Pins::Typed(pins) => {
+                for pin in pins {
+                    call(connection, "ExpectPin", &(id,))
+                        .await
+                        .map_err(|e| error_name(&e))?;
+                    if !send_pin(socket, pin)? {
+                        return Err("Refused".to_string());
+                    }
+                }
+            }
+            Pins::Window => {
+                call(connection, "AskForPin", &(id,))
+                    .await
+                    .map_err(|e| error_name(&e))?;
             }
         }
         let waiting = async {
@@ -785,7 +786,11 @@ async fn act(
             None
         };
         let timeout = async {
-            async_io::Timer::after(OUTCOME_WAIT).await;
+            let window = match pins {
+                Pins::Window => WINDOW_WAIT,
+                _ => Duration::ZERO,
+            };
+            async_io::Timer::after(OUTCOME_WAIT + window).await;
             None
         };
         match futures_lite::future::or(waiting, timeout).await {
@@ -875,17 +880,16 @@ impl AgentSettings {
 
     /// Writes the user's own policy layer after the PIN, on a thread of its own, then reads
     /// everything again; says how it ended in `policyResult` (`saved`, or why not).
-    pub fn set_user_policy_text(self: Pin<&mut Self>, text: &QString, pin: &QString) {
+    pub fn set_user_policy_text(self: Pin<&mut Self>, text: &QString) {
         let text = text.to_string();
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
         self.run_action(
             Self::set_policy_result,
             "saving",
             "saved",
             move |connection, socket| {
-                Box::pin(async move {
-                    write_policy_flow(connection, socket, my_uid(), &text, pin).await
-                })
+                Box::pin(
+                    async move { write_policy_flow(connection, socket, my_uid(), &text).await },
+                )
             },
         );
     }
@@ -893,19 +897,6 @@ impl AgentSettings {
     /// Sets the caller's first PIN.
     pub fn set_pin(self: Pin<&mut Self>, new_pin: &QString) {
         self.run_pin(None, Zeroizing::new(new_pin.to_string().into_bytes()));
-    }
-
-    /// Tests the caller's PIN; `pinResult` becomes `testing`, then `right`, or why not.
-    pub fn test_pin(self: Pin<&mut Self>, pin: &QString) {
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
-        self.run_action(
-            Self::set_pin_result,
-            "testing",
-            "right",
-            move |connection, socket| {
-                Box::pin(async move { test_pin_flow(connection, socket, my_uid(), pin).await })
-            },
-        );
     }
 
     /// Changes the caller's PIN.
@@ -969,29 +960,27 @@ impl AgentSettings {
         );
     }
 
-    /// Records a face model for the caller; `faceResult` becomes `recorded`, or why not. `pin` is empty in an
-    /// open round (`roundOpen`), and otherwise opens one.
-    pub fn enrol_face(self: Pin<&mut Self>, pin: &QString) {
-        self.change(Change::RecordFace, pin);
+    /// Records a face model for the caller; `faceResult` becomes `recorded`, or why not (`round-closed` without an
+    /// open round).
+    pub fn enrol_face(self: Pin<&mut Self>) {
+        self.change(Change::RecordFace);
     }
 
-    /// Deletes the caller's face models; `faceResult` becomes `deleted`, or why not. `pin` as for
-    /// `enrolFace`.
-    pub fn delete_face(self: Pin<&mut Self>, pin: &QString) {
-        self.change(Change::DeleteFace, pin);
+    /// Deletes the caller's face models; `faceResult` becomes `deleted`, or why not.
+    pub fn delete_face(self: Pin<&mut Self>) {
+        self.change(Change::DeleteFace);
     }
 
     /// Records one of the caller's fingers; each step goes to `fingerProgress`, the end to `fingerResult`
-    /// (`recorded`, or why not). `pin` as for `enrolFace`.
-    pub fn enrol_finger(mut self: Pin<&mut Self>, finger: &QString, pin: &QString) {
+    /// (`recorded`, or why not).
+    pub fn enrol_finger(mut self: Pin<&mut Self>, finger: &QString) {
         self.as_mut().set_finger_progress(QString::default());
-        self.change(Change::RecordFinger(finger.to_string()), pin);
+        self.change(Change::RecordFinger(finger.to_string()));
     }
 
-    /// Deletes one of the caller's fingers; `fingerResult` becomes `deleted`, or why not. `pin` as for
-    /// `enrolFace`.
-    pub fn delete_finger(self: Pin<&mut Self>, finger: &QString, pin: &QString) {
-        self.change(Change::DeleteFinger(finger.to_string()), pin);
+    /// Deletes one of the caller's fingers; `fingerResult` becomes `deleted`, or why not.
+    pub fn delete_finger(self: Pin<&mut Self>, finger: &QString) {
+        self.change(Change::DeleteFinger(finger.to_string()));
     }
 
     /// Tests the caller's fingers once; `fingerResult` becomes `recognised`, or why not.
@@ -1010,6 +999,7 @@ impl AgentSettings {
     pub fn finish_round(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().get_mut().round = None;
         self.as_mut().set_round_open(false);
+        self.as_mut().set_round_result(QString::default());
     }
 
     /// Shows `text` as the result of `change`, on the finger's or the face's property.
@@ -1021,18 +1011,10 @@ impl AgentSettings {
         }
     }
 
-    /// Opens a round with `pin` and makes no change yet: the setup wizard does it with the PIN that the person
-    /// has just tried out. A PIN that does not open one is not told; the next step then asks for it.
-    pub fn open_round(self: Pin<&mut Self>, pin: &QString) {
-        self.start_round(None, pin);
-    }
-
-    /// Makes `change`: in the open round when `pin` is empty, otherwise in a new round that `pin` opens.
-    fn change(mut self: Pin<&mut Self>, change: Change, pin: &QString) {
+    /// Makes `change` in the open round. Without one, or when it closed meanwhile, the result is `round-closed`
+    /// and the page opens a new one.
+    fn change(mut self: Pin<&mut Self>, change: Change) {
         self.as_mut().show_change(&change, change.words().0);
-        if !pin.is_empty() {
-            return self.start_round(Some(change), pin);
-        }
         // The round's own flag again: a test in between had one of its own. Cancel, pressed while nothing
         // ran, is not meant for this change.
         let stop = Arc::clone(&self.round_stop);
@@ -1048,9 +1030,9 @@ impl AgentSettings {
         }
     }
 
-    /// Opens a round with `pin` on a thread of its own, which makes `first` and what comes after it.
-    fn start_round(mut self: Pin<&mut Self>, first: Option<Change>, pin: &QString) {
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
+    /// Opens a round of changes on a thread of its own: the Agent's window asks for the PIN, `roundResult` says how
+    /// that went, and each change the page asks for comes after it.
+    pub fn open_round(mut self: Pin<&mut Self>) {
         let stop = Arc::new(AtomicBool::new(false));
         let (orders, taken) = mpsc::channel();
         let number = {
@@ -1062,14 +1044,28 @@ impl AgentSettings {
             rust.round_number += 1;
             rust.round_number
         };
+        self.as_mut().set_round_open(false);
+        self.as_mut().set_round_result(QString::from("asking"));
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let mut tell = |told: Told| {
                 let _ = qt.queue(move |mut object| match told {
                     // What an earlier round still says about itself is not for the page any more.
-                    Told::Open | Told::Closed if object.round_number != number => {}
-                    Told::Open => object.as_mut().set_round_open(true),
+                    Told::Open | Told::Closed | Told::NotOpened(_)
+                        if object.round_number != number => {}
+                    Told::Open => {
+                        object.as_mut().set_round_open(true);
+                        object.as_mut().set_round_result(QString::from("open"));
+                    }
                     Told::Closed => object.as_mut().finish_round(),
+                    Told::NotOpened(why) => {
+                        object.as_mut().finish_round();
+                        object
+                            .as_mut()
+                            .set_round_result(QString::from(why.as_str()));
+                        // The PIN may be locked or paused now.
+                        object.as_mut().refresh();
+                    }
                     Told::Step(step, done, needed) => {
                         let text = json!({"step": step, "done": done, "needed": needed});
                         object
@@ -1086,22 +1082,17 @@ impl AgentSettings {
             futures_lite::future::block_on(async {
                 match Connection::system().await {
                     Ok(connection) => {
-                        let socket = PathBuf::from(PIN_SOCKET);
-                        let (uid, quiet) = (my_uid(), round::QUIET);
                         round::hold(
                             &connection,
-                            &socket,
-                            uid,
-                            pin,
-                            first,
+                            my_uid(),
                             &taken,
                             &stop,
-                            quiet,
+                            round::QUIET,
                             &mut tell,
                         )
                         .await;
                     }
-                    Err(why) => tell(round::refused(first, error_name(&why))),
+                    Err(why) => tell(Told::NotOpened(error_name(&why))),
                 }
             });
         });
@@ -1109,8 +1100,7 @@ impl AgentSettings {
 
     /// Opens the caller's list of passkeys after the PIN: `passkeysJson` holds it until it closes, and
     /// `passkeysResult` says how it went.
-    pub fn show_passkeys(mut self: Pin<&mut Self>, pin: &QString) {
-        let pin = Zeroizing::new(pin.to_string().into_bytes());
+    pub fn show_passkeys(mut self: Pin<&mut Self>) {
         let (orders, taken) = mpsc::channel();
         let opening = self.as_mut().next_opening(Some(orders));
         self.as_mut().set_passkeys_result(QString::from("opening"));
@@ -1119,7 +1109,7 @@ impl AgentSettings {
             let result = futures_lite::future::block_on(async {
                 let connection = Connection::system().await.map_err(|e| error_name(&e))?;
                 let socket = PathBuf::from(PIN_SOCKET);
-                let prompt = open_passkeys_flow(&connection, &socket, my_uid(), pin).await?;
+                let prompt = open_passkeys_flow(&connection, &socket, my_uid()).await?;
                 let mut last = String::new();
                 let mut show = |json: &str, word: &str| {
                     if last == format!("{word}{json}") {

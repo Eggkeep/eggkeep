@@ -1,7 +1,7 @@
 // Where each method works (#456): a row per context and a switch per method that this computer has
 // (#777). A row the administrator manages shows a padlock and cannot be changed. A change writes
 // only the person's own layer, and only after the person's PIN (ADR-0018, amendment of 2026-12-06;
-// #491). Toggled switches wait together: Apply asks for one PIN for all of them, Undo puts them back (#774). The Agent refuses
+// #491). Toggled switches wait together: Apply asks for one PIN for all of them, in Linux Hello's own window (#879); Undo puts them back (#774). The Agent refuses
 // what the defaults or the administrator do not allow, and the page says how the save ended.
 import QtQuick
 import QtQuick.Controls as QQC2
@@ -20,21 +20,24 @@ ColumnLayout {
     readonly property int cellWidth: Kirigami.Units.gridUnit * 6
     // The switches that were toggled and are not applied yet, [{ context, method, on }].
     property var changes: []
-    property bool asking: false // for the PIN
     readonly property string result: settings.policyResult
-    // After a refusal the changes still wait, and the person can type the PIN again.
-    onResultChanged: if (sent && result !== "saving") { sent = false; if (result === "saved") { asking = false; applied = true; } else pin.forceActiveFocus(); }
+    // After a refusal the changes still wait, and the person can press Apply again.
+    onResultChanged: if (sent && result !== "saving") { sent = false; applied = result === "saved"; }
     property bool sent: false
     // A person's own layer can only make the rules stricter, so a method may stay off although the save went
     // well: then say so. The policy is read again after a save, which takes a moment.
     property string notInForce: ""
     Timer {
         interval: 1000
-        running: section.changes.length > 0 && !section.asking && !section.sent && section.applied
+        running: section.changes.length > 0 && !section.sent && section.applied
         onTriggered: { section.notInForce = Methods.notInForce(section.changes, section.settings.policyJson); section.changes = []; section.applied = false; }
     }
     property bool applied: false
-    readonly property bool locked: asking || applied || result === "saving"
+    readonly property bool locked: applied || result === "saving"
+    function apply() {
+        sent = true;
+        settings.setUserPolicyText(Methods.changedLayer(settings.userPolicy, settings.policyJson, changes));
+    }
 
     RowLayout {
         QQC2.Label { text: ""; Layout.preferredWidth: section.labelWidth }
@@ -94,44 +97,15 @@ ColumnLayout {
         visible: text !== "" && !section.applied
     }
     RowLayout {
-        visible: section.changes.length > 0 && !section.asking && !section.applied
-        QQC2.Button { text: "Apply"; onClicked: section.asking = true }
-        QQC2.Button { text: "Undo"; onClicked: section.changes = [] }
-    }
-    RowLayout {
-        visible: section.asking
-        QQC2.Label { text: "Type your PIN to confirm:" }
-        Kirigami.PasswordField {
-            id: pin
-            placeholderText: ""
-            enabled: section.result !== "saving"
-            onVisibleChanged: if (visible) forceActiveFocus()
-            onAccepted: if (confirm.enabled) confirm.clicked()
-            Keys.onEscapePressed: cancel.clicked()
-        }
-        QQC2.Button {
-            id: confirm
-            text: "Confirm"
-            enabled: pin.text !== "" && section.result !== "saving"
-            onClicked: {
-                section.sent = true;
-                section.settings.setUserPolicyText(Methods.changedLayer(section.settings.userPolicy, section.settings.policyJson, section.changes), pin.text);
-                pin.text = "";
-            }
-        }
-        QQC2.Button {
-            id: cancel
-            text: "Cancel"
-            enabled: section.result !== "saving"
-            onClicked: { pin.text = ""; section.asking = false; }
-        }
+        visible: section.changes.length > 0 && !section.locked
+        QQC2.Button { objectName: "apply"; text: "Apply"; onClicked: section.apply() }
+        QQC2.Button { objectName: "undo"; text: "Undo"; onClicked: section.changes = [] }
     }
     Feedback {
         objectName: "policy-feedback"
         result: section.settings.policyResult
         kind: section.notInForce !== "" ? "bad" : Kinds.kind(section.settings.policyResult)
         text: section.notInForce || Methods.saveResultText(section.settings.policyResult)
-        onAcknowledged: if (section.asking) pin.forceActiveFocus()
     }
     // The face for sudo: possible, at the administrator's own risk, and how (#774).
     ColumnLayout {

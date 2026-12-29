@@ -30,11 +30,6 @@ function pinFirstText() {
     return "After each start of the computer, type your PIN once. After that your face is enough.";
 }
 
-// Said above the PIN field when a change came too late for its round.
-function roundClosedText() {
-    return "The time for changes without your PIN is over, or the screen was locked.";
-}
-
 // Whether an action is running, so that no second one starts.
 function busy(faceResult) {
     return faceResult === "recording" || faceResult === "testing" || faceResult === "deleting";
@@ -45,7 +40,7 @@ function stateText(faceJson) {
     var has = hasFace(faceJson);
     if (has === null) return "";
     return has ? "Your face is set up. You can sign in by looking at the camera. Does it not always recognise you? Press Improve recognition: it adds another picture and keeps the ones you have. Take one with your glasses and one without, one from a slightly different angle, one in the evening light. Three or four are enough; more make it slower."
-               : "Press Record and type your PIN; then look straight at the camera until it is done.";
+               : "Press Record and type your PIN in the window that opens; then look straight at the camera until it is done.";
 }
 
 // The words for faceResult: what is happening, or how the last action ended.
@@ -63,25 +58,12 @@ function resultText(faceResult) {
     case "failure: too-dark": return "The camera saw only dark pictures. Check that its infrared light works, then try again.";
     case "failure: not-recognised": return "Not recognised.";
     case "failure: not-infrared": return "Your camera is not an infrared camera, and your policy lets only an infrared camera sign you in. Set Howdy up with the infrared camera, or ask your administrator. Nothing was changed.";
-    case "locked-out": case "failure: locked-out": return "The PIN is locked after too many wrong tries. Try again later.";
     case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the camera or Howdy. Nothing was changed.";
     case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
     case "Denied": return "Linux Hello refused that.";
     case "failure: ": case "failure": return "Howdy, the program that recognises faces, could not do that. Try again. If it stays so, \"journalctl -u 'linuxhello-face*'\" in a terminal says why.";
     default: return "That did not work (" + faceResult + ").";
     }
-}
-
-// The words for a wrong PIN while recording: the Agent says not-recognised for the PIN then.
-function recordingResultText(faceResult) {
-    if (faceResult === "failure: not-recognised") return "The PIN is not right. No face was recorded.";
-    return resultText(faceResult);
-}
-
-// The words for how a deletion ended: "not-recognised" is then the PIN (#774, case 2.5).
-function deletingText(faceResult) {
-    if (faceResult === "failure: not-recognised") return "The PIN is not right. Your face was not deleted.";
-    return resultText(faceResult);
 }
 
 // What to think of just before a picture is taken: `again` when there is one already.
