@@ -435,7 +435,9 @@ fn pin_is_never_a_dbus_message_body() {
         // classes), never a PIN (ADR-0014, amendment 2026-11-17, point 3), and `ExpectPin`
         // announces that the opener of a prompt is about to send one on the PIN socket; it carries
         // a prompt id and nothing secret (ADR-0021, amendment 2026-11-18); `ExpectPasskeyPin` does the
-        // same for the passkey request a window shows and carries its number alone; `SetPin` and `ChangePin`
+        // same for the passkey request a window shows and carries its number alone, and `AskForPin`,
+        // `GetPinRequest`, `ExpectRequestedPin` and `RefusePinRequest` do it for the question of a settings
+        // page and carry a prompt id, a number and a fixed code (ADR-0034, amendment of 2026-12-29); `SetPin` and `ChangePin`
         // start setting and changing the caller's PIN and carry a prompt id alone: the PINs go on
         // the socket (ADR-0021, amendment 2026-11-20); `GetPinState` says whether the caller has a
         // PIN and when it was set, never the PIN (ADR-0027, point 1); `EndPinLock` ends a lock early and
@@ -456,6 +458,10 @@ fn pin_is_never_a_dbus_message_body() {
                 "GetPinRules",
                 "GetPinState",
                 "ExpectPasskeyPin",
+                "AskForPin",
+                "GetPinRequest",
+                "ExpectRequestedPin",
+                "RefusePinRequest",
                 "ExpectPin",
                 "SetPin",
                 "ChangePin",

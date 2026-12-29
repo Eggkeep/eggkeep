@@ -1458,6 +1458,43 @@ impl Api {
             .map_err(|_| ApiError::LimitReached)
     }
 
+    /// The change of the caller that waits on the prompt `prompt_id` and may be asked about in the prompt
+    /// window (`AskForPin`; ADR-0034, amendment of 2026-12-29): its person, its prompt and the code of what
+    /// the PIN is for, which follows from the change and never from the caller
+    /// (`the_window_is_told_the_reason_by_the_agent`). Whether the change still waits for the PIN is the desk's
+    /// to say.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Denied`] without a caller uid or connection name, and for a prompt that the caller did not
+    /// open for itself; [`ApiError::InvalidArgument`] for a malformed id, and when nothing with a reason runs
+    /// on the prompt (`a_change_without_a_reason_is_not_asked_about_in_the_window`).
+    pub(crate) fn pin_question(
+        &self,
+        caller: &Caller,
+        prompt_id: &str,
+    ) -> Result<(u32, PinTarget, &'static str), ApiError> {
+        let uid = caller.uid.ok_or(ApiError::Denied)?;
+        let prompt = parse_prompt(prompt_id)?;
+        let peer = caller.peer.as_ref().ok_or(ApiError::Denied)?;
+        let peer = Peer(peer.as_str().to_string());
+        let subject = self
+            .store
+            .subject_of(uid, &prompt, Some(&peer))?
+            .ok_or(ApiError::Denied)?;
+        if subject != uid {
+            return Err(ApiError::Denied);
+        }
+        let key = (uid, prompt);
+        let reason = self
+            .running_action
+            .get(&key)
+            .and_then(|action| action.pin_reason())
+            .ok_or(ApiError::InvalidArgument)?;
+        let (opener, prompt) = key;
+        Ok((uid, PinTarget { opener, prompt }, reason))
+    }
+
     /// Whether the caller has a PIN, and when it was set or last changed, in seconds since the
     /// Unix epoch (`0` without a PIN). The answer is only ever the caller's own: there is no
     /// argument (`pin_state_says_whether_the_callers_pin_is_set`, `pin_state_is_only_the_callers_own`,

@@ -146,6 +146,7 @@ fn only_the_agents_own_window_reads_the_waiting_request() {
                 Some(PromptWindow {
                     desk: Arc::clone(&desk),
                     check: check(&window, peer),
+                    unit: Arc::new(NoUnit),
                 }),
             )
             .await;
@@ -185,6 +186,7 @@ fn only_the_agents_own_window_refuses_a_request() {
             Some(PromptWindow {
                 desk: Arc::clone(&desk),
                 check: check(&window, PromptPeer::Unpinned),
+                unit: Arc::new(NoUnit),
             }),
         )
         .await;
@@ -212,6 +214,7 @@ fn a_window_is_told_only_its_own_users_request() {
             Some(PromptWindow {
                 desk: Arc::clone(&desk),
                 check: check(&window, PromptPeer::Pinned),
+                unit: Arc::new(NoUnit),
             }),
         )
         .await;
@@ -242,6 +245,7 @@ fn a_refusal_for_an_ended_request_is_denied() {
             Some(PromptWindow {
                 desk: Arc::clone(&desk),
                 check: check(&window, PromptPeer::Pinned),
+                unit: Arc::new(NoUnit),
             }),
         )
         .await;
@@ -295,6 +299,10 @@ fn an_agent_without_a_window_check_denies_every_call() {
             &call(&client, "GetPasskeyNotices", &(0_u64,)).await,
             DENIED
         ));
+        assert!(is_error(&call(&client, "GetPinRequest", &()).await, DENIED));
+        for member in ["ExpectRequestedPin", "RefusePinRequest"] {
+            assert!(is_error(&call(&client, member, &(0_u64,)).await, DENIED));
+        }
     });
 }
 
@@ -349,6 +357,7 @@ fn a_pin_from_the_window_reaches_its_request() {
             let prompt_window = PromptWindow {
                 desk: Arc::clone(&desk),
                 check: check(&window, peer),
+                unit: Arc::new(NoUnit),
             };
             let socket = Some(Arc::clone(&pins.socket));
             let (_agent, _) = agent_with(&daemon, Some(prompt_window), socket).await;
@@ -382,6 +391,7 @@ fn only_the_agents_own_window_announces_a_pin() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Pinned),
+            unit: Arc::new(NoUnit),
         };
         let socket = Some(Arc::clone(&pins.socket));
         let (_agent, audited) = agent_with(&daemon, Some(prompt_window), socket).await;
@@ -408,6 +418,7 @@ fn a_pin_announced_for_an_ended_request_is_denied() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Pinned),
+            unit: Arc::new(NoUnit),
         };
         let socket = Some(Arc::clone(&pins.socket));
         let (_agent, _) = agent_with(&daemon, Some(prompt_window), socket).await;
@@ -441,6 +452,7 @@ fn a_pin_for_a_passkey_without_a_socket_is_unavailable() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Pinned),
+            unit: Arc::new(NoUnit),
         };
         let (_agent, _) = agent(&daemon, Some(prompt_window)).await;
         let cancel = Cancel::default();
@@ -465,6 +477,7 @@ fn the_real_check_refuses_a_program_outside_the_prompts_profile() {
             Some(PromptWindow {
                 desk: Arc::clone(&desk),
                 check: window_check(),
+                unit: Arc::new(NoUnit),
             }),
         )
         .await;
@@ -564,6 +577,7 @@ fn the_window_learns_whether_the_reader_runs() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Unpinned),
+            unit: Arc::new(NoUnit),
         };
         let (_agent, _) = agent(&daemon, Some(prompt_window)).await;
         let (touch, touches) = channel();
@@ -610,6 +624,7 @@ fn only_the_agents_own_window_learns_the_account_names() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Unpinned),
+            unit: Arc::new(NoUnit),
         };
         let socket = Some(Arc::clone(&pins.socket));
         let (_agent, audited) = agent_with(&daemon, Some(prompt_window), socket).await;
@@ -693,6 +708,7 @@ fn only_the_agents_own_window_learns_the_notices() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Unpinned),
+            unit: Arc::new(NoUnit),
         };
         let (_agent, audited) = agent(&daemon, Some(prompt_window)).await;
         for notices in [&["second-passkey"][..], &[]] {
@@ -740,6 +756,7 @@ fn only_the_agents_own_window_learns_the_methods() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Pinned),
+            unit: Arc::new(NoUnit),
         };
         let (_agent, audited) = agent(&daemon, Some(prompt_window)).await;
         let cancel = Cancel::default();
@@ -766,6 +783,7 @@ fn the_methods_of_an_ended_request_are_denied() {
         let prompt_window = PromptWindow {
             desk: Arc::clone(&desk),
             check: check(&window, PromptPeer::Pinned),
+            unit: Arc::new(NoUnit),
         };
         let (_agent, _) = agent(&daemon, Some(prompt_window)).await;
         let ended = Cancel::default();

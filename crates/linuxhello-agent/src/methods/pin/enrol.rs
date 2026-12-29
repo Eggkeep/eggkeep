@@ -105,6 +105,15 @@ impl PinInbox {
 }
 
 impl PinWait {
+    /// What arrives within `within`, for a job that has something else to look at meanwhile.
+    pub(crate) fn look(&self, within: Duration) -> Arrival {
+        match self.receiver.recv_timeout(within) {
+            Ok(pin) => Arrival::Pin(pin),
+            Err(RecvTimeoutError::Timeout) => Arrival::Nothing,
+            Err(RecvTimeoutError::Disconnected) => Arrival::Gone,
+        }
+    }
+
     /// The next PIN, within `within`; `None` when time runs out, the prompt is closed or the
     /// inbox is gone.
     fn next(&self, cancel: &Cancel, within: Duration) -> Option<Zeroizing<Vec<u8>>> {
@@ -120,6 +129,16 @@ impl PinWait {
             }
         }
     }
+}
+
+/// What a short look at a [`PinWait`] found.
+pub(crate) enum Arrival {
+    /// A PIN.
+    Pin(Zeroizing<Vec<u8>>),
+    /// Nothing yet.
+    Nothing,
+    /// No PIN can come any more.
+    Gone,
 }
 
 /// What a job needs besides its PINs.
@@ -151,7 +170,7 @@ fn no_answer(held_back: Option<u32>) -> Outcome {
 }
 
 /// A failure with a reason the client can show.
-fn failure(reason: PromptReason) -> Outcome {
+pub(crate) fn failure(reason: PromptReason) -> Outcome {
     Outcome {
         reason,
         ..Outcome::new(PromptResult::Failure)
@@ -298,22 +317,36 @@ fn checked_pin(
     wait: &PinWait,
     cancel: &Cancel,
 ) -> Result<Zeroizing<Vec<u8>>, Outcome> {
-    let now = (job.clock)();
-    match job.lock.check(job.subject, now) {
-        Ok(()) => {}
-        Err(PinLockError::Locked { retry_after_secs }) => {
-            return Err(Outcome {
-                retry_after: u32::try_from(retry_after_secs).unwrap_or(u32::MAX),
-                ..Outcome::new(PromptResult::LockedOut)
-            });
-        }
-        Err(PinLockError::BadRecords | PinLockError::Busy) => {
-            return Err(failure(PromptReason::None))
-        }
-    }
+    may_try(job)?;
     let Some(pin) = wait.next(cancel, job.wait) else {
         return Err(failure(PromptReason::Timeout));
     };
+    judge(job, &pin).map(|()| pin)
+}
+
+/// Whether the person may try a PIN at all now.
+///
+/// # Errors
+///
+/// The outcome of a lockout, or of a count of wrong PINs that cannot be trusted.
+pub(crate) fn may_try(job: &CheckJob<'_>) -> Result<(), Outcome> {
+    let now = (job.clock)();
+    match job.lock.check(job.subject, now) {
+        Ok(()) => Ok(()),
+        Err(PinLockError::Locked { retry_after_secs }) => Err(Outcome {
+            retry_after: u32::try_from(retry_after_secs).unwrap_or(u32::MAX),
+            ..Outcome::new(PromptResult::LockedOut)
+        }),
+        Err(PinLockError::BadRecords | PinLockError::Busy) => Err(failure(PromptReason::None)),
+    }
+}
+
+/// Checks one PIN that has arrived, and counts it.
+///
+/// # Errors
+///
+/// The outcome of a lockout, a wrong PIN, or a PIN that could not be checked.
+pub(crate) fn judge(job: &CheckJob<'_>, pin: &[u8]) -> Result<(), Outcome> {
     // The time is read again now that the PIN is here, as in `run_change` (R-22, #364).
     let now = (job.clock)();
     // The try is reserved before the TPM is asked, like a sign-in's (R-02, #345).
@@ -329,9 +362,9 @@ fn checked_pin(
             return Err(failure(PromptReason::None))
         }
     };
-    match job.verifier.verify(job.subject, &pin) {
+    match job.verifier.verify(job.subject, pin) {
         Ok(true) => match attempt.succeeded() {
-            Ok(()) => Ok(pin),
+            Ok(()) => Ok(()),
             Err(_) => Err(failure(PromptReason::None)),
         },
         Ok(false) => Err(match attempt.failed(now) {

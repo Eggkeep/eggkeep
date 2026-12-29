@@ -51,7 +51,8 @@ use crate::methods::pin::enrol::{
 };
 use crate::methods::pin::{opens_window, pause_of, KeyProbe, PinInbox, PinVerifier};
 use crate::orchestrator::{methods_of_part, Cancel, Method, MethodEnd, Orchestrator, Reporter};
-use crate::passkey::window::{pin_target, Desk, Reader, Waiting};
+use crate::passkey::window::question::{run_page_check, PageSeat, Question};
+use crate::passkey::window::{pin_target, Desk, Reader, Waiting, WindowUnit};
 use crate::passkey::NoGesture;
 use crate::passkeylist::{Listed, Locks};
 use crate::pinlock::service::{wall_clock_seconds, PinLockService};
@@ -185,13 +186,16 @@ pub type Checked = Pin<Box<dyn Future<Output = PromptPeer> + Send>>;
 pub type WindowCheck =
     Arc<dyn Fn(Connection, UniqueName<'static>, BTreeSet<u32>) -> Checked + Send + Sync>;
 
-/// What the calls of the prompt window need (ADR-0034, point 3; #639).
+/// What the calls of the prompt window need, and a page that asks for the PIN there (ADR-0034, point 3 and the
+/// amendment of 2026-12-29; #639, #877).
 #[derive(Clone)]
 pub struct PromptWindow {
     /// The requests that wait for a window, shared with the presence check that puts them there.
     pub desk: Arc<Desk>,
     /// What tells the Agent's own window from any other caller, asked at every call.
     pub check: WindowCheck,
+    /// Starts and stops the window for a page's question.
+    pub unit: Arc<dyn WindowUnit>,
 }
 
 /// The management of enrolled fingers for the settings page (ADR-0027, point 2).
@@ -269,6 +273,26 @@ impl AgentService {
         header: &Header<'_>,
         connection: &Connection,
     ) -> (Caller, Result<(Arc<Desk>, u32, Waiting), ApiError>) {
+        self.window_asks(header, connection, Desk::waiting).await
+    }
+
+    /// The same for the question of a settings page
+    /// (`a_page_asks_and_only_the_window_gets_the_question`).
+    async fn window_question(
+        &self,
+        header: &Header<'_>,
+        connection: &Connection,
+    ) -> (Caller, Result<(Arc<Desk>, u32, Question), ApiError>) {
+        self.window_asks(header, connection, Desk::question).await
+    }
+
+    /// What `read` finds on the desk for the caller, when the caller is the Agent's own window.
+    async fn window_asks<T>(
+        &self,
+        header: &Header<'_>,
+        connection: &Connection,
+        read: fn(&Desk, u32) -> Option<T>,
+    ) -> (Caller, Result<(Arc<Desk>, u32, T), ApiError>) {
         let caller = caller_of(connection, header.sender(), &self.callers).await;
         let (Some(uid), Some(sender), Some(window)) =
             (caller.uid, header.sender(), self.prompt_window.clone())
@@ -281,7 +305,7 @@ impl AgentService {
             PromptPeer::Refused => None,
             // None of the calls is presence, so a window that is not pinned may make them all: the
             // TPM checks the PIN it sends.
-            PromptPeer::Unpinned | PromptPeer::Pinned => window.desk.waiting(uid),
+            PromptPeer::Unpinned | PromptPeer::Pinned => read(&window.desk, uid),
         };
         let found = found.map(|waiting| (window.desk, uid, waiting));
         (caller, found.ok_or(ApiError::Denied))
@@ -587,6 +611,18 @@ impl AgentService {
                 None => return Err(self.end_unwaited(&start.prompt, start.opener_uid)),
             }
         };
+        // From here on the page may ask for the PIN in the prompt window (`AskForPin`).
+        let seat = self
+            .prompt_window
+            .as_ref()
+            .filter(|_| wait.is_some())
+            .map(|window| {
+                let target = PinTarget {
+                    opener: start.opener_uid,
+                    prompt: start.prompt.clone(),
+                };
+                PageSeat::take(&window.desk, &window.unit, start.subject, target)
+            });
         let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
         self.spawn_job(&prompt, opener, move || {
             let ran = catch_unwind(AssertUnwindSafe(|| {
@@ -598,7 +634,11 @@ impl AgentService {
                         verifier: &*verifier,
                         clock: wall_clock_seconds,
                     };
-                    if let Err(outcome) = run_check(&check, &wait, &start.stop) {
+                    let checked = match seat {
+                        Some(seat) => run_page_check(&check, &wait, &start.stop, seat),
+                        None => run_check(&check, &wait, &start.stop),
+                    };
+                    if let Err(outcome) = checked {
                         return outcome;
                     }
                 }
@@ -1730,6 +1770,28 @@ impl AgentService {
             .map_err(to_bus)
     }
 
+    /// Asks for the PIN in the prompt window instead of on the caller's page: for a prompt that the caller
+    /// opened for itself, and on which a change waits for the PIN. Returns at once; the change goes on with the
+    /// right PIN, and how it ends is the prompt's `Result` as always. While another question of this person
+    /// waits it is `LimitReached` (ADR-0034, amendment of 2026-12-29).
+    async fn ask_for_pin(
+        &self,
+        prompt_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        self.tick(connection).await;
+        let caller = caller_of(connection, header.sender(), &self.callers).await;
+        let api = self.api();
+        let asked = match &self.prompt_window {
+            Some(window) => api
+                .pin_question(&caller, prompt_id)
+                .and_then(|(uid, target, reason)| window.desk.ask_page(uid, &target, reason)),
+            None => Err(ApiError::Unavailable),
+        };
+        api.audited(&caller, asked).map_err(to_bus)
+    }
+
     /// Returns the caller's enrolled fingers, by `fprintd`'s names, in the order of the closed set
     /// of ten; only ever the caller's own (ADR-0027, point 2).
     async fn list_fingerprints(
@@ -2355,6 +2417,57 @@ impl AgentService {
                 .map_err(|_| ApiError::LimitReached)
         });
         self.api().audited(&caller, announced).map_err(to_bus)
+    }
+
+    /// Tells the prompt window which question of a settings page it must show: the question's number, and the
+    /// code of what the PIN is for (`linuxhello_dbus::pin_reason`). A number takes one PIN: after a wrong one
+    /// the same question has a new number, and `Denied` means that it has ended. Only the window the Agent
+    /// started for the caller's question gets an answer (ADR-0034, amendment of 2026-12-29).
+    async fn get_pin_request(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(u64, String), AgentError> {
+        let (caller, found) = self.window_question(&header, connection).await;
+        let (_, _, question) = self.api().audited(&caller, found).map_err(to_bus)?;
+        Ok((question.request, question.reason.to_string()))
+    }
+
+    /// Announces that the prompt window is about to send one PIN on the PIN socket, for question `request` of a
+    /// settings page. Only the window the Agent started for that question may say so, and the PIN reaches that
+    /// change alone. The call carries the number and nothing secret (ADR-0021).
+    async fn expect_requested_pin(
+        &self,
+        request: u64,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        let (caller, found) = self.window_question(&header, connection).await;
+        let (_, process) = caller_and_process(connection, header.sender(), &self.callers).await;
+        let announced = found.and_then(|(_, uid, question)| {
+            if question.request != request {
+                return Err(ApiError::Denied);
+            }
+            let pid = process.ok_or(ApiError::Denied)?;
+            let socket = self.pin_socket.as_deref().ok_or(ApiError::Unavailable)?;
+            socket
+                .expect(Process { uid, pid }, uid, question.target)
+                .map_err(|_| ApiError::LimitReached)
+        });
+        self.api().audited(&caller, announced).map_err(to_bus)
+    }
+
+    /// The person refused question `request` of a settings page in the prompt window. The change ends without an
+    /// effect. Only the window the Agent started for that question may say so.
+    async fn refuse_pin_request(
+        &self,
+        request: u64,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), AgentError> {
+        let (caller, found) = self.window_question(&header, connection).await;
+        let refused = found.and_then(|(desk, uid, _)| desk.refuse_question(uid, request));
+        self.api().audited(&caller, refused).map_err(to_bus)
     }
 
     /// Returns the conditions that affect the caller, each as code, severity and sentence.
