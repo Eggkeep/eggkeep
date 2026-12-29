@@ -641,6 +641,21 @@ mod tests {
     }
 
     #[test]
+    fn an_admin_file_of_one_mebibyte_is_read_to_its_last_byte() {
+        // The size as a number, not as the constant, so that a changed limit is noticed. The rule
+        // stands at the very end: a file that is cut short loses it or does not parse.
+        let (_tmp, admin_dir, user_file, uid) = setup();
+        let rule = b"\n[pin]\nmin_length = 12";
+        let mut text = vec![b'#'; 1_048_576 - rule.len()];
+        text.extend_from_slice(rule);
+        assert_eq!(text.len(), 1_048_576);
+        write(&admin_dir.join("10-site.toml"), &text, 0o644);
+        let policy = load(&admin_dir, &user_file, uid);
+        assert!(matches!(policy, Policy::Effective(_)));
+        assert_eq!(policy.pin_rules().min_length, 12);
+    }
+
+    #[test]
     fn damaged_user_layer_does_not_remove_admin_rules() {
         let (_tmp, admin_dir, user_file, uid) = setup();
         write(&admin_dir.join("10-site.toml"), STRICT_ADMIN, 0o644);

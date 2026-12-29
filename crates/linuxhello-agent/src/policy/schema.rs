@@ -458,6 +458,21 @@ methods = ["pin", "pin"]
     }
 
     #[test]
+    fn unknown_method_makes_file_unparseable() {
+        // Beside a method the schema knows, so that only the unknown one can be the reason.
+        for method in ["password", "iris", "PIN", ""] {
+            let err = parse_layer(&format!(
+                "[context.unlock]\nmethods = [\"pin\", \"{method}\"]\n"
+            ))
+            .unwrap_err();
+            assert!(
+                err.contains(&format!("unknown method '{method}'")),
+                "expected the unknown method {method:?} to be refused, got: {err}"
+            );
+        }
+    }
+
+    #[test]
     fn overflowing_duration_makes_file_unparseable() {
         // u64::MAX / 86_400 + 1 = 213_503_982_334_602 days does not fit in u64 seconds.
         let toml_str = r#"
@@ -796,6 +811,20 @@ methods = ["pin"]
         let longest = "a".repeat(64);
         let toml = format!("[rp_class.{longest}]\nmatch = [\"bank.example\"]\n");
         assert!(parse_layer(&toml).is_ok());
+    }
+
+    #[test]
+    fn digits_hyphens_and_underscores_are_allowed_where_the_schema_says_so() {
+        // Each character on its own: a class name takes all three, a domain only the first two.
+        for name in ["bank2", "my-bank", "my_bank"] {
+            let layer =
+                parse_layer(&format!("[rp_class.{name}]\nmatch = [\"bank.example\"]\n")).unwrap();
+            assert!(layer.rp_class.contains_key(name), "{name}");
+        }
+        for domain in ["bank2.example", "my-bank.example"] {
+            let layer = parse_layer(&format!("[rp_class.bank]\nmatch = [\"{domain}\"]\n")).unwrap();
+            assert_eq!(layer.rp_class["bank"].match_patterns, [domain]);
+        }
     }
 
     #[test]
