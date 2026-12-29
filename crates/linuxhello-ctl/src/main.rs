@@ -126,6 +126,14 @@ fn main() -> ExitCode {
         )
     } else if args[0] == "purge" {
         purge::run(&args, state_root, &passwd, &mut out, &mut err)
+    } else if args[0] == "policy" && args.get(1).is_some_and(|word| word == "effective") {
+        let files = policy::effective::Files {
+            admin_dir: std::path::Path::new(ADMIN_POLICY_DIR),
+            admin_owner_uid: 0,
+            user_root: state_root,
+            passwd: &passwd,
+        };
+        policy::effective::run(&args[2..], &host, &files, &mut out, &mut err)
     } else {
         policy::run(&args, state_root, &passwd, &mut out, &mut err)
     };

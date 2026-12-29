@@ -30,6 +30,10 @@ const COMMANDS: [Section; 3] = [
             ("pin set", "set your first PIN"),
             ("pin change", "change your PIN"),
             (
+                "policy effective [--json]",
+                "print the rules that hold for you, and which of them an administrator set",
+            ),
+            (
                 "passkey-file",
                 "set up your file of passkeys that work on several computers",
             ),
@@ -60,6 +64,10 @@ const COMMANDS: [Section; 3] = [
             (
                 "status --user <name|uid>",
                 "say what needs attention for one account, also when Linux Hello is not running",
+            ),
+            (
+                "policy effective --user <name|uid> [--json]",
+                "print the rules that hold for one account",
             ),
             (
                 "policy show --user <name|uid>",

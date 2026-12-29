@@ -1,6 +1,6 @@
 //! The administrator's offline commands on policy files: `policy show` and `policy reset` for a
-//! user's layer, and `policy check` ([`check`]) for files that are not placed yet. What follows is
-//! about the first two.
+//! user's layer, `policy check` ([`check`]) for files that are not placed yet, and
+//! `policy effective` ([`effective`]), which `main` calls. What follows is about the first two.
 //!
 //! C4 component: `cliCommands` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 //!
@@ -23,6 +23,8 @@
 
 /// `policy check`: whether policy files are good before they are placed.
 mod check;
+/// `policy effective`: the rules in force for one person, for people and for tools.
+pub mod effective;
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
@@ -38,7 +40,7 @@ const MAX_LAYER_BYTES: u64 = 1024 * 1024;
 
 /// The usage line printed on every usage error.
 const USAGE: &str =
-    "usage: linuxhello-ctl policy show|reset --user <name|uid> | policy check <file>...";
+    "usage: linuxhello-ctl policy show|reset --user <name|uid> | policy effective [--user <name|uid>] [--json] | policy check <file>...";
 
 /// Runs the command given by `args` (the words after the program name) on the state directory
 /// `root`, resolving user names in `passwd` (the text of `/etc/passwd`).
@@ -65,7 +67,7 @@ pub fn run(
         _ => {
             return usage(
                 err,
-                "expected: policy show|reset --user <name|uid>, or policy check <file>...",
+                "expected: policy show|reset --user <name|uid>, policy effective, or policy check <file>...",
             )
         }
     };
