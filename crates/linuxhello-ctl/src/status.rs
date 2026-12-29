@@ -24,7 +24,12 @@
 //! Both also read the Agent's file of wrong PINs offline: `status --user` shows that user's
 //! `pin-locked` with the minutes left (`status_for_a_user_whose_pin_is_locked_says_for_how_long`),
 //! `doctor` every locked user (`doctor_names_each_locked_user`), and a file that cannot be trusted
-//! is `pin-lock-damaged`, never a clean result (#215).
+//! is `pin-lock-damaged`, never a clean result (#215). A file that the caller may not open, as without
+//! root, is neither damaged nor sound: it is a fact that could not be checked
+//! (`a_file_that_may_not_be_opened_is_a_fact_not_checked_and_not_a_fault`, #905).
+//!
+//! With `--json` both print the same conditions as one JSON object, for tools
+//! (`json_changes_no_exit_code`).
 //!
 //! `doctor --before-firmware-update` names the users whose PIN key a cleared TPM would take away and
 //! the websites whose passkeys go with it, and what to do before a firmware update (see `firmware`).
@@ -35,7 +40,8 @@ use std::path::Path;
 mod firmware;
 pub mod notify;
 
-use crate::ask;
+use crate::ask::{self, Reported};
+use crate::json;
 use crate::probe::Host;
 use linuxhello_agent::pinlock::service::MAX_LOCKOUT_SECS;
 use linuxhello_agent::pinlock::store::PinLockFile;
@@ -45,7 +51,15 @@ use linuxhello_dbus::status;
 
 /// The usage line printed on every usage error.
 const USAGE: &str =
-    "usage: linuxhello-ctl status [--user <name|uid>] | doctor [--before-firmware-update]";
+    "usage: linuxhello-ctl status [--user <name|uid>] [--json] | doctor [--json | --before-firmware-update]";
+
+/// What `status` says when the running Agent reports no condition.
+const NOTHING_TO_REPORT: &str = "Linux Hello is running. Nothing needs your attention.";
+
+/// What `status --user` says when it finds no condition. It reads files and asks no Agent, so it does
+/// not say that Linux Hello is running.
+const NOTHING_IN_THE_FILES: &str =
+    "Nothing needs attention in the policy or the PIN lock of this account.";
 
 /// A path that cannot exist, so that loading "the admin layers alone" finds no user layer.
 const NO_USER_LAYER: &str = "/nonexistent/linuxhello/policy.toml";
@@ -235,16 +249,49 @@ fn pin_lock_damaged() -> Condition {
 /// (`/var/lib/linuxhello/pinlock.toml` beside `/var/lib/linuxhello/users`).
 const PIN_LOCK_FILE_NAME: &str = "pinlock.toml";
 
+/// Why the PIN lockouts are not known.
+enum LockoutsUnknown {
+    /// The caller may not open the file, which says nothing about the file.
+    NotOpened,
+    /// The file cannot be trusted; the Agent refuses every PIN then.
+    Damaged,
+}
+
+impl LockoutsUnknown {
+    /// The condition for it.
+    fn condition(&self) -> Condition {
+        match self {
+            LockoutsUnknown::NotOpened => fact_unreadable("the PIN lock", AS_ROOT),
+            LockoutsUnknown::Damaged => pin_lock_damaged(),
+        }
+    }
+}
+
+/// The fix for a file that only root and the Agent may open.
+const AS_ROOT: &str = "Run the command as root.";
+
+/// Whether the caller lacks the permission to open `path`. `false` when it can be opened, does not
+/// exist or is something other than a file: the loader then says what is wrong with it.
+fn may_not_open(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => std::fs::File::open(path).err(),
+        Ok(_) => None,
+        Err(e) => Some(e),
+    }
+    .is_some_and(|e| e.kind() == ErrorKind::PermissionDenied)
+}
+
 /// The PIN lockouts in force, read offline from the Agent's lockout file beside `user_root`:
 /// every locked uid with the seconds left, ascending by uid. No file means no lockout. A file that
 /// cannot be trusted (not owned by the owner of the state directory, readable by others, not a
 /// regular file, not parseable) is `Err`, never "no lockout"
-/// (`a_lockout_file_that_cannot_be_trusted_is_reported_as_damaged_not_as_no_lock`).
+/// (`a_lockout_file_that_cannot_be_trusted_is_reported_as_damaged_not_as_no_lock`), and so is one
+/// that the caller may not open.
 ///
 /// The times in the file are the Agent's: the wall clock it read at start, advanced by the boot
 /// clock. This reads the system clock, so a clock changed while the Agent runs makes the minutes
 /// shown here differ from the Agent's; `status` without `--user` asks the Agent itself.
-fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, ()> {
+fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, LockoutsUnknown> {
     use std::os::unix::fs::MetadataExt;
     let Some(state) = user_root.parent() else {
         return Ok(Vec::new());
@@ -252,15 +299,22 @@ fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, ()> {
     let owner = match std::fs::metadata(state) {
         Ok(meta) => meta.uid(),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(()),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            return Err(LockoutsUnknown::NotOpened)
+        }
+        Err(_) => return Err(LockoutsUnknown::Damaged),
     };
+    let file = state.join(PIN_LOCK_FILE_NAME);
+    if may_not_open(&file) {
+        return Err(LockoutsUnknown::NotOpened);
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     // A limit no record reaches, so that reading starts no lockout of its own.
-    let lock = PinLockFile::new(state.join(PIN_LOCK_FILE_NAME), owner)
+    let lock = PinLockFile::new(file, owner)
         .load(u32::MAX, 0, MAX_LOCKOUT_SECS, now)
-        .map_err(|_| ())?;
+        .map_err(|_| LockoutsUnknown::Damaged)?;
     Ok(lock
         .records()
         .into_iter()
@@ -271,7 +325,7 @@ fn lockouts(user_root: &Path) -> Result<Vec<(u32, u64)>, ()> {
         .collect())
 }
 
-/// The lockout conditions of `uid`: its lock, or the damaged file.
+/// The lockout conditions of `uid`: its lock, or why the file says nothing about it.
 fn lock_conditions_of(user_root: &Path, uid: u32) -> Vec<Condition> {
     match lockouts(user_root) {
         Ok(locked) => locked
@@ -279,7 +333,7 @@ fn lock_conditions_of(user_root: &Path, uid: u32) -> Vec<Condition> {
             .filter(|(locked_uid, _)| *locked_uid == uid)
             .map(|(_, seconds)| pin_locked(seconds))
             .collect(),
-        Err(()) => vec![pin_lock_damaged()],
+        Err(why) => vec![why.condition()],
     }
 }
 
@@ -320,26 +374,34 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let json = json::asked_for(&mut words);
     match words.as_slice() {
         ["status", "--user", user] => {
             let Some(uid) = crate::policy::resolve_user(user, passwd) else {
                 return usage(err, "not a number or a local account name");
             };
-            let path = UserPolicyStore::new(user_root).path(uid);
-            let mut conditions = conditions_of(&load(admin_dir, &path, admin_owner_uid));
-            conditions.extend(lock_conditions_of(user_root, uid));
-            if conditions.is_empty() {
-                let _ = writeln!(out, "no conditions");
-            }
-            for condition in &conditions {
-                let _ = writeln!(out, "{}", line(condition));
-            }
+            let found = conditions_in_the_files(admin_dir, admin_owner_uid, user_root, uid);
+            print_status(&found, NOTHING_IN_THE_FILES, json, out);
             0
         }
-        ["status"] => own_status(host, admin_dir, admin_owner_uid, user_root, out),
-        ["doctor"] => doctor(host, admin_dir, admin_owner_uid, user_root, out),
-        ["doctor", "--before-firmware-update"] => firmware::run(user_root, passwd, out, err),
+        ["status"] => {
+            let found = own_conditions(host, admin_dir, admin_owner_uid, user_root);
+            print_status(&found, NOTHING_TO_REPORT, json, out);
+            0
+        }
+        ["doctor"] => {
+            let findings = findings(host, admin_dir, admin_owner_uid, user_root);
+            if json {
+                print_findings_as_json(&findings, out);
+            } else {
+                print_findings(&findings, out);
+            }
+            u8::from(!findings.is_empty())
+        }
+        ["doctor", "--before-firmware-update"] if !json => {
+            firmware::run(user_root, passwd, out, err)
+        }
         _ => usage(
             err,
             "expected: status, status --user <name|uid>, doctor or doctor --before-firmware-update",
@@ -347,80 +409,136 @@ pub fn run(
     }
 }
 
+/// What the policy files and the file of wrong PINs say about `uid`, as a person may read it:
+/// without the detail that names a file (`status_never_prints_a_file_name`). When the caller may not
+/// open the layer of `uid`, that is said, and the administrator's files are read alone.
+fn conditions_in_the_files(
+    admin_dir: &Path,
+    admin_owner_uid: u32,
+    user_root: &Path,
+    uid: u32,
+) -> Vec<Reported> {
+    let path = UserPolicyStore::new(user_root).path(uid);
+    let mut conditions = if may_not_open(&path) {
+        let admin = load(admin_dir, Path::new(NO_USER_LAYER), admin_owner_uid);
+        let mut found = conditions_of(&admin);
+        found.push(fact_unreadable("the settings of this account", AS_ROOT));
+        found
+    } else {
+        conditions_of(&load(admin_dir, &path, admin_owner_uid))
+    };
+    conditions.extend(lock_conditions_of(user_root, uid));
+    conditions.iter().map(reported).collect()
+}
+
 /// `status` without `--user`: the running Agent's conditions for the caller. When the Agent does
 /// not answer, `agent-unreachable` and then what the policy files say about the caller, which is
 /// the same as `status --user <the caller>` (ADR-0024, point 7).
-fn own_status(
+fn own_conditions(
     host: &dyn Host,
     admin_dir: &Path,
     admin_owner_uid: u32,
     user_root: &Path,
-    out: &mut dyn Write,
-) -> u8 {
-    if let Some(reported) = ask::get_status(host) {
-        if reported.is_empty() {
-            let _ = writeln!(out, "no conditions");
-        }
-        for r in &reported {
-            let _ = writeln!(out, "{}  {}  {}", r.code, r.severity, r.sentence);
-        }
-        return 0;
+) -> Vec<Reported> {
+    if let Some(said) = ask::get_status(host) {
+        return said;
     }
-    let _ = writeln!(
-        out,
-        "{}  {}  {}",
-        ask::AGENT_UNREACHABLE,
-        Severity::Severe.word(),
-        ask::AGENT_UNREACHABLE_SENTENCE
-    );
-    let Some(uid) = ask::own_uid(host) else {
-        let _ = writeln!(
-            out,
-            "{}",
-            line(&fact_unreadable(
-                "the caller's user id",
-                "Run `linuxhello-ctl status --user <name|uid>` instead."
-            ))
-        );
-        return 0;
-    };
-    let path = UserPolicyStore::new(user_root).path(uid);
-    let mut conditions = conditions_of(&load(admin_dir, &path, admin_owner_uid));
-    conditions.extend(lock_conditions_of(user_root, uid));
-    for condition in &conditions {
-        let _ = writeln!(out, "{}", line(condition));
+    let mut found = vec![Reported {
+        code: ask::AGENT_UNREACHABLE.to_string(),
+        severity: Severity::Severe.word().to_string(),
+        sentence: ask::AGENT_UNREACHABLE_SENTENCE.to_string(),
+    }];
+    match ask::own_uid(host) {
+        Some(uid) => found.extend(conditions_in_the_files(
+            admin_dir,
+            admin_owner_uid,
+            user_root,
+            uid,
+        )),
+        None => found.push(reported(&fact_unreadable(
+            "the caller's user id",
+            "Run `linuxhello-ctl status --user <name|uid>` instead.",
+        ))),
     }
-    0
+    found
+}
+
+/// `condition` without what only an administrator sees.
+fn reported(condition: &Condition) -> Reported {
+    Reported {
+        code: condition.code.clone(),
+        severity: condition.severity.word().to_string(),
+        sentence: condition.sentence.clone(),
+    }
 }
 
 /// The one line `status` prints for `condition`: code, severity, sentence.
-fn line(condition: &Condition) -> String {
+fn line(condition: &Reported) -> String {
     format!(
         "{}  {}  {}",
-        condition.code,
-        condition.severity.word(),
-        condition.sentence
+        condition.code, condition.severity, condition.sentence
     )
 }
 
-/// `doctor`: the admin layers, then every stored user layer in ascending uid order. A user layer
+/// The code, the severity and the sentence of `condition` as the first fields of a JSON object.
+fn json_fields(condition: &Reported) -> String {
+    format!(
+        "\"code\": {}, \"severity\": {}, \"sentence\": {}",
+        json::string(&condition.code),
+        json::string(&condition.severity),
+        json::string(&condition.sentence)
+    )
+}
+
+/// Prints `objects`, the inside of one JSON object per condition, as the whole answer.
+fn print_json(objects: &[String], out: &mut dyn Write) {
+    let list: Vec<String> = objects
+        .iter()
+        .map(|fields| format!("\n    {{{fields}}}"))
+        .collect();
+    let _ = writeln!(
+        out,
+        "{{\n  \"format\": {},\n  \"conditions\": [{}\n  ]\n}}",
+        json::FORMAT,
+        list.join(",")
+    );
+}
+
+/// Prints what `status` found: one line per condition, or `nothing` when there is none; with `json`
+/// one object, whose list is then empty.
+fn print_status(found: &[Reported], nothing: &str, json: bool, out: &mut dyn Write) {
+    if json {
+        return print_json(&found.iter().map(json_fields).collect::<Vec<_>>(), out);
+    }
+    if found.is_empty() {
+        let _ = writeln!(out, "{nothing}");
+    }
+    for condition in found {
+        let _ = writeln!(out, "{}", line(condition));
+    }
+}
+
+/// What `doctor` finds, each with its scope, in the order it is printed: the admin layers, then every
+/// stored user layer in ascending uid order, the PIN lockouts, and four machine facts. A user layer
 /// that fails only because the admin layers failed (the same code and detail) is not reported again.
-/// It also probes four machine facts.
-fn doctor(
+fn findings(
     host: &dyn Host,
     admin_dir: &Path,
     admin_owner_uid: u32,
     user_root: &Path,
-    out: &mut dyn Write,
-) -> u8 {
+) -> Vec<(String, Condition)> {
     let admin = conditions_of(&load(admin_dir, Path::new(NO_USER_LAYER), admin_owner_uid));
-    let mut reported: Vec<(String, Vec<Condition>)> = vec![("admin".to_string(), admin.clone())];
+    let mut found: Vec<(String, Condition)> = Vec::new();
+    let mut add = |scope: &str, conditions: Vec<Condition>| {
+        found.extend(conditions.into_iter().map(|c| (scope.to_string(), c)));
+    };
+    add("admin", admin.clone());
     match stored_uids(user_root) {
         Ok(uids) => {
             let store = UserPolicyStore::new(user_root);
             for uid in uids {
                 let policy = load(admin_dir, &store.path(uid), admin_owner_uid);
-                let own: Vec<Condition> = conditions_of(&policy)
+                let own = conditions_of(&policy)
                     .into_iter()
                     .filter(|c| {
                         !admin
@@ -428,48 +546,52 @@ fn doctor(
                             .any(|a| a.code == c.code && a.detail == c.detail)
                     })
                     .collect();
-                reported.push((format!("uid {uid}"), own));
+                add(&format!("uid {uid}"), own);
             }
         }
-        Err(()) => reported.push(("state".to_string(), vec![state_directory_unreadable()])),
+        Err(()) => add("state", vec![state_directory_unreadable()]),
     }
     match lockouts(user_root) {
-        Ok(locked) => reported.extend(
-            locked
-                .into_iter()
-                .map(|(uid, seconds)| (format!("uid {uid}"), vec![pin_locked(seconds)])),
-        ),
-        Err(()) => reported.push(("state".to_string(), vec![pin_lock_damaged()])),
-    }
-
-    let machine_conditions = machine_conditions(host);
-    let mut failures = 0_u32;
-    for (scope, conditions) in &reported {
-        for condition in conditions {
-            failures += 1;
-            let _ = writeln!(out, "[{scope}] {}", line(condition));
-            if let Some(detail) = &condition.detail {
-                let _ = writeln!(out, "  detail: {detail}");
+        Ok(locked) => {
+            for (uid, seconds) in locked {
+                add(&format!("uid {uid}"), vec![pin_locked(seconds)]);
             }
-            let _ = writeln!(out, "  fix: {}", condition.fix);
         }
+        Err(why) => add("state", vec![why.condition()]),
     }
+    add("machine", machine_conditions(host));
+    found
+}
 
-    for condition in &machine_conditions {
-        failures += 1;
-        let _ = writeln!(out, "[machine] {}", line(condition));
+/// Prints what `doctor` found, each with its detail and its fix, or `ok`.
+fn print_findings(findings: &[(String, Condition)], out: &mut dyn Write) {
+    for (scope, condition) in findings {
+        let _ = writeln!(out, "[{scope}] {}", line(&reported(condition)));
         if let Some(detail) = &condition.detail {
             let _ = writeln!(out, "  detail: {detail}");
         }
         let _ = writeln!(out, "  fix: {}", condition.fix);
     }
-
-    if failures == 0 {
+    if findings.is_empty() {
         let _ = writeln!(out, "ok");
-        0
-    } else {
-        1
     }
+}
+
+/// Prints what `doctor` found as one JSON object.
+fn print_findings_as_json(findings: &[(String, Condition)], out: &mut dyn Write) {
+    let objects: Vec<String> = findings
+        .iter()
+        .map(|(scope, condition)| {
+            format!(
+                "\"scope\": {}, {}, \"detail\": {}, \"fix\": {}",
+                json::string(scope),
+                json_fields(&reported(condition)),
+                json::string_or_null(condition.detail.as_deref()),
+                json::string(condition.fix)
+            )
+        })
+        .collect();
+    print_json(&objects, out);
 }
 
 /// The uids that have a stored layer under `root`, ascending. A directory that does not exist has

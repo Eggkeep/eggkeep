@@ -35,6 +35,11 @@ pub trait Host {
     /// The caller's conditions from the Agent's `GetStatus`. `None` when the Agent cannot be asked
     /// or its answer is not a list of three strings.
     fn agent_status(&self) -> Option<Vec<Reported>>;
+    /// The caller's rules from the Agent's `GetEffectivePolicy`: one `key = value` line per setting,
+    /// and the keys an administrator set. `None` when the Agent cannot be asked.
+    fn agent_policy(&self) -> Option<(String, Vec<String>)> {
+        None
+    }
     /// Whether systemd reports the unit `unit` as active. `None` when systemd cannot be asked.
     fn unit_active(&self, unit: &str) -> Option<bool>;
     /// Whether fprintd has a fingerprint reader: `Some(false)` when it says it has none or is not
@@ -119,6 +124,12 @@ impl Host for RealHost {
                 })
                 .collect(),
         )
+    }
+
+    fn agent_policy(&self) -> Option<(String, Vec<String>)> {
+        let agent = (AGENT_BUS_NAME, AGENT_OBJECT_PATH, AGENT_INTERFACE);
+        let reply = self.call(agent, "GetEffectivePolicy", &())?.ok()?;
+        reply.body().deserialize().ok()
     }
 
     fn wrong_pins_told(&self) {
