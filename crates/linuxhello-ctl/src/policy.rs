@@ -1,4 +1,6 @@
-//! The administrator's offline commands on a user's policy layer: `policy show` and `policy reset`.
+//! The administrator's offline commands on policy files: `policy show` and `policy reset` for a
+//! user's layer, and `policy check` ([`check`]) for files that are not placed yet. What follows is
+//! about the first two.
 //!
 //! C4 component: `cliCommands` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 //!
@@ -19,6 +21,9 @@
 //! removed. A user is a decimal `u32` or the name of a local account in the text of `/etc/passwd`;
 //! accounts from other sources (LDAP, SSSD) are not looked up.
 
+/// `policy check`: whether policy files are good before they are placed.
+mod check;
+
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
@@ -32,13 +37,16 @@ use linuxhello_agent::policy::UserPolicyStore;
 const MAX_LAYER_BYTES: u64 = 1024 * 1024;
 
 /// The usage line printed on every usage error.
-const USAGE: &str = "usage: linuxhello-ctl policy show|reset --user <name|uid>";
+const USAGE: &str =
+    "usage: linuxhello-ctl policy show|reset --user <name|uid> | policy check <file>...";
 
 /// Runs the command given by `args` (the words after the program name) on the state directory
 /// `root`, resolving user names in `passwd` (the text of `/etc/passwd`).
 ///
 /// Everything printed goes through `out` and `err`. The result is the exit code: 0 done, 1 failed,
 /// 2 usage error.
+///
+/// `check` uses neither `root` nor `passwd`.
 ///
 /// `reset` does not tell a running Agent: it removes the file, and the Agent reads a user's layer
 /// from the file when it decides, so a change takes effect at the next decision after the file is
@@ -53,7 +61,13 @@ pub fn run(
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let (command, user) = match words.as_slice() {
         ["policy", command @ ("show" | "reset"), "--user", user] => (*command, *user),
-        _ => return usage(err, "expected: policy show|reset --user <name|uid>"),
+        ["policy", "check", files @ ..] if !files.is_empty() => return check::run(files, out, err),
+        _ => {
+            return usage(
+                err,
+                "expected: policy show|reset --user <name|uid>, or policy check <file>...",
+            )
+        }
     };
     let Some(uid) = resolve_user(user, passwd) else {
         return usage(err, "not a number or a local account name");

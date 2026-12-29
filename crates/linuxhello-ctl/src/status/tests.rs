@@ -237,7 +237,13 @@ fn status_never_prints_a_file_name() {
 fn status_with_no_conditions_says_so_and_exits_zero() {
     let t = tree();
     let (code, out, _) = go(&t, &t.users, &["status", "--user", "1000"]);
-    assert_eq!((code, out.as_str()), (0, "no conditions\n"));
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            "Nothing needs attention in the policy or the PIN lock of this account.\n"
+        )
+    );
 }
 
 #[test]
@@ -483,11 +489,14 @@ fn status_without_a_user_shows_what_the_agent_says() {
 }
 
 #[test]
-fn status_without_a_user_says_no_conditions_for_an_empty_answer() {
+fn status_with_nothing_to_report_says_so_in_a_plain_sentence() {
     let t = sound_tree();
     let host = FakeHost::all_ok().with_agent(Some(vec![]));
     let (_, out, _) = go_on(&host, &t, &t.users, &["status"]);
-    assert_eq!(out, "no conditions\n");
+    assert_eq!(
+        out,
+        "Linux Hello is running. Nothing needs your attention.\n"
+    );
 }
 
 #[test]
@@ -521,7 +530,7 @@ fn an_unknown_caller_is_a_condition_not_a_clean_result() {
         out.contains("status-fact-unreadable: the caller's user id"),
         "{out}"
     );
-    assert!(!out.contains("no conditions"));
+    assert!(!out.contains("Nothing needs"), "{out}");
 }
 
 /// Seconds since the Unix epoch now, by the system clock.
@@ -564,7 +573,10 @@ fn a_lockout_that_has_ended_is_not_a_condition() {
     let tree = tree();
     lockout_file(&tree, &[(1000, 1, now().saturating_sub(10))]);
     let (_, out, _) = go(&tree, &tree.users, &["status", "--user", "1000"]);
-    assert_eq!(out, "no conditions\n");
+    assert_eq!(
+        out,
+        "Nothing needs attention in the policy or the PIN lock of this account.\n"
+    );
 }
 
 #[test]
