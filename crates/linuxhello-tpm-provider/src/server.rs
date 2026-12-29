@@ -496,6 +496,10 @@ impl Server {
         }
         let outcome = match request {
             Request::Limits => Err(TpmError::Failed("limits are answered elsewhere".into())),
+            Request::IsSoftware => self
+                .tpm
+                .is_software()
+                .map(|software| (status_of(software), None::<Blobs>, Vec::new())),
             Request::Loads { blobs, unlock } => self
                 .tpm
                 .root_key_loads_bound(&blobs, unlock.as_ref())

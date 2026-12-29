@@ -68,6 +68,7 @@ function resultText(pinResult) {
     if (pinResult === "running") return "Please wait: this can take up to 40 seconds.";
     if (pinResult === "success") return "Done. Your PIN is saved.";
     if (pinResult.indexOf("failure: not-recognised") === 0) return "The current PIN is not right. Nothing was changed.";
+    if (pinResult.indexOf("failure: software-tpm") === 0) return "No PIN was set. The security chip (TPM) of this computer is only software, as in a virtual machine, and the rules here ask for a real one. An administrator can allow it.";
     if (pinResult.indexOf("locked") === 0 || pinResult.indexOf("failure: locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
     if (pinResult === "Unavailable" || pinResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
     if (pinResult === "Refused" || pinResult === "InvalidArgument") return "Linux Hello refused the PIN. Nothing was changed.";

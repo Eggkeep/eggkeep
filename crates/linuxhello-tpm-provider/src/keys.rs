@@ -103,6 +103,23 @@ pub struct Tpm {
     loaded_primary: Option<KeyHandle>,
 }
 
+/// Whether a TPM of this maker and model is emulated in software. Only marks that were checked count (#898):
+///
+/// - maker `IBM` with the model `SW   TPM`, as swtpm with libtpms answers, the emulator of QEMU and libvirt
+///   (`a_software_tpm_says_that_it_is_one`);
+/// - the makers `SIM0` to `SIM7` and `TST0` to `TST7`, which the vendor ID registry of the Trusted Computing
+///   Group (version 1.08, section 4.2) keeps for simulators and tests.
+///
+/// The name of a maker alone proves nothing: the registry has one name each for IBM, Microsoft and Google,
+/// whether they make a chip or a program (`a_maker_of_real_chips_is_not_taken_for_software`).
+fn marks_software(maker: [u8; 4], model: &[u8]) -> bool {
+    match maker {
+        [b'S', b'I', b'M', b'0'..=b'7'] | [b'T', b'S', b'T', b'0'..=b'7'] => true,
+        [b'I', b'B', b'M', _] => model.starts_with(b"SW   TPM"),
+        _ => false,
+    }
+}
+
 impl Tpm {
     /// Connects to the TPM named by `tcti` (for example `device:/dev/tpmrm0` or
     /// `swtpm:host=127.0.0.1,port=2321`) and makes the storage primary. The same template gives the
@@ -212,6 +229,46 @@ impl Tpm {
             interval_secs: read(PropertyTag::LockoutInterval, "its lockout interval")?,
             recovery_secs: read(PropertyTag::LockoutRecovery, "its lockout recovery")?,
         })
+    }
+
+    /// Whether this TPM says that it is emulated in software: its maker and its model are read and compared with
+    /// the marks that `marks_software` lists. Whoever controls the host of a virtual machine can make its TPM say
+    /// something else, so this finds a mistake and not an attacker (#898).
+    ///
+    /// # Errors
+    ///
+    /// [`TpmError::Failed`] when the TPM does not name its maker or its model. That is never taken for hardware.
+    pub fn is_software(&mut self) -> Result<bool, TpmError> {
+        // The maker and the four parts of the model are consecutive fixed properties.
+        let tags = [
+            PropertyTag::Manufacturer,
+            PropertyTag::VendorString1,
+            PropertyTag::VendorString2,
+            PropertyTag::VendorString3,
+            PropertyTag::VendorString4,
+        ];
+        let (data, _) = self
+            .context
+            .execute_without_session(|ctx| {
+                ctx.get_capability(CapabilityType::TpmProperties, tags[0].into(), 5)
+            })
+            .map_err(classify)?;
+        let CapabilityData::TpmProperties(properties) = data else {
+            return Err(TpmError::Failed(
+                "the TPM answered with another kind of data".to_string(),
+            ));
+        };
+        let mut words = [[0_u8; 4]; 5];
+        for (word, tag) in words.iter_mut().zip(tags) {
+            *word = properties
+                .find(tag)
+                .map(|property| property.value().to_be_bytes())
+                .ok_or_else(|| {
+                    TpmError::Failed("the TPM does not report its maker and model".to_string())
+                })?;
+        }
+        let [maker, model @ ..] = words;
+        Ok(marks_software(maker, &model.concat()))
     }
 
     /// Whether somebody has set the administration password of the TPM (`lockoutAuth`), which changes its

@@ -663,6 +663,10 @@ impl PinEnrolment for TpmVerifier {
         matches!(self.records.load(uid), Ok(Some(_)))
     }
 
+    fn tpm_is_software(&self) -> Option<bool> {
+        self.client.is_software().ok()
+    }
+
     fn set(&self, uid: u32, pin: &[u8]) -> Result<(), EnrolError> {
         self.enrol(uid, pin)
     }
@@ -744,6 +748,10 @@ impl KeyProbe for TpmVerifier {
 
     fn tpm_limits(&self) -> Option<TpmLimits> {
         self.client.limits().ok()
+    }
+
+    fn software_tpm(&self) -> Option<bool> {
+        self.client.is_software().ok()
     }
 }
 

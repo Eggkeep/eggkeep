@@ -89,6 +89,21 @@ impl Policy {
         }
     }
 
+    /// Whether a new PIN needs a TPM that is not emulated in software: `methods.require_hardware_tpm`, true when
+    /// it is not set, and true when the policy could not be read (fail closed,
+    /// `a_policy_that_cannot_be_read_asks_for_a_hardware_tpm`).
+    pub fn hardware_tpm_required(&self) -> bool {
+        match self {
+            Self::Effective(effective) => effective
+                .layer
+                .methods
+                .as_ref()
+                .and_then(|methods| methods.require_hardware_tpm)
+                .unwrap_or(true),
+            Self::PinOnly(_) => true,
+        }
+    }
+
     /// Every key the effective or PIN-only layer sets, sorted by path, with its
     /// value in TOML syntax and whether an admin set it
     /// (`admin_keys_are_marked_managed`, `values_are_rendered_as_toml`); in the
@@ -306,6 +321,29 @@ mod tests {
         assert_eq!(rules.min_length, 6);
         assert_eq!(rules.max_length, 127);
         assert_eq!(rules.digits, "required");
+    }
+
+    #[test]
+    fn an_administrator_can_allow_a_software_tpm() {
+        let allow = || parse_layer("[methods]\nrequire_hardware_tpm = false").unwrap();
+        assert!(Policy::Effective(merge(&[], None).unwrap()).hardware_tpm_required());
+        assert!(!Policy::Effective(merge(&[allow()], None).unwrap()).hardware_tpm_required());
+    }
+
+    #[test]
+    fn a_person_cannot_allow_a_software_tpm_for_themselves() {
+        let own = parse_layer("[methods]\nrequire_hardware_tpm = false").unwrap();
+        assert!(Policy::Effective(merge(&[], Some(&own)).unwrap()).hardware_tpm_required());
+    }
+
+    #[test]
+    fn a_policy_that_cannot_be_read_asks_for_a_hardware_tpm() {
+        let tmp = crate::private_tempdir();
+        let user_file = tmp.path().join("user.toml");
+        std::fs::write(&user_file, "invalid = toml").unwrap();
+        let policy = load(&tmp.path().join("absent.d"), &user_file, 0);
+        assert!(matches!(policy, Policy::PinOnly(_)));
+        assert!(policy.hardware_tpm_required());
     }
 
     #[test]

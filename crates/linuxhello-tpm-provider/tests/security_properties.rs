@@ -95,7 +95,7 @@ enum Parts {
 }
 
 /// How many operations [`operation`] tells apart.
-const OPERATIONS: usize = 23;
+const OPERATIONS: usize = 24;
 
 /// The number of the operation `request` asks for, and what it may return. There is no wildcard, so
 /// a new operation does not compile until someone says here what it returns; raise [`OPERATIONS`]
@@ -125,6 +125,7 @@ fn operation(request: &Request) -> (usize, Parts) {
         Request::WindowIsOpen { .. } => (20, Parts::Status),
         Request::OpenWindowByMatch { .. } => (21, Parts::Status),
         Request::PinTypedSinceStart { .. } => (22, Parts::Status),
+        Request::IsSoftware => (23, Parts::Status),
     }
 }
 
@@ -253,6 +254,7 @@ fn no_interface_returns_private_key_material() {
     let key = |answer: Vec<u8>| decode_response(&answer).unwrap().blobs.unwrap();
 
     done(Request::Limits);
+    done(Request::IsSoftware);
     // A root key that only the PIN opens.
     let blobs = key(done(Request::Enrol { auth: auth(PIN) }));
     done(Request::Loads {

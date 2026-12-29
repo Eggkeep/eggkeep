@@ -125,6 +125,12 @@ fn set_limits(soft: &SoftTpm, tries: u32, interval: u32, recovery: u32) -> Optio
 }
 
 #[test]
+fn a_software_tpm_says_that_it_is_one() {
+    let Some(soft) = SoftTpm::start() else { return };
+    assert_eq!(soft.open().is_software(), Ok(true));
+}
+
+#[test]
 fn the_tpm_reports_its_own_dictionary_attack_limits() {
     let Some(soft) = SoftTpm::start() else { return };
     if set_limits(&soft, 7, 111, 222).is_none() {

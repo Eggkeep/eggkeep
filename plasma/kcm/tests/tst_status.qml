@@ -8,7 +8,7 @@ TestCase {
 
     function test_each_known_code_has_words_of_its_own() {
         var codes = ["tpm-cleared", "policy-pin-only", "context-unsatisfiable:login", "pin-lock-damaged",
-                     "pin-locked:600", "tpm-dictionary-limit-low", "pin-expires-soon:5", "pin-expired", "pin-paused: 120", "pin-pause-near: 3", "wrong-pins: 8,1766700000,1766700900"];
+                     "pin-locked:600", "tpm-dictionary-limit-low", "software-tpm", "pin-expires-soon:5", "pin-expired", "pin-paused: 120", "pin-pause-near: 3", "wrong-pins: 8,1766700000,1766700900"];
         codes.forEach(function (code) {
             var rows = Status.rows(JSON.stringify([[code, "warning", "Run linuxhello-ctl doctor."]]));
             compare(rows.length, 1, code);

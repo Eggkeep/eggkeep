@@ -50,6 +50,8 @@ pub enum KeyAnswer {
         loads: Option<bool>,
         /// The TPM's count and limits.
         limits: Option<TpmLimits>,
+        /// Whether the TPM is emulated in software.
+        software: Option<bool>,
     },
 }
 
@@ -287,6 +289,8 @@ pub struct PinStart {
     pub subject: u32,
     /// The PIN rules of the policy.
     pub rules: PinRules,
+    /// Whether the policy asks for a hardware TPM before a first PIN is set.
+    pub hardware_tpm: bool,
     /// Set when the prompt closes; the job stops at once.
     pub stop: Cancel,
     /// Which job this is: its reports reach the prompt only while this is the prompt's current
@@ -1106,7 +1110,8 @@ impl Api {
             return Err(ApiError::LimitReached);
         }
         self.require_room_for_a_job(uid, subject)?;
-        let rules = self.policy_of(subject)?.pin_rules();
+        let policy = self.policy_of(subject)?;
+        let (rules, hardware_tpm) = (policy.pin_rules(), policy.hardware_tpm_required());
         let stop = Cancel::default();
         let generation = self.register_job(
             uid,
@@ -1124,6 +1129,7 @@ impl Api {
             prompt,
             subject,
             rules,
+            hardware_tpm,
             stop,
             generation,
         })
@@ -2000,13 +2006,14 @@ impl Api {
 
     /// Every condition that affects user `uid`, with the detail kept.
     fn status_items(&self, uid: u32, key: KeyAnswer) -> Result<Vec<StatusItem>, ApiError> {
+        use crate::methods::pin::PinRecordState;
         use crate::pinrecord::Expiry;
         use linuxhello_dbus::status::{
             context_unsatisfiable_on_the_bus, pin_expires_soon_code, pin_expires_soon_sentence,
-            pin_locked_sentence, tpm_limit_low_sentence, wrong_pins_code, wrong_pins_sentence,
-            Severity, PIN_EXPIRED, PIN_EXPIRED_SENTENCE, PIN_LOCKED, PIN_LOCK_DAMAGED,
-            PIN_LOCK_DAMAGED_SENTENCE, POLICY_PIN_ONLY, POLICY_PIN_ONLY_SENTENCE, TPM_CLEARED,
-            TPM_CLEARED_SENTENCE, TPM_LIMIT_LOW,
+            pin_locked_sentence, software_tpm_sentence, tpm_limit_low_sentence, wrong_pins_code,
+            wrong_pins_sentence, Severity, PIN_EXPIRED, PIN_EXPIRED_SENTENCE, PIN_LOCKED,
+            PIN_LOCK_DAMAGED, PIN_LOCK_DAMAGED_SENTENCE, POLICY_PIN_ONLY, POLICY_PIN_ONLY_SENTENCE,
+            SOFTWARE_TPM, TPM_CLEARED, TPM_CLEARED_SENTENCE, TPM_LIMIT_LOW,
         };
         let policy = self.policy_of(uid)?;
         let (layer, reason) = match &policy {
@@ -2036,13 +2043,29 @@ impl Api {
             }
         }
         let probe = self.key_probe.as_ref();
-        let (key_loads, limits) = match key {
+        let (key_loads, limits, software) = match key {
             KeyAnswer::Ask => (
                 probe.and_then(|probe| probe.key_loads(uid)),
                 probe.and_then(|probe| probe.tpm_limits()),
+                probe.and_then(|probe| probe.software_tpm()),
             ),
-            KeyAnswer::Known { loads, limits } => (loads, limits),
+            KeyAnswer::Known {
+                loads,
+                limits,
+                software,
+            } => (loads, limits, software),
         };
+        // `None`, "nobody can tell", claims nothing; a new PIN is refused then all the same.
+        if software == Some(true) && policy.hardware_tpm_required() {
+            let has_pin =
+                probe.is_some_and(|probe| probe.pin_record(uid) != PinRecordState::Absent);
+            items.push(StatusItem {
+                code: SOFTWARE_TPM.to_string(),
+                severity: Severity::Warning,
+                sentence: software_tpm_sentence(has_pin).to_string(),
+                detail: None,
+            });
+        }
         if key_loads == Some(false) {
             items.push(StatusItem {
                 code: TPM_CLEARED.to_string(),
@@ -2980,6 +3003,59 @@ mod tests {
         }
     }
 
+    /// A software TPM, with a PIN for user 1000 and none for 1001.
+    struct SoftwareTpm(Option<bool>);
+
+    impl KeyProbe for SoftwareTpm {
+        fn key_loads(&self, _uid: u32) -> Option<bool> {
+            None
+        }
+        fn pin_changed_at(&self, uid: u32) -> Option<u64> {
+            (uid == 1000).then_some(0)
+        }
+        fn software_tpm(&self) -> Option<bool> {
+            self.0
+        }
+    }
+
+    /// The conditions of `uid` with that TPM, under the administrator's file `text` if there is one.
+    fn status_on(tpm: Option<bool>, text: Option<&str>, uid: u32) -> Vec<(String, String, String)> {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::private_tempdir();
+        let (store, admin) = store_with_admin(&tmp);
+        if let Some(text) = text {
+            let file = admin.join("50-tpm.toml");
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        Api::new(Config::new(vec![]))
+            .with_user_policy_store(Some(store))
+            .with_key_probe(Some(Arc::new(SoftwareTpm(tpm))))
+            .get_status(status_caller(uid))
+            .unwrap()
+    }
+
+    #[test]
+    fn status_says_why_a_software_tpm_gets_no_pin() {
+        let status = status_on(Some(true), None, 1001);
+        assert_eq!(status.len(), 1, "{status:?}");
+        assert_eq!((&*status[0].0, &*status[0].1), ("software-tpm", "warning"));
+        assert!(status[0].2.starts_with("No PIN can be set"));
+        // A chip, a TPM that cannot be asked, and an administrator who allows it: nothing to say.
+        assert!(status_on(Some(false), None, 1001).is_empty());
+        assert!(status_on(None, None, 1001).is_empty());
+        let allowed = "[methods]\nrequire_hardware_tpm = false\n";
+        assert!(status_on(Some(true), Some(allowed), 1001).is_empty());
+    }
+
+    #[test]
+    fn status_warns_of_a_software_tpm_where_a_pin_is_set() {
+        let status = status_on(Some(true), None, 1000);
+        assert_eq!(status.len(), 1, "{status:?}");
+        assert_eq!((&*status[0].0, &*status[0].1), ("software-tpm", "warning"));
+        assert!(status[0].2.ends_with("Your PIN keeps working."));
+    }
+
     /// R-20, #362: an answer got from the probe before, outside the state lock, is the one the
     /// status uses; the probe is not asked again.
     #[test]
@@ -2997,6 +3073,7 @@ mod tests {
                     KeyAnswer::Known {
                         loads: known,
                         limits: None,
+                        software: None,
                     },
                 )
                 .unwrap();
@@ -3007,6 +3084,7 @@ mod tests {
                     KeyAnswer::Known {
                         loads: known,
                         limits: None,
+                        software: None,
                     },
                 )
                 .unwrap();
