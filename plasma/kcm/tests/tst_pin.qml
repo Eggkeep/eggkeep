@@ -40,6 +40,7 @@ TestCase {
     function test_a_refusal_shows_its_reason() {
         compare(Pin.resultText("failure: not-recognised"), "The current PIN is not right. Nothing was changed.");
         compare(Pin.resultText("Unavailable"), "Linux Hello did not answer. Nothing was changed.");
+        verify(Pin.resultText("failure: software-tpm").indexOf("only software") > 0);
         compare(Pin.resultText("success"), "Done. Your PIN is saved.");
         compare(Pin.resultText(""), "");
     }

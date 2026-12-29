@@ -603,6 +603,16 @@ impl TpmClient {
         }
     }
 
+    /// Whether the TPM says that it is emulated in software (#898).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Failed`] when the TPM does not name its maker or the provider cannot be reached. The
+    /// caller must then not take it for a hardware TPM.
+    pub fn is_software(&self) -> Result<bool, ClientError> {
+        self.yes_or_no(&Request::IsSoftware)
+    }
+
     /// The limits the TPM reports for wrong authorisations.
     ///
     /// # Errors

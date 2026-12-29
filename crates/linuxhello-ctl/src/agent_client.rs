@@ -317,6 +317,13 @@ fn describe(result: &str, reason: &str, seconds: u32, checked: bool) -> (String,
         ),
         ("failure", "not-recognised") => ("The current PIN is wrong.".to_string(), 1),
         ("failure", "timeout") => ("No PIN arrived in time.".to_string(), 1),
+        ("failure", "software-tpm") => (
+            "No PIN was set: the TPM of this computer is only software, as in a virtual machine, and \
+             the rules ask for a chip. An administrator can allow it with these two lines in a file in \
+             /etc/linuxhello/policy.d/ whose name ends in .toml:\n[methods]\nrequire_hardware_tpm = false"
+                .to_string(),
+            1,
+        ),
         _ if checked => (
             "The new PIN was not accepted. It follows the PIN rules, so it is the same as the \
              current PIN or one used before, or the TPM did not answer."

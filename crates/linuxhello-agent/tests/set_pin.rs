@@ -49,6 +49,9 @@ impl PinEnrolment for Memory {
     fn has_pin(&self, uid: u32) -> bool {
         self.0.lock().unwrap().contains_key(&uid)
     }
+    fn tpm_is_software(&self) -> Option<bool> {
+        Some(false)
+    }
 
     fn set(&self, uid: u32, pin: &[u8]) -> Result<(), EnrolError> {
         self.0.lock().unwrap().insert(uid, pin.to_vec());

@@ -57,6 +57,10 @@ impl PinEnrolment for Memory {
         self.0.lock().unwrap().contains_key(&uid)
     }
 
+    fn tpm_is_software(&self) -> Option<bool> {
+        Some(false)
+    }
+
     fn set(&self, uid: u32, pin: &[u8]) -> Result<(), EnrolError> {
         self.0.lock().unwrap().insert(uid, pin.to_vec());
         Ok(())
@@ -533,5 +537,18 @@ fn without_a_pin_the_command_says_to_set_one() {
         let (code, said) = passkey_file(&w, false, typed);
         assert_eq!(code, 1);
         assert!(said.contains("linuxhello-ctl pin set"), "{probe}: {said}");
+    }
+}
+
+#[test]
+fn a_software_tpm_is_named_as_the_reason() {
+    for checked in [false, true] {
+        let (text, code) = describe("failure", "software-tpm", 0, checked);
+        assert_eq!(code, 1);
+        assert!(text.starts_with("No PIN was set"), "{text}");
+        assert!(
+            text.ends_with("[methods]\nrequire_hardware_tpm = false"),
+            "{text}"
+        );
     }
 }

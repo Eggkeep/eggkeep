@@ -16,11 +16,17 @@ use crate::policy::view::PinRules;
 struct Memory {
     pins: Mutex<HashMap<u32, Vec<u8>>>,
     calls: Mutex<u32>,
+    /// What the TPM says about itself: software, not software, or nothing.
+    software: Option<bool>,
 }
 
 impl PinEnrolment for Memory {
     fn has_pin(&self, uid: u32) -> bool {
         self.pins.lock().unwrap().contains_key(&uid)
+    }
+
+    fn tpm_is_software(&self) -> Option<bool> {
+        self.software
     }
 
     fn set(&self, uid: u32, pin: &[u8]) -> Result<(), EnrolError> {
@@ -119,6 +125,7 @@ impl Setup {
         Job {
             subject: 1000,
             rules: &self.rules,
+            hardware_tpm: false,
             wait: Duration::from_millis(300),
             lock: &self.lock,
             enrolment: &self.memory,
@@ -374,6 +381,7 @@ fn a_change_job_on_another_prompt_never_sees_a_sign_in_pin() {
     let job = Job {
         subject: 1000,
         rules: &rules,
+        hardware_tpm: false,
         wait: Duration::from_millis(300),
         lock: &lock,
         enrolment: &memory,
@@ -501,6 +509,9 @@ impl PinEnrolment for NoAnswer {
     fn has_pin(&self, _uid: u32) -> bool {
         true
     }
+    fn tpm_is_software(&self) -> Option<bool> {
+        None
+    }
     fn set(&self, _uid: u32, _pin: &[u8]) -> Result<(), EnrolError> {
         Err(EnrolError::AlreadyEnrolled)
     }
@@ -536,4 +547,53 @@ fn a_held_back_change_says_how_long_it_waits() {
         assert_eq!((checked.result, checked.retry_after), (result, seconds));
         assert_eq!(s.lock.check(1000, 1_000), Ok(()));
     }
+}
+
+/// How a first PIN on a TPM that says `software` ends, and whether the PIN is set then.
+fn first_pin_on(software: Option<bool>, hardware_tpm: bool) -> (Outcome, bool) {
+    let mut s = setup();
+    s.memory.software = software;
+    s.send(b"1234");
+    let job = Job {
+        hardware_tpm,
+        ..s.job()
+    };
+    let outcome = run_set(&job, &s.wait, &Cancel::default());
+    let set = s.memory.has_pin(1000);
+    (outcome, set)
+}
+
+#[test]
+fn no_new_pin_on_a_software_tpm() {
+    let (outcome, set) = first_pin_on(Some(true), true);
+    assert_eq!(outcome, failure(PromptReason::SoftwareTpm));
+    assert!(!set);
+    // A chip gets one, and so does a software TPM that the administrator allows.
+    for (software, hardware_tpm) in [(Some(false), true), (Some(true), false)] {
+        let (outcome, set) = first_pin_on(software, hardware_tpm);
+        assert_eq!(outcome.result, PromptResult::Success);
+        assert!(set);
+    }
+}
+
+#[test]
+fn a_tpm_that_does_not_say_what_it_is_gets_no_new_pin() {
+    let (outcome, set) = first_pin_on(None, true);
+    assert_eq!(outcome, failure(PromptReason::None));
+    assert!(!set);
+}
+
+#[test]
+fn a_pin_that_is_set_can_be_changed_on_a_software_tpm() {
+    let mut s = setup();
+    s.memory.software = Some(true);
+    s.memory.set(1000, b"1234").unwrap();
+    s.send(b"1234");
+    s.send(b"5678");
+    let job = Job {
+        hardware_tpm: true,
+        ..s.job()
+    };
+    let outcome = run_change(&job, &s.wait, &Cancel::default());
+    assert_eq!(outcome.result, PromptResult::Success);
 }

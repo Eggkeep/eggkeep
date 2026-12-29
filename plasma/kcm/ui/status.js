@@ -14,6 +14,7 @@ function words(code, detail) {
     case "pin-paused": return "Every PIN on this computer is paused, because too many wrong PINs were typed on it. A few more could lock its security chip for a long time. You can use your PIN again in at most " + detail + (detail === "1" ? " minute." : " minutes.");
     case "pin-pause-near": return "Many wrong PINs were typed on this computer. After " + detail + " more, every PIN on it is paused for a while.";
     case "tpm-dictionary-limit-low": return "The TPM allows only a few wrong PINs, so Linux Hello locks the PIN early to protect it.";
+    case "software-tpm": return "The security chip (TPM) of this computer is only software, as in a virtual machine. It protects a PIN and passkeys less than a real one. A new PIN can be set only if an administrator allows it; a PIN that is set keeps working.";
     case "pin-expires-soon": return "Your PIN expires " + (detail === "0" ? "today" : detail === "1" ? "tomorrow" : "in " + detail + " days") + ". Change it on the page PIN.";
     case "wrong-pins": return wrongPins(detail);
     case "pin-expired": return "Your PIN has expired. Change it on the page PIN to use it again.";

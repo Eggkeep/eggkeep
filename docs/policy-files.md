@@ -29,7 +29,14 @@ min_length = 8
 
 A longer example comes with the package `linuxhello`, in `/usr/share/doc/linuxhello/policy.example.toml`. [Policy semantics](architecture/policy-semantics.md#schema) lists every key and its range. Write only the keys you want to set; the others keep their built-in value.
 
-Do not rely on `require_hardware_tpm`: nothing enforces it yet ([#898](https://github.com/LinuxHello/linux-hello/issues/898)).
+**In a virtual machine** you may need a policy file before anybody can set a PIN. Linux Hello keeps its keys in the Trusted Platform Module (TPM), a security chip, and many virtual machines have one that is only software. By default no new PIN is set there; `linuxhello-ctl status` then says so. To allow it, for a test machine for example, write:
+
+```toml
+[methods]
+require_hardware_tpm = false
+```
+
+Keys are then only as safe as the computer that runs the virtual machine. [Policy semantics](architecture/policy-semantics.md#built-in-defaults) says which software TPMs are recognised.
 
 ## Check it
 
