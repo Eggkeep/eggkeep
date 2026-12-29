@@ -89,6 +89,9 @@ const READER_GONE_LINE: &str = "The fingerprint sensor is not available now. Use
 /// word a wait of some seconds, as after a longer pause of the computer, looks like a failure.
 const CHECKING_LINE: &str = "Checking your PIN…";
 
+/// Said while the camera looks for longer than `Limits::unsaid` after an empty answer (#889).
+const CHECKING_FACE_LINE: &str = "Checking your face…";
+
 /// What the module answers PAM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
@@ -116,7 +119,7 @@ pub struct Limits {
     pub sensor: Duration,
     /// For a match that is already on its way after a second empty answer.
     pub settle: Duration,
-    /// How long a check of a PIN goes on before the person is told: a quick answer needs no word.
+    /// How long a check of a PIN or a face goes on before the person is told: a quick answer needs no word.
     pub unsaid: Duration,
     /// An empty answer that comes sooner than this after the second question was pressed before the
     /// question was there: nobody reads and answers that fast.
@@ -1073,10 +1076,11 @@ impl Attempt<'_> {
         let mut pin_refused = false;
         // The reader that an earlier question named is gone, and the person does not know it yet.
         let mut reader_gone = false;
-        // When to say that the PIN is being checked, until it was said or the Agent has answered about it.
-        let mut say_checking: Option<Instant> = None;
+        // When to say that the PIN or the face is being checked, and the line that says it, until it was said or
+        // the check is over.
+        let mut say_checking: Option<(Instant, &str)> = None;
         loop {
-            let heard = match self.next(say_checking.map_or(until, |say| say.min(until))) {
+            let heard = match self.next(say_checking.map_or(until, |(say, _)| say.min(until))) {
                 Ok(heard) => heard,
                 // Once a PIN was refused, nothing that goes wrong afterwards may turn that into
                 // "unavailable", which would go on to the password prompt (P-32, review finding R-03,
@@ -1084,15 +1088,25 @@ impl Attempt<'_> {
                 Err(Fault) if pin_refused => return Ok(self.refused()),
                 Err(fault) => return Err(fault),
             };
-            if let Some(say) = say_checking {
+            if let Some((say, line)) = say_checking {
                 // Only a wait that is really that long: nothing was heard, and the time has come
-                // (`a_long_check_of_the_pin_is_said_once_and_a_quick_one_is_not`).
+                // (`a_long_check_of_the_pin_is_said_once_and_a_quick_one_is_not`,
+                // `a_long_look_of_the_camera_is_said_once_and_a_quick_one_is_not`).
                 if heard.is_none() && Instant::now() >= say && say < until {
                     say_checking = None;
-                    self.conversation.info(CHECKING_LINE);
+                    self.conversation.info(line);
                     continue;
                 }
-                if matches!(heard, Some(Signal::PinEnded(..))) {
+                let over = match &heard {
+                    // The Agent has answered about the PIN, or the whole wait is over.
+                    None | Some(Signal::PinEnded(..)) => true,
+                    // The camera has given up (`a_camera_that_has_given_up_is_not_said_to_check`).
+                    Some(Signal::Active(methods)) => {
+                        line == CHECKING_FACE_LINE && !methods.iter().any(|m| m == "face")
+                    }
+                    Some(_) => false,
+                };
+                if over {
                     say_checking = None;
                 }
             }
@@ -1118,7 +1132,7 @@ impl Attempt<'_> {
                 match asked {
                     Asked::Sent => {
                         pin_sent = true;
-                        say_checking = Some(self.soon(self.limits.unsaid));
+                        say_checking = Some((self.soon(self.limits.unsaid), CHECKING_LINE));
                         until = self.soon(self.limits.wait);
                     }
                     // A match may have come while the question was open, or be on its way.
@@ -1237,7 +1251,7 @@ impl Attempt<'_> {
                         match asked {
                             Asked::Sent => {
                                 pin_sent = true;
-                                say_checking = Some(self.soon(self.limits.unsaid));
+                                say_checking = Some((self.soon(self.limits.unsaid), CHECKING_LINE));
                             }
                             // The sensors answer in the other service. People press Enter after a
                             // touch from habit, so the first empty answer only asks again
@@ -1253,6 +1267,10 @@ impl Attempt<'_> {
                             Asked::Empty => {
                                 empty = 1;
                                 until = self.soon(self.limits.sensor);
+                                if methods.iter().any(|m| m == "face") {
+                                    say_checking =
+                                        Some((self.soon(self.limits.unsaid), CHECKING_FACE_LINE));
+                                }
                                 continue;
                             }
                             Asked::NoUse => {}
