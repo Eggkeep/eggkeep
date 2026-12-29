@@ -11,93 +11,68 @@
 
 use std::io::Write;
 
-/// Whom a command is for, which is also the heading it stands under in the help.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum For {
-    /// Everybody, for their own account.
-    Yourself,
-    /// The administrator: the command reads or changes files that only root and the Agent can open.
-    Administrator,
-}
+/// The commands that stand under one heading of the help: the heading, which says whom they are for,
+/// then for each way to call the program the words after its name (the first one is the command) and
+/// what it does, in one line.
+type Section = (&'static str, &'static [(&'static str, &'static str)]);
 
-impl For {
-    /// The heading in the help.
-    fn heading(self) -> &'static str {
-        match self {
-            For::Yourself => "For your own account:",
-            For::Administrator => "For the administrator, with sudo:",
-        }
-    }
-}
-
-/// One way to call the program, as the help shows it.
-struct Command {
-    /// Whom it is for.
-    whom: For,
-    /// The words after the program's name; the first one is the command.
-    words: &'static str,
-    /// What it does, in one line.
-    does: &'static str,
-}
-
-/// Every way to call the program, in the order of the help.
-const COMMANDS: &[Command] = &[
-    Command {
-        whom: For::Yourself,
-        words: "status",
-        does: "say whether Linux Hello is running and what needs your attention",
-    },
-    Command {
-        whom: For::Yourself,
-        words: "pin set",
-        does: "set your first PIN",
-    },
-    Command {
-        whom: For::Yourself,
-        words: "pin change",
-        does: "change your PIN",
-    },
-    Command {
-        whom: For::Yourself,
-        words: "passkey-file",
-        does: "set up your file of passkeys that work on several computers",
-    },
-    Command {
-        whom: For::Yourself,
-        words: "notify [--stay]",
-        does: "show what needs attention on the desktop; Plasma starts this when you sign in",
-    },
-    Command {
-        whom: For::Administrator,
-        words: "doctor",
-        does: "check the whole installation and say how to fix what is wrong",
-    },
-    Command {
-        whom: For::Administrator,
-        words: "doctor --before-firmware-update",
-        does: "name the PINs and passkeys that a firmware update can take away",
-    },
-    Command {
-        whom: For::Administrator,
-        words: "status --user <name|uid>",
-        does: "say what needs attention for one account, also when Linux Hello is not running",
-    },
-    Command {
-        whom: For::Administrator,
-        words: "policy show --user <name|uid>",
-        does: "print the settings an account has chosen for itself",
-    },
-    Command {
-        whom: For::Administrator,
-        words: "policy reset --user <name|uid>",
-        does: "remove those settings, so that the computer's own apply",
-    },
-    Command {
-        whom: For::Administrator,
-        words: "purge --user <name|uid>",
-        does: "remove the PIN, passkeys and settings of an account for good",
-    },
+/// Every way to call the program, in the order of the help: first what everybody runs for their own
+/// account, then what reads or changes files that only root and the Agent can open.
+const COMMANDS: [Section; 2] = [
+    (
+        "For your own account:",
+        &[
+            (
+                "status",
+                "say whether Linux Hello is running and what needs your attention",
+            ),
+            ("pin set", "set your first PIN"),
+            ("pin change", "change your PIN"),
+            (
+                "passkey-file",
+                "set up your file of passkeys that work on several computers",
+            ),
+            (
+                "notify [--stay]",
+                "show what needs attention on the desktop; Plasma starts this when you sign in",
+            ),
+        ],
+    ),
+    (
+        "For the administrator, with sudo:",
+        &[
+            (
+                "doctor",
+                "check the whole installation and say how to fix what is wrong",
+            ),
+            (
+                "doctor --before-firmware-update",
+                "name the PINs and passkeys that a firmware update can take away",
+            ),
+            (
+                "status --user <name|uid>",
+                "say what needs attention for one account, also when Linux Hello is not running",
+            ),
+            (
+                "policy show --user <name|uid>",
+                "print the settings an account has chosen for itself",
+            ),
+            (
+                "policy reset --user <name|uid>",
+                "remove those settings, so that the computer's own apply",
+            ),
+            (
+                "purge --user <name|uid>",
+                "remove the PIN, passkeys and settings of an account for good",
+            ),
+        ],
+    ),
 ];
+
+/// Every way to call the program, without the headings.
+fn commands() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    COMMANDS.iter().flat_map(|(_, commands)| *commands)
+}
 
 /// Answers `args` (the words after the program name) when they ask for help or name no command
 /// there is, and returns the exit code: 0 for the help, 2 for an unknown command. `None` means that
@@ -122,9 +97,7 @@ pub fn answer(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Opti
 
 /// Whether `word` is the first word of a command in the table.
 fn knows(word: &str) -> bool {
-    COMMANDS
-        .iter()
-        .any(|c| c.words.split(' ').next() == Some(word))
+    commands().any(|(words, _)| words.split(' ').next() == Some(word))
 }
 
 /// Prints the help: what the program is for, then every command under the heading of whom it is for.
@@ -134,15 +107,11 @@ fn print(out: &mut dyn Write) {
         "linuxhello-ctl {}: look after Linux Hello, which signs you in with a PIN, a finger or your face.",
         env!("CARGO_PKG_VERSION")
     );
-    let width = COMMANDS.iter().map(|c| c.words.len()).max().unwrap_or(0);
-    for whom in [For::Yourself, For::Administrator] {
-        let _ = writeln!(out, "\n{}", whom.heading());
-        for command in COMMANDS.iter().filter(|c| c.whom == whom) {
-            let _ = writeln!(
-                out,
-                "  linuxhello-ctl {:width$}  {}",
-                command.words, command.does
-            );
+    let width = commands().map(|(words, _)| words.len()).max().unwrap_or(0);
+    for (heading, commands) in COMMANDS {
+        let _ = writeln!(out, "\n{heading}");
+        for (words, does) in commands {
+            let _ = writeln!(out, "  linuxhello-ctl {words:width$}  {does}");
         }
     }
 }

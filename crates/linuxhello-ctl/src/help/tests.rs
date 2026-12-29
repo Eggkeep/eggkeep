@@ -43,10 +43,10 @@ fn no_arguments_help_and_its_flags_print_every_command() {
 #[test]
 fn every_command_has_a_line_of_explanation() {
     let (_, out, _) = ask(&[]);
-    for command in COMMANDS {
-        assert!(command.does.len() > 10, "{}", command.words);
-        assert!(!command.does.contains('\n'), "{}", command.words);
-        assert_eq!(out.matches(command.does).count(), 1, "{}", command.words);
+    for (words, does) in commands() {
+        assert!(does.len() > 10, "{words}");
+        assert!(!does.contains('\n'), "{words}");
+        assert_eq!(out.matches(does).count(), 1, "{words}");
     }
 }
 
