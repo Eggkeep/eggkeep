@@ -25,6 +25,8 @@ TestCase {
             property bool secondPasskey: false
             property bool newPasskey: false
             property bool pinPaused: false
+            property string pinReason: ""
+            property bool pinWrong: false
             property string coloursJson: ""
             property var calls: []
             property int asked: 0
@@ -276,6 +278,60 @@ TestCase {
             var refuse = findChild(prompt, "refuse");
             verify(line.mapToItem(prompt, 0, 0).y >= refuse.mapToItem(prompt, 0, refuse.height).y);
         }
+    }
+
+    function test_the_window_says_what_the_pin_is_for() {
+        var codes = ["finger-add", "finger-delete", "face-add", "face-delete", "fingers-and-face", "passkey-list", "policy-change", "something-new"];
+        var seen = [];
+        for (var code of codes) {
+            var prompt = show({ website: "", pinReason: code, pin: true });
+            var shown = findChild(prompt, "website");
+            verify(shown.text !== "" && shown.text.indexOf(code) === -1, code);
+            verify(!shown.truncated);
+            verify(seen.indexOf(shown.text) === -1, "each has a sentence of its own: " + code);
+            seen.push(shown.text);
+            compare(findChild(prompt, "what").text, "Linux Hello asks for your PIN");
+            compare(findChild(prompt, "refuse").text, "Cancel");
+            verify(findChild(prompt, "field").visible);
+        }
+        compare(findChild(show({ pin: true }), "refuse").text, "Refuse", "a website is refused");
+    }
+
+    function test_a_wrong_pin_is_said_and_asked_for_again() {
+        var prompt = show({ website: "", pinReason: "finger-add", pin: true });
+        var field = findChild(prompt, "field");
+        var height = prompt.implicitHeight;
+        field.text = "000000";
+        prompt.submit();
+        prompt.request.phase = "sent";
+        verify(!field.visible);
+        // It goes on asking how the question stands, which it does not for a passkey.
+        var asked = prompt.request.asked;
+        tryVerify(function () { return prompt.request.asked > asked; });
+        // What the Agent Link does when the question has a new number.
+        prompt.request.pinWrong = true;
+        prompt.request.phase = "waiting";
+        verify(findChild(prompt, "hint").text.indexOf("Wrong PIN") === 0);
+        verify(field.visible && field.activeFocus);
+        compare(field.text, "");
+        compare(prompt.implicitHeight, height, "the window keeps its size");
+        field.text = "246810";
+        prompt.submit();
+        compare(prompt.request.calls, ["pin 000000", "pin 246810"]);
+    }
+
+    function test_no_finger_is_offered_for_a_page() {
+        // In the order in which the Agent Link says it.
+        var prompt = show({ website: "", phase: "" });
+        prompt.request.pinReason = "finger-add";
+        prompt.request.pin = true;
+        prompt.request.phase = "waiting";
+        verify(findChild(prompt, "field").activeFocus, "the person can type at once");
+        verify(!findChild(prompt, "fingerCard").visible);
+        compare(findChild(prompt, "hint").text, "Type your Linux Hello PIN.");
+        // Escape cancels.
+        keyClick(Qt.Key_Escape);
+        compare(prompt.request.calls, ["refuse"]);
     }
 
     function test_an_empty_pin_is_not_sent() {

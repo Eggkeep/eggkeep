@@ -235,7 +235,7 @@ fn cancelled() -> Outcome {
 
 /// Waits for the PIN of a change and checks it. Until somebody asks for the window ([`Desk::ask_page`]) it
 /// takes one PIN within `job.wait`, as `run_check` does. After that the window asks for at most
-/// [`QUESTION_LIMIT`], and a wrong PIN, which counts like any other, is asked for again.
+/// two minutes, and a wrong PIN, which counts like any other, is asked for again.
 ///
 /// # Errors
 ///
