@@ -248,17 +248,30 @@ fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
     });
 }
 
+/// How often the Agent looks whether the PIN is paused while the login screen says that it is needed first.
+const PAUSE_POLL: Duration = Duration::from_secs(10);
+
 /// Writes `line` for the login screen on a thread of its own, once the TPM provider answers, when the PIN is
 /// needed first (ADR-0016, amendment of 2026-12-28): nobody typed it since the start, and somebody has a
-/// finger or a face that the policy from `policies` takes at the login screen.
-fn say_pin_first(line: Arc<LoginLine>, tpm: Arc<dyn Opener>, policies: UserPolicyStore) {
+/// finger or a face that the policy from `policies` takes at the login screen. The line then follows the
+/// pause of the PIN until the first right one. It speaks of a pause as soon as one person's PIN is paused:
+/// the line names nobody, and the account password it asks for works for everybody.
+fn say_pin_first(line: Arc<LoginLine>, tpm: Arc<TpmVerifier>, policies: UserPolicyStore) {
     std::thread::spawn(move || {
         wait_for_the_provider(PROVIDER_WAIT);
-        line.settle(pin_needed_first(
-            &tpm.holders(),
+        let holders = tpm.holders();
+        if !pin_needed_first(
+            &holders,
             |uid| tpm.pin_typed_since_start(uid),
             |uid| has_a_sensor_way_in(uid, &policies),
-        ));
+        ) {
+            line.settle(None);
+            return;
+        }
+        line.follow(
+            || holders.iter().any(|uid| tpm.held_back_for(*uid).is_some()),
+            || std::thread::sleep(PAUSE_POLL),
+        );
     });
 }
 
@@ -463,7 +476,7 @@ async fn run() -> zbus::Result<()> {
     let policies = store.clone();
     let policies_for_faces = store.clone();
     let policies_for_passkeys = store.clone();
-    say_pin_first(line, Arc::clone(&tpm) as Arc<dyn Opener>, store.clone());
+    say_pin_first(line, Arc::clone(&tpm), store.clone());
     let passkey_keys = Arc::new(passkey_keys);
     // The websites routed to KeePassXC sign in with the passkeys in the person's file (#580).
     let portable = PasskeyFile::new(

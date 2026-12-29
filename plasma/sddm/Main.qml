@@ -2,8 +2,9 @@
 //
 // SDDM starts this theme, which loads the theme the person chose and lays one line on top of it after a
 // restart: a finger and the face count only once the PIN was typed, and the login screen is where people
-// meet that rule first. The Agent says so in a small file; the words are here. Nothing is asked of the
-// Agent and no program is started.
+// meet that rule first. While the PIN is paused, after too many wrong ones, the line names the account
+// password instead. The Agent says which in a small file, which is read again while the screen is open; the
+// words are here. Nothing is asked of the Agent and no program is started.
 //
 // The login screen has to open whatever happens. When the theme below cannot be loaded, SDDM's built-in
 // theme takes its place, and when this file cannot be loaded, SDDM does the same by itself.
@@ -50,6 +51,14 @@ Item {
         return /^[A-Za-z0-9][A-Za-z0-9._ -]*$/.test(name) && name !== own;
     }
 
+    // Shows what the Agent's file says now, and nothing when there is no file.
+    function show() {
+        agent.sync();
+        const says = name => String(agent.value(name)) === "true";
+        line.text = says("pin-paused") ? "The PIN is paused. Use your account password to log in."
+                  : says("pin-first") ? "This computer was restarted. Use your PIN to log in." : "";
+    }
+
     width: 1280
     height: 800
 
@@ -78,7 +87,7 @@ Item {
     Rectangle {
         id: box
         z: 1000
-        visible: false
+        visible: line.text !== ""
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         // Below the password field of Breeze and above its buttons.
@@ -97,14 +106,16 @@ Item {
             font.pixelSize: 24
             font.bold: true
             color: "#1a1a1a"
-            text: "This computer was restarted. Use your PIN to log in."
         }
     }
+
+    // The pause can begin or end while the screen is open.
+    Timer { interval: 2000; running: true; repeat: true; onTriggered: root.show() }
 
     Component.onCompleted: {
         const names = [chosen.value("Theme/Current"), found.value("below"), "breeze"];
         below = names.map(name => String(name ?? "")).find(usable);
-        box.visible = String(agent.value("pin-first")) === "true";
+        show();
         inner.source = directory + "/Main.qml";
     }
 }

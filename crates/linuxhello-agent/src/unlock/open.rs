@@ -105,6 +105,7 @@ impl Openings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::unlock::loginline::Says;
     use crate::unlock::CloseFault;
     use linuxhello_tpm_provider::wire::AUTH_BYTES;
     use std::sync::Mutex;
@@ -160,7 +161,7 @@ mod tests {
         let path = dir.path().join("login.conf");
         for passkey in [false, true] {
             let line = Arc::new(LoginLine::new(&path));
-            line.settle(true);
+            line.settle(Some(Says::PinFirst));
             assert!(path.exists());
             let openings = Openings::new(Arc::new(Tpm::default()), Arc::new(Locks::default()))
                 .with_login_line(line);
