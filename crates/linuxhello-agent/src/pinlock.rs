@@ -55,6 +55,59 @@ pub struct Record {
     /// while it was not ended. A correct PIN keeps it
     /// (`a_right_pin_does_not_give_the_early_end_of_a_pause_back`); only [`PinLock::pause_over`] clears it.
     pub pause_tries: Option<u32>,
+    /// The wrong PINs that the person has not seen yet (ADR-0024, amendment of 2026-12-29). A correct PIN keeps
+    /// it (`wrong_pins_are_told_after_a_right_one`), and it decides nothing about the lock.
+    pub wrong: Option<WrongPins>,
+}
+
+/// How many wrong PINs were typed for a person, and when: a number and two times, never what was typed
+/// (`the_record_holds_no_pin`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WrongPins {
+    /// How many.
+    pub number: u32,
+    /// When the first was typed, in seconds since the Unix epoch.
+    pub first: u64,
+    /// When the last was typed.
+    pub last: u64,
+    /// How many of them a notification has told the person about.
+    pub told: u32,
+}
+
+/// From how many wrong PINs on the person hears of them, so that a slip of their own is not reported.
+pub const WRONG_PINS_WORTH_TELLING: u32 = 3;
+
+/// How long wrong PINs that nobody looked at are kept: 30 days.
+const WRONG_PINS_KEPT: u64 = 30 * 24 * 60 * 60;
+
+impl WrongPins {
+    /// These and one more at time `now`; one that starts anew when they are older than [`WRONG_PINS_KEPT`].
+    fn with_one_more(earlier: Option<Self>, now: u64) -> Self {
+        match earlier.filter(|wrong| !wrong.too_old(now)) {
+            Some(wrong) => Self {
+                number: wrong.number.saturating_add(1),
+                last: now.max(wrong.first),
+                ..wrong
+            },
+            None => Self {
+                number: 1,
+                first: now,
+                last: now,
+                told: 0,
+            },
+        }
+    }
+
+    /// Whether the last of them is so long ago at time `now` that they are forgotten.
+    fn too_old(&self, now: u64) -> bool {
+        now.saturating_sub(self.last) >= WRONG_PINS_KEPT
+    }
+
+    /// Whether enough of them are new for a notification.
+    #[must_use]
+    pub fn untold(&self) -> bool {
+        self.number - self.told.min(self.number) >= WRONG_PINS_WORTH_TELLING
+    }
 }
 
 impl Record {
@@ -67,6 +120,7 @@ impl Record {
             locked_until: 0,
             ended_early: false,
             pause_tries: None,
+            wrong: None,
         }
     }
 }
@@ -272,6 +326,7 @@ impl PinLock {
         let Some(mut record) = self.records.remove(&uid) else {
             return 0;
         };
+        record.wrong = Some(WrongPins::with_one_more(record.wrong, now));
         let length = if now < record.locked_until || record.failures < self.limit_of(&record) {
             0
         } else {
@@ -299,6 +354,7 @@ impl PinLock {
                 && record.lockouts == 0
                 && record.locked_until == 0
                 && record.pause_tries.is_none()
+                && record.wrong.is_none()
         }) {
             self.records.remove(&uid);
         }
@@ -331,6 +387,7 @@ impl PinLock {
             return 0;
         }
         record.failures += 1;
+        record.wrong = Some(WrongPins::with_one_more(record.wrong, now));
         let length = if record.failures < self.limit_of(&record) {
             0
         } else {
@@ -443,13 +500,44 @@ impl PinLock {
     }
 
     /// A correct PIN: forgets this uid's count and lockouts. That it ended a pause stays: otherwise a person who
-    /// types the right PIN in between could spend the tries of everybody.
+    /// types the right PIN in between could spend the tries of everybody. So do wrong PINs that are worth telling; one
+    /// or two before the right one were the person's own slip and do not add up over the weeks
+    /// (`slips_of_ones_own_do_not_add_up`).
     pub fn record_pin_success(&mut self, uid: u32) {
         if let Some(record) = self.records.get_mut(&uid) {
             *record = Record {
                 pause_tries: record.pause_tries,
+                wrong: record
+                    .wrong
+                    .filter(|wrong| wrong.number >= WRONG_PINS_WORTH_TELLING),
                 ..Record::fresh(uid)
             };
+        }
+        self.forget_if_empty(uid);
+    }
+
+    /// The wrong PINs that `uid` should hear of at time `now`: from [`WRONG_PINS_WORTH_TELLING`] on, and not older
+    /// than 30 days.
+    pub fn wrong_pins(&self, uid: u32, now: u64) -> Option<WrongPins> {
+        let wrong = self.records.get(&uid)?.wrong?;
+        (wrong.number >= WRONG_PINS_WORTH_TELLING && !wrong.too_old(now)).then_some(wrong)
+    }
+
+    /// A notification told `uid` about its wrong PINs. They stay until [`PinLock::wrong_pins_seen`].
+    pub fn wrong_pins_told(&mut self, uid: u32) {
+        if let Some(wrong) = self
+            .records
+            .get_mut(&uid)
+            .and_then(|record| record.wrong.as_mut())
+        {
+            wrong.told = wrong.number;
+        }
+    }
+
+    /// `uid` has seen its wrong PINs on the settings page: they are forgotten. The lock keeps its count.
+    pub fn wrong_pins_seen(&mut self, uid: u32) {
+        if let Some(record) = self.records.get_mut(&uid) {
+            record.wrong = None;
         }
         self.forget_if_empty(uid);
     }
@@ -463,6 +551,88 @@ impl PinLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrong_pins_are_told_after_a_right_one() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        for now in [100, 160, 220, 280] {
+            lock.reserve(1000, now).unwrap();
+            lock.settle_failed(1000, now);
+        }
+        lock.record_pin_success(1000);
+        let wrong = lock.wrong_pins(1000, 300).unwrap();
+        assert_eq!((wrong.number, wrong.first, wrong.last), (4, 100, 280));
+        assert!(wrong.untold());
+        assert_eq!(lock.check(1000, 300), Ok(()), "they lock nobody");
+        assert_eq!(lock.wrong_pins(1001, 300), None);
+        // Told, and three more: that is news again, about all of them.
+        lock.wrong_pins_told(1000);
+        assert!(!lock.wrong_pins(1000, 300).unwrap().untold());
+        for now in [400, 410, 420] {
+            assert!(!lock.wrong_pins(1000, now).unwrap().untold());
+            lock.record_failure(1000, now);
+        }
+        assert!(lock.wrong_pins(1000, 430).unwrap().untold());
+        assert_eq!(lock.wrong_pins(1000, 430).unwrap().number, 7);
+    }
+
+    #[test]
+    fn two_wrong_pins_are_not_reported() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        lock.record_failure(1000, 1);
+        lock.record_failure(1000, 2);
+        assert_eq!(lock.wrong_pins(1000, 3), None);
+    }
+
+    #[test]
+    fn slips_of_ones_own_do_not_add_up() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        for day in 0..10 {
+            lock.record_failure(1000, day * 86_400);
+            lock.record_failure(1000, day * 86_400 + 5);
+            lock.record_pin_success(1000);
+            assert_eq!(lock.wrong_pins(1000, day * 86_400 + 10), None);
+        }
+        assert!(lock.records().is_empty());
+    }
+
+    #[test]
+    fn a_pin_that_was_refused_unread_is_not_counted_as_wrong() {
+        let mut lock = PinLock::new(3, 60, 3600);
+        for _ in 0..3 {
+            lock.record_failure(1000, 10);
+        }
+        // Locked: neither of these is looked at.
+        lock.record_failure(1000, 20);
+        assert!(lock.reserve(1000, 20).is_err());
+        assert_eq!(lock.wrong_pins(1000, 20).unwrap().number, 3);
+        // One that the TPM could not check is given back.
+        lock.reserve(1000, 100).unwrap();
+        lock.give_back(1000);
+        assert_eq!(lock.wrong_pins(1000, 100).unwrap().number, 3);
+    }
+
+    #[test]
+    fn seen_wrong_pins_are_forgotten() {
+        let mut lock = PinLock::new(5, 60, 3600);
+        for _ in 0..4 {
+            lock.record_failure(1000, 10);
+        }
+        lock.wrong_pins_seen(1000);
+        assert_eq!(lock.wrong_pins(1000, 10), None);
+        assert_eq!(lock.records()[0].failures, 4, "the lock counts on");
+        lock.record_pin_success(1000);
+        assert!(lock.records().is_empty());
+        // So are those that nobody looked at for 30 days, and the next one starts anew.
+        for _ in 0..4 {
+            lock.record_failure(1000, 10);
+        }
+        assert!(lock.wrong_pins(1000, 10 + WRONG_PINS_KEPT - 1).is_some());
+        assert_eq!(lock.wrong_pins(1000, 10 + WRONG_PINS_KEPT), None);
+        lock.record_pin_success(1000);
+        lock.record_failure(1000, 10 + WRONG_PINS_KEPT);
+        assert_eq!(lock.records()[0].wrong.unwrap().number, 1);
+    }
 
     #[test]
     fn a_pause_is_ended_only_once_until_the_count_is_below_half() {
@@ -701,6 +871,12 @@ mod tests {
                 locked_until: 0,
                 ended_early: false,
                 pause_tries: None,
+                wrong: Some(WrongPins {
+                    number: 1,
+                    first: 0,
+                    last: 0,
+                    told: 0,
+                }),
             }]
         );
     }
@@ -730,6 +906,7 @@ mod tests {
             locked_until: 0,
             ended_early: false,
             pause_tries: None,
+            wrong: None,
         };
         assert_eq!(
             PinLock::restore(3, 60, 3600, 0, vec![twice.clone(), twice]).unwrap_err(),
@@ -748,6 +925,7 @@ mod tests {
                 locked_until: 0,
                 ended_early: false,
                 pause_tries: None,
+                wrong: None,
             },
             Record {
                 uid: 1001,
@@ -756,6 +934,7 @@ mod tests {
                 locked_until: 0,
                 ended_early: false,
                 pause_tries: None,
+                wrong: None,
             },
         ];
         let lock = PinLock::restore(3, 60, 3600, 500, records).unwrap();

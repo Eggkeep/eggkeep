@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{PinLock, PinLockError, Record};
+use super::{PinLock, PinLockError, Record, WrongPins};
 
 /// The largest lockout file that is read, in bytes. A larger file is not trusted.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -58,6 +58,24 @@ struct FileRecord {
     /// same two reasons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pause_tries: Option<u32>,
+    /// The wrong PINs that the person has not seen yet. Left out while there are none, for the same two reasons
+    /// (`a_lockout_file_from_before_the_wrong_pins_is_trusted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wrong: Option<FileWrongPins>,
+}
+
+/// [`WrongPins`] as it is written in the file.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FileWrongPins {
+    /// How many.
+    number: u32,
+    /// When the first was typed, in seconds since the Unix epoch.
+    first: u64,
+    /// When the last was typed.
+    last: u64,
+    /// How many of them a notification has told the person about.
+    told: u32,
 }
 
 /// The lockout file of the Agent.
@@ -120,6 +138,12 @@ impl PinLockFile {
                 locked_until: r.locked_until,
                 ended_early: r.ended_early,
                 pause_tries: r.pause_tries,
+                wrong: r.wrong.map(|w| WrongPins {
+                    number: w.number,
+                    first: w.first,
+                    last: w.last,
+                    told: w.told,
+                }),
             })
             .collect())
     }
@@ -142,6 +166,12 @@ impl PinLockFile {
                     locked_until: r.locked_until,
                     ended_early: r.ended_early,
                     pause_tries: r.pause_tries,
+                    wrong: r.wrong.map(|w| FileWrongPins {
+                        number: w.number,
+                        first: w.first,
+                        last: w.last,
+                        told: w.told,
+                    }),
                 })
                 .collect(),
         };

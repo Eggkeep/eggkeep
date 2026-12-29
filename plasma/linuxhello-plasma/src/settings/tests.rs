@@ -95,6 +95,9 @@ impl FakeAgent {
     async fn expect_pin(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("ExpectPin {id}"));
     }
+    async fn wrong_pins_seen(&self) {
+        self.calls.lock().unwrap().push("WrongPinsSeen".into());
+    }
     async fn ask_for_pin(&self, id: &str) {
         self.calls.lock().unwrap().push(format!("AskForPin {id}"));
     }
@@ -658,6 +661,17 @@ fn an_action_ends_when_the_person_cancels_it_and_not_before() {
         let forever = core::future::pending::<Result<(), String>>();
         let ended = unless_stopped(&stop, forever).await;
         assert_eq!(ended, Err("cancelled: ".to_string()));
+    });
+}
+
+#[test]
+#[ignore = "needs dbus-daemon; run with `cargo test -- --ignored`"]
+fn seen_wrong_pins_are_told_to_the_agent() {
+    let daemon = Daemon::start();
+    futures_lite::future::block_on(async {
+        let (_agent, calls, client) = setup(&daemon, false).await;
+        forget_wrong_pins(&client).await;
+        assert_eq!(names(&calls.lock().unwrap()), ["WrongPinsSeen"]);
     });
 }
 

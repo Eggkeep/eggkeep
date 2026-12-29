@@ -15,10 +15,20 @@ function words(code, detail) {
     case "pin-pause-near": return "Many wrong PINs were typed on this computer. After " + detail + " more, every PIN on it is paused for a while.";
     case "tpm-dictionary-limit-low": return "The TPM allows only a few wrong PINs, so Linux Hello locks the PIN early to protect it.";
     case "pin-expires-soon": return "Your PIN expires " + (detail === "0" ? "today" : detail === "1" ? "tomorrow" : "in " + detail + " days") + ". Change it on the page PIN.";
+    case "wrong-pins": return wrongPins(detail);
     case "pin-expired": return "Your PIN has expired. Change it on the page PIN to use it again.";
     default: return "Linux Hello reports a condition it has no words for here: " + code + ".";
     }
 }
+
+// How many wrong PINs somebody typed, and when in the person's own way of writing it, from "8,1766700000,1766700900".
+function wrongPins(detail) {
+    var parts = detail.split(",").map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return "Somebody typed wrong PINs for your account.";
+    var from = when(parts[1]), until = when(parts[2]);
+    return "Somebody typed " + parts[0] + " wrong PINs for your account" + (from === until ? ", on " + from : ", between " + from + " and " + until) + ". If that was not you and somebody may have seen your PIN, choose a new one on the page PIN.";
+}
+function when(seconds) { return new Date(seconds * 1000).toLocaleString(Qt.locale(), 1); }
 
 // The rows to show for a statusJson text: [{severity, text}], the severe ones first. `null`, an
 // empty list or text that is not JSON shows nothing. `without` is a code that the page shows in another way.
@@ -31,6 +41,7 @@ function rows(statusJson, without) {
         var at = code.indexOf(":");
         return {
             severity: String(item[1]),
+            seen: code.split(":")[0] === "wrong-pins", // the person can say that they have seen it
             text: at < 0 ? words(code, "") : words(code.slice(0, at), code.slice(at + 1).trim()),
         };
     });

@@ -814,6 +814,11 @@ async fn act(
     .await
 }
 
+/// Tells the Agent that the person has seen their wrong PINs. When it does not answer, the line stays on the page.
+pub(crate) async fn forget_wrong_pins(connection: &Connection) {
+    let _ = call(connection, "WrongPinsSeen", &()).await;
+}
+
 /// How often a running action looks whether the person pressed Cancel.
 const STOP_POLL: Duration = Duration::from_millis(100);
 
@@ -1219,6 +1224,20 @@ impl AgentSettings {
                 Box::pin(async move { end_pin_lock_flow(connection, socket, my_uid()).await })
             },
         );
+    }
+
+    /// The person has seen that somebody typed wrong PINs: the Agent forgets it (`WrongPinsSeen`), and the page reads
+    /// everything again.
+    pub fn wrong_pins_seen(self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            futures_lite::future::block_on(async {
+                if let Ok(connection) = Connection::system().await {
+                    forget_wrong_pins(&connection).await;
+                }
+            });
+            let _ = qt.queue(|mut object| object.as_mut().refresh());
+        });
     }
 
     /// Ends the recording, the test or whatever else runs now; its result becomes `cancelled: `.
