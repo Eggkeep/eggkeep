@@ -704,6 +704,8 @@ impl AgentService {
                     run_set(&job, &wait, &start.stop)
                 }
             }));
+            // Before the end is told: whoever hears it may start the next change at once.
+            drop(wait);
             // Whatever went wrong, the prompt must not stay "running" for ever.
             let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
             let _ = updates.send(AgentUpdate {
@@ -1768,6 +1770,8 @@ impl AgentService {
             let ran = catch_unwind(AssertUnwindSafe(|| {
                 run_set_passkey_file(&job, &*files, &*pin_change.enrolment, &wait, &start.stop)
             }));
+            // Before the end is told: whoever hears it may start the next change at once.
+            drop(wait);
             // Whatever went wrong, the prompt must not stay "running" for ever.
             let outcome = ran.unwrap_or_else(|_| Outcome::new(PromptResult::Failure));
             let _ = updates.send(AgentUpdate {
