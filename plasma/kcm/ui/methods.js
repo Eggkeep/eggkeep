@@ -73,7 +73,7 @@ function saveResultText(policyResult) {
     if (policyResult === "") return "";
     if (policyResult === "saving") return PinWindow.askingText();
     if (policyResult === "saved") return "Saved.";
-    if (policyResult === "LimitReached" || policyResult.indexOf("locked") === 0 || policyResult.indexOf("cancelled") === 0) return PinWindow.endedText(policyResult);
+    if (policyResult === "LimitReached" || policyResult === "failure: timeout" || policyResult.indexOf("locked") === 0 || policyResult.indexOf("cancelled") === 0) return PinWindow.endedText(policyResult);
     if (policyResult === "Unavailable" || policyResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
     if (policyResult === "InvalidPolicy") return "That change is not allowed by the policy; nothing was saved.";
     if (policyResult === "InvalidArgument") return "Set a PIN first: changing where each method works needs your PIN.";

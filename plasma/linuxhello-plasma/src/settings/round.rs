@@ -144,7 +144,7 @@ pub(crate) async fn hold(
 }
 
 /// [`unless_stopped`] for an action with a value.
-async fn until_stopped<T>(
+pub(super) async fn until_stopped<T>(
     stop: &AtomicBool,
     action: impl core::future::Future<Output = Result<T, String>>,
 ) -> Result<T, String> {

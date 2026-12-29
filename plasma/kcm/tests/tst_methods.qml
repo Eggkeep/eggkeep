@@ -73,6 +73,7 @@ TestCase {
         verify(Methods.saveResultText("cancelled: ").indexOf("Nothing was changed") >= 0);
         verify(Methods.saveResultText("Unavailable").indexOf("did not answer") >= 0);
         verify(Methods.saveResultText("NoAnswer").indexOf("did not answer") >= 0);
+        verify(Methods.saveResultText("failure: timeout").indexOf("nobody answered") > 0);
         verify(Methods.saveResultText("InvalidPolicy").indexOf("not allowed by the policy") >= 0);
         verify(Methods.saveResultText("InvalidArgument").indexOf("Set a PIN first") === 0);
         compare(Methods.saveResultText("odd"), "The change was not saved (odd).");

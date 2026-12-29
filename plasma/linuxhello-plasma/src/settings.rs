@@ -160,6 +160,18 @@ pub struct AgentSettingsRust {
     pub(crate) round_number: u64,
     /// Set when the person presses Cancel; each action that starts brings one of its own, and a round has one.
     pub(crate) stop: Arc<AtomicBool>,
+    /// The Cancel flag of the last action, besides a round, for which the Agent's window asks for the PIN.
+    pub(crate) window_stop: Arc<AtomicBool>,
+}
+
+impl Drop for AgentSettingsRust {
+    /// The person left the page: a question in the Agent's window is taken back, or it would stay for two minutes
+    /// and stand in the way of the next one (`leaving_the_page_takes_its_question_back`). What a round was just
+    /// recording ends too, because nobody sees any more what the sensor waits for.
+    fn drop(&mut self) {
+        self.round_stop.store(true, Ordering::Relaxed);
+        self.window_stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What the page asks of its open list of passkeys. Dropping the sender closes it.
@@ -880,9 +892,9 @@ impl AgentSettings {
 
     /// Writes the user's own policy layer after the PIN, on a thread of its own, then reads
     /// everything again; says how it ended in `policyResult` (`saved`, or why not).
-    pub fn set_user_policy_text(self: Pin<&mut Self>, text: &QString) {
+    pub fn set_user_policy_text(mut self: Pin<&mut Self>, text: &QString) {
         let text = text.to_string();
-        self.run_action(
+        self.as_mut().run_action(
             Self::set_policy_result,
             "saving",
             "saved",
@@ -892,6 +904,8 @@ impl AgentSettings {
                 )
             },
         );
+        let stop = Arc::clone(&self.stop);
+        self.rust_mut().get_mut().window_stop = stop;
     }
 
     /// Sets the caller's first PIN.
@@ -1104,12 +1118,15 @@ impl AgentSettings {
         let (orders, taken) = mpsc::channel();
         let opening = self.as_mut().next_opening(Some(orders));
         self.as_mut().set_passkeys_result(QString::from("opening"));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.as_mut().rust_mut().get_mut().window_stop = Arc::clone(&stop);
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let result = futures_lite::future::block_on(async {
                 let connection = Connection::system().await.map_err(|e| error_name(&e))?;
                 let socket = PathBuf::from(PIN_SOCKET);
-                let prompt = open_passkeys_flow(&connection, &socket, my_uid()).await?;
+                let asking = open_passkeys_flow(&connection, &socket, my_uid());
+                let prompt = round::until_stopped(&stop, asking).await?;
                 let mut last = String::new();
                 let mut show = |json: &str, word: &str| {
                     if last == format!("{word}{json}") {

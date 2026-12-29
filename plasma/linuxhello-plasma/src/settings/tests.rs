@@ -662,6 +662,22 @@ fn an_action_ends_when_the_person_cancels_it_and_not_before() {
 }
 
 #[test]
+fn leaving_the_page_takes_its_question_back() {
+    let page = AgentSettingsRust::default();
+    let (round, other) = (Arc::clone(&page.round_stop), Arc::clone(&page.window_stop));
+    // What the page asked for waits on these flags: a round, and the rules or the list of passkeys.
+    assert!(!round.load(Ordering::Relaxed) && !other.load(Ordering::Relaxed));
+    drop(page);
+    futures_lite::future::block_on(async {
+        for stop in [round, other] {
+            let window = core::future::pending::<Result<PromptId, String>>();
+            let ended = round::until_stopped(&stop, window).await;
+            assert_eq!(ended.map(|_| ()), Err("cancelled: ".to_string()));
+        }
+    });
+}
+
+#[test]
 fn an_error_of_another_kind_is_unavailable() {
     assert_eq!(error_name(&zbus::Error::InvalidReply), "Unavailable");
 }
