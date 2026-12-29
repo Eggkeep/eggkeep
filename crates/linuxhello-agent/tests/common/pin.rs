@@ -24,6 +24,9 @@ impl PinEnrolment for EverybodyHasOne {
     fn has_pin(&self, _uid: u32) -> bool {
         true
     }
+    fn tpm_is_software(&self) -> Option<bool> {
+        Some(false)
+    }
     fn set(&self, _uid: u32, _pin: &[u8]) -> Result<(), EnrolError> {
         Err(EnrolError::WrongPin)
     }

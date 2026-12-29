@@ -155,6 +155,13 @@ fn a_limits_answer_that_is_not_exactly_one_answer_is_refused() {
 }
 
 #[test]
+fn a_question_about_the_kind_of_tpm_is_one_byte() {
+    assert_eq!(&**encode_request(&Request::IsSoftware).unwrap(), &[26]);
+    assert!(matches!(decode_request(&[26]), Some(Request::IsSoftware)));
+    assert!(decode_request(&[26, 0]).is_none());
+}
+
+#[test]
 fn a_limits_request_is_one_byte() {
     assert_eq!(&**encode_request(&Request::Limits).unwrap(), &[4]);
     assert!(matches!(decode_request(&[4]), Some(Request::Limits)));

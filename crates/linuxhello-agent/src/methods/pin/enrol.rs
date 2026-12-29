@@ -33,6 +33,9 @@ pub trait PinEnrolment: Send + Sync {
     /// Whether the user already has a PIN.
     fn has_pin(&self, uid: u32) -> bool;
 
+    /// Whether the TPM that would keep a new PIN is emulated in software; `None` when nobody can tell.
+    fn tpm_is_software(&self) -> Option<bool>;
+
     /// Sets the first PIN of `uid`.
     ///
     /// # Errors
@@ -147,6 +150,8 @@ pub struct Job<'a> {
     pub subject: u32,
     /// The PIN rules of the policy: length and the kinds of characters.
     pub rules: &'a PinRules,
+    /// Whether the policy asks for a TPM that is not emulated in software before a first PIN is set.
+    pub hardware_tpm: bool,
     /// How long each PIN may take to arrive.
     pub wait: Duration,
     /// The counter of wrong PINs.
@@ -207,13 +212,22 @@ pub fn rules_ok(pin: &[u8], rules: &PinRules) -> bool {
         && kind_ok(&rules.special, text.chars().any(|c| !c.is_alphanumeric()))
 }
 
-/// Sets the first PIN of the subject: waits for one PIN and makes the key.
+/// Sets the first PIN of the subject: waits for one PIN and makes the key. Where the policy asks for a hardware
+/// TPM, none is set on a TPM emulated in software (`no_new_pin_on_a_software_tpm`), nor on one that does not say
+/// what it is (`a_tpm_that_does_not_say_what_it_is_gets_no_new_pin`).
 pub fn run_set(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
     let Some(pin) = wait.next(cancel, job.wait) else {
         return failure(PromptReason::Timeout);
     };
     if !rules_ok(&pin, job.rules) {
         return failure(PromptReason::None);
+    }
+    if job.hardware_tpm {
+        match job.enrolment.tpm_is_software() {
+            Some(false) => {}
+            Some(true) => return failure(PromptReason::SoftwareTpm),
+            None => return failure(PromptReason::None),
+        }
     }
     match job.enrolment.set(job.subject, &pin) {
         Ok(()) => Outcome::new(PromptResult::Success),
@@ -222,7 +236,8 @@ pub fn run_set(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
 }
 
 /// Changes the PIN of the subject: waits for the current PIN and then the new one, and changes the
-/// key's authorisation in place. The current PIN is counted by the lock.
+/// key's authorisation in place. The current PIN is counted by the lock. The kind of TPM is not asked: a PIN that
+/// is set keeps working (`a_pin_that_is_set_can_be_changed_on_a_software_tpm`).
 pub fn run_change(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
     let now = (job.clock)();
     match job.lock.check(job.subject, now) {

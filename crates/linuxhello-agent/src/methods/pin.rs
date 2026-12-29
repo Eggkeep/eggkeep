@@ -166,6 +166,12 @@ pub trait KeyProbe: Send + Sync {
     fn tpm_limits(&self) -> Option<TpmLimits> {
         None
     }
+
+    /// Whether the TPM is emulated in software, for the status (`software-tpm`, #898). `None` when it cannot be
+    /// asked: then the status claims nothing.
+    fn software_tpm(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Seconds since the first call, from the monotonic clock: a change of the wall clock neither
@@ -199,6 +205,8 @@ pub struct CachedKeyProbe<P> {
     answers: Mutex<HashMap<u32, (u64, Option<bool>)>>,
     /// The TPM's last count, which is one for all users, and when it was got.
     limits: Mutex<Option<(u64, Option<TpmLimits>)>>,
+    /// Whether the TPM is software, once it has said so: that does not change while the Agent runs.
+    software: std::sync::OnceLock<bool>,
 }
 
 impl<P: KeyProbe> CachedKeyProbe<P> {
@@ -214,6 +222,7 @@ impl<P: KeyProbe> CachedKeyProbe<P> {
             clock,
             answers: Mutex::new(HashMap::new()),
             limits: Mutex::new(None),
+            software: std::sync::OnceLock::new(),
         }
     }
 
@@ -256,6 +265,14 @@ impl<P: KeyProbe> KeyProbe for CachedKeyProbe<P> {
         self.inner.pin_record(uid)
     }
 
+    fn software_tpm(&self) -> Option<bool> {
+        if let Some(software) = self.software.get() {
+            return Some(*software);
+        }
+        let software = self.inner.software_tpm()?;
+        Some(*self.software.get_or_init(|| software))
+    }
+
     fn tpm_limits(&self) -> Option<TpmLimits> {
         let now = (self.clock)();
         let known = *self.limits.lock().unwrap_or_else(PoisonError::into_inner);
@@ -286,6 +303,10 @@ impl<T: KeyProbe + ?Sized> KeyProbe for Arc<T> {
 
     fn tpm_limits(&self) -> Option<TpmLimits> {
         (**self).tpm_limits()
+    }
+
+    fn software_tpm(&self) -> Option<bool> {
+        (**self).software_tpm()
     }
 }
 

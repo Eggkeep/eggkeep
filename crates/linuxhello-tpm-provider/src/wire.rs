@@ -179,6 +179,9 @@ impl TpmLimits {
 pub enum Request {
     /// The TPM's own lockout limits. Changes nothing.
     Limits,
+    /// Whether this TPM is emulated in software, by what it says about itself (#898): [`STATUS_OK`] when it
+    /// is, [`STATUS_WRONG`] when it does not say so. Changes nothing.
+    IsSoftware,
     /// Whether the root key in `blobs` loads in this TPM: [`STATUS_OK`] when it does,
     /// [`STATUS_WRONG`] when it does not (the TPM was cleared or replaced, or the blob is damaged).
     /// Needs no PIN and changes and counts nothing.
@@ -512,6 +515,8 @@ const OP_WINDOW_IS_OPEN: u8 = 23;
 const OP_OPEN_WINDOW_BY_MATCH: u8 = 24;
 /// The operation byte of [`Request::PinTypedSinceStart`].
 const OP_PIN_TYPED_SINCE_START: u8 = 25;
+/// The operation byte of [`Request::IsSoftware`].
+const OP_IS_SOFTWARE: u8 = 26;
 /// The operation byte of [`Request::SealPassword`].
 const OP_SEAL_PASSWORD: u8 = 20;
 /// The operation byte of [`Request::UnsealPassword`].
@@ -758,7 +763,7 @@ fn request_length(request: &Request) -> usize {
             sealed,
             ..
         } => blobs(root) + unlock_length(unlock) + blobs(agent) + secret + blobs(sealed),
-        Request::Limits => 0,
+        Request::Limits | Request::IsSoftware => 0,
         Request::Loads { blobs, unlock } => {
             field(&blobs.public) + field(&blobs.private) + unlock.as_ref().map_or(0, unlock_length)
         }
@@ -842,6 +847,7 @@ pub fn encode_request(request: &Request) -> Option<Zeroizing<Vec<u8>>> {
     let mut body = Zeroizing::new(Vec::with_capacity(request_length(request)));
     match request {
         Request::Limits => body.push(OP_LIMITS),
+        Request::IsSoftware => body.push(OP_IS_SOFTWARE),
         Request::Loads { blobs, unlock } => {
             body.push(if unlock.is_some() {
                 OP_LOADS_BOUND
@@ -1101,6 +1107,7 @@ pub fn decode_request(body: &[u8]) -> Option<Request> {
     let mut reader = Reader(body);
     let request = match reader.byte()? {
         OP_LIMITS => Request::Limits,
+        OP_IS_SOFTWARE => Request::IsSoftware,
         op @ (OP_LOADS | OP_LOADS_BOUND) => Request::Loads {
             blobs: reader.blobs()?,
             unlock: if op == OP_LOADS_BOUND {

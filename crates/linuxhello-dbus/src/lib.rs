@@ -207,6 +207,7 @@ pub mod status {
         PIN_PAUSE_NEAR,
         TPM_LIMIT_LOW,
         TPM_CLEARED,
+        SOFTWARE_TPM,
         PIN_EXPIRES_SOON,
         PIN_EXPIRED,
         WRONG_PINS,
@@ -364,6 +365,20 @@ pub mod status {
     /// The sentence of [`TPM_CLEARED`].
     pub const TPM_CLEARED_SENTENCE: &str =
         "The TPM no longer holds the key that your PIN opens (it was cleared or replaced), so your PIN cannot be used until your enrolment is reset.";
+
+    /// The code of a TPM emulated in software where the policy asks for a hardware one
+    /// (`methods.require_hardware_tpm`, #898): no new PIN is set there, and a PIN that is set keeps working.
+    pub const SOFTWARE_TPM: &str = "software-tpm";
+
+    /// The sentence of [`SOFTWARE_TPM`], for a person with a PIN and for one without.
+    #[must_use]
+    pub const fn software_tpm_sentence(has_pin: bool) -> &'static str {
+        if has_pin {
+            "The TPM of this computer is only software, so it protects your PIN and your passkeys less than a chip would. Your PIN keeps working."
+        } else {
+            "No PIN can be set, because the TPM of this computer is only software and the rules ask for a chip. An administrator can allow it with require_hardware_tpm."
+        }
+    }
 
     /// The code of a PIN that expires within 14 days (ADR-0021, amendment of 2026-11-21, point 6).
     pub const PIN_EXPIRES_SOON: &str = "pin-expires-soon";
@@ -616,11 +631,13 @@ pub enum PromptReason {
     DeviceGone,
     /// The policy lets only an infrared camera count, and the camera is not one (#141).
     NotInfrared,
+    /// The policy asks for a hardware TPM, and this one is emulated in software (#898).
+    SoftwareTpm,
 }
 
 impl PromptReason {
     /// Every reason, in wire order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::None,
         Self::TooDark,
         Self::NoFace,
@@ -631,6 +648,7 @@ impl PromptReason {
         Self::StorageFull,
         Self::DeviceGone,
         Self::NotInfrared,
+        Self::SoftwareTpm,
     ];
 
     /// Returns the wire string representation of the reason.
@@ -646,6 +664,7 @@ impl PromptReason {
             Self::StorageFull => "storage-full",
             Self::DeviceGone => "device-gone",
             Self::NotInfrared => "not-infrared",
+            Self::SoftwareTpm => "software-tpm",
         }
     }
 
@@ -1107,7 +1126,8 @@ mod tests {
                 "duplicate",
                 "storage-full",
                 "device-gone",
-                "not-infrared"
+                "not-infrared",
+                "software-tpm"
             ]
         );
         for reason in PromptReason::ALL {
