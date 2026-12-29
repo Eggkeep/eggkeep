@@ -19,9 +19,10 @@ function unavailable(faceJson) {
 // The command that installs Howdy where there is an infrared camera (ADR-0015, amendment of 2026-12-27, second part; #784).
 var installCommand = "sudo linuxhello-face install";
 
-// Why there is no face to record on this computer, and what to do about it.
+// Why there is no face to record on this computer, and what to do about it. The line it speaks of is
+// installCommand, in a field below with a button that copies it (#869).
 function unavailableText() {
-    return "Linux Hello cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. If your computer has such a camera, type this in a terminal: " + installCommand + ". It checks for the camera first, and then it takes some minutes. After that you can record your face here.";
+    return "Linux Hello cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. If your computer has such a camera, copy the line below into a terminal, where Ctrl+Shift+V pastes it, and press Enter. It checks for the camera first, and then it takes some minutes. After that you can record your face here.";
 }
 
 // What a person with a recorded face must know before it is refused after a start (ADR-0029).

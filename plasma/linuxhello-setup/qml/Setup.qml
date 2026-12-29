@@ -437,6 +437,14 @@ Rectangle {
                 }
                 Words { id: summary; objectName: "summary"; visible: false; text: setup.fingers !== null && setup.fingers.length > 0 && setup.face ? "Your PIN, a finger and your face are set up." : setup.fingers !== null && setup.fingers.length > 0 ? "Your PIN and a finger are set up." : setup.face ? "Your PIN and your face are set up." : "Your PIN is set up." }
                 Words { objectName: "no-face"; visible: Face.unavailable(setup.settings.faceJson); text: "Your face: " + Face.unavailableText().replace("you can record your face here", "the step \"Your face\" appears in this window") }
+                // The command that installs Howdy, to copy: the wizard starts no program itself (ADR-0026; #869). Nothing here is
+                // secret; the field only shares the look of the others.
+                Row {
+                    spacing: 8
+                    visible: Face.unavailable(setup.settings.faceJson)
+                    Secret { id: faceCommand; objectName: "face-command"; echoMode: TextInput.Normal; readOnly: true; text: Face.installCommand; font.family: "monospace"; Accessible.name: "The command that installs Howdy" }
+                    Push { objectName: "copy-face-command"; text: "Copy"; Accessible.name: "Copy the command that installs Howdy"; onClicked: { faceCommand.selectAll(); faceCommand.copy(); } }
+                }
                 Note {
                     objectName: "pin-not-password"
                     head: "From now on: your PIN, not your password"

@@ -38,6 +38,27 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         text: section.unavailable ? Face.unavailableText() : Face.stateText(section.settings.faceJson)
     }
+    // The command that installs Howdy, to copy: the page starts no program itself (ADR-0026; #869).
+    RowLayout {
+        Layout.fillWidth: true
+        visible: section.unavailable
+        QQC2.TextField {
+            id: command
+            objectName: "face-command"
+            Layout.fillWidth: true
+            readOnly: true
+            text: Face.installCommand
+            font.family: "monospace"
+            Accessible.name: "The command that installs Howdy"
+        }
+        QQC2.Button {
+            objectName: "copy-face-command"
+            text: "Copy"
+            icon.name: "edit-copy"
+            Accessible.name: "Copy the command that installs Howdy"
+            onClicked: { command.selectAll(); command.copy(); }
+        }
+    }
     QQC2.Label {
         objectName: "pin-first"
         Layout.fillWidth: true
