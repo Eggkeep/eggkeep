@@ -47,6 +47,14 @@ use linuxhello_dbus::status;
 const USAGE: &str =
     "usage: linuxhello-ctl status [--user <name|uid>] | doctor [--before-firmware-update]";
 
+/// What `status` says when the running Agent reports no condition.
+const NOTHING_TO_REPORT: &str = "Linux Hello is running. Nothing needs your attention.";
+
+/// What `status --user` says when it finds no condition. It reads files and asks no Agent, so it does
+/// not say that Linux Hello is running.
+const NOTHING_IN_THE_FILES: &str =
+    "Nothing needs attention in the policy or the PIN lock of this account.";
+
 /// A path that cannot exist, so that loading "the admin layers alone" finds no user layer.
 const NO_USER_LAYER: &str = "/nonexistent/linuxhello/policy.toml";
 
@@ -330,7 +338,7 @@ pub fn run(
             let mut conditions = conditions_of(&load(admin_dir, &path, admin_owner_uid));
             conditions.extend(lock_conditions_of(user_root, uid));
             if conditions.is_empty() {
-                let _ = writeln!(out, "no conditions");
+                let _ = writeln!(out, "{NOTHING_IN_THE_FILES}");
             }
             for condition in &conditions {
                 let _ = writeln!(out, "{}", line(condition));
@@ -359,7 +367,7 @@ fn own_status(
 ) -> u8 {
     if let Some(reported) = ask::get_status(host) {
         if reported.is_empty() {
-            let _ = writeln!(out, "no conditions");
+            let _ = writeln!(out, "{NOTHING_TO_REPORT}");
         }
         for r in &reported {
             let _ = writeln!(out, "{}  {}  {}", r.code, r.severity, r.sentence);

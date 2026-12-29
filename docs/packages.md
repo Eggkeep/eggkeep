@@ -91,7 +91,7 @@ Linux Hello does the rest. It chooses the infrared camera, unless Howdy's settin
 methods = ["pin", "fingerprint", "face"]
 ```
 
-Delete the file to undo it. Whoever holds a picture of you in front of the camera may then become root; the next paragraph says why.
+[Rules for everybody on a computer](policy-files.md) says how to check such a file before you place it. Delete the file to undo it. Whoever holds a picture of you in front of the camera may then become root; the next paragraph says why.
 
 **What a face is worth.** Howdy does not check that it sees a living person. An infrared camera should be harder to fool with a photograph than an ordinary one, but nobody has tested that for Linux Hello. A passkey therefore never accepts a face alone.
 
