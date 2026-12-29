@@ -229,6 +229,99 @@ fn a_long_check_of_the_pin_is_said_once_and_a_quick_one_is_not() {
     assert_eq!(said(second_factor, &at_once, "sudo"), 0);
 }
 
+/// How often "Checking your face…" is shown when the person presses Enter on an empty line while `signals` come.
+/// `None` in `signals` is a wait in which the Agent says nothing.
+fn face_checks_said(
+    signals: Vec<Option<Signal>>,
+    limits: &Limits,
+    context: &str,
+    status: Option<Vec<(String, String, String)>>,
+) -> (usize, Code) {
+    let mut agent = Script {
+        signals: signals.into(),
+        status: [status].into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some(""), Some("")].into(),
+        ..Person::default()
+    };
+    let code = run(
+        &mut agent,
+        &mut Socket::default(),
+        &mut person,
+        "p1",
+        1000,
+        context,
+        limits,
+        Instant::now(),
+    );
+    let lines = person.shown.iter();
+    let said = lines.filter(|line| line.as_str() == "info: Checking your face…");
+    (said.count(), code)
+}
+
+/// A limit that has always passed: every wait is a long one.
+const SAID_AT_ONCE: Limits = Limits {
+    unsaid: Duration::ZERO,
+    ..FAST
+};
+
+#[test]
+fn a_long_look_of_the_camera_is_said_once_and_a_quick_one_is_not() {
+    let done = || result("success", "", 0);
+    for context in ["sudo", "unlock", "login", "admin-window"] {
+        for methods in [&["face", "pin"][..], &["face", "fingerprint", "pin"][..]] {
+            let slow = vec![active(methods), None, done()];
+            assert_eq!(
+                face_checks_said(slow, &SAID_AT_ONCE, context, None),
+                (1, Code::Success),
+                "{context}"
+            );
+            // The camera answers before the time to say it has come.
+            let quick = vec![active(methods), done()];
+            assert_eq!(
+                face_checks_said(quick, &SAID_AT_ONCE, context, None),
+                (0, Code::Success),
+                "{context}"
+            );
+        }
+    }
+    // The camera never answers: said once, not again after the second empty answer.
+    let silent = vec![active(&["face", "pin"]), None, None, None, None];
+    assert_eq!(
+        face_checks_said(silent, &SAID_AT_ONCE, "sudo", None),
+        (1, Code::Unavailable)
+    );
+    // The camera still signs in while the PIN is locked, so its look is said there too.
+    let locked = vec![(
+        "pin-locked:300".to_string(),
+        "warning".to_string(),
+        "Your PIN is locked.".to_string(),
+    )];
+    let slow = vec![active(&["face", "pin"]), None, done()];
+    assert_eq!(
+        face_checks_said(slow, &SAID_AT_ONCE, "sudo", Some(locked)),
+        (1, Code::Success)
+    );
+}
+
+#[test]
+fn a_camera_that_has_given_up_is_not_said_to_check() {
+    let done = || result("success", "", 0);
+    let given_up = vec![
+        active(&["face", "fingerprint", "pin"]),
+        active(&["fingerprint", "pin"]),
+        None,
+        done(),
+    ];
+    let no_camera = vec![active(&["fingerprint", "pin"]), None, done()];
+    let only_the_pin_is_left = vec![active(&["face", "pin"]), active(&["pin"]), None];
+    for signals in [given_up, no_camera, only_the_pin_is_left] {
+        assert_eq!(face_checks_said(signals, &SAID_AT_ONCE, "sudo", None).0, 0);
+    }
+}
+
 #[test]
 fn an_empty_answer_sends_no_pin_and_waits_for_the_result() {
     let mut agent = Script {
