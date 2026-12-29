@@ -42,6 +42,15 @@ pub trait Host {
     fn fingerprint_reader(&self) -> Option<bool>;
     /// Reads a file as text. `None` when it cannot be read.
     fn read(&self, path: &Path) -> Option<String>;
+    /// The time in seconds since the Unix epoch.
+    fn now(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs())
+    }
+    /// Tells the Agent that the person was told about their wrong PINs (`WrongPinsTold`). Nothing follows from an
+    /// Agent that does not answer: the person is then told again.
+    fn wrong_pins_told(&self) {}
 }
 
 /// The real machine: one connection to the system bus, made at the first question.
@@ -110,6 +119,11 @@ impl Host for RealHost {
                 })
                 .collect(),
         )
+    }
+
+    fn wrong_pins_told(&self) {
+        let agent = (AGENT_BUS_NAME, AGENT_OBJECT_PATH, AGENT_INTERFACE);
+        let _ = self.call(agent, "WrongPinsTold", &());
     }
 
     fn unit_active(&self, unit: &str) -> Option<bool> {

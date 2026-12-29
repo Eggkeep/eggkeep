@@ -25,7 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use super::store::PinLockFile;
-use super::{EarlyEnd, Pause, PinLock, PinLockError};
+use super::{EarlyEnd, Pause, PinLock, PinLockError, WrongPins};
 use crate::policy::Policy;
 
 /// The longest a lockout can be: 24 hours. The policy has no key for it.
@@ -510,6 +510,43 @@ impl PinLockService {
             .or(lock.end_pause(uid, pause, limited));
         self.save(lock);
         Ok(found)
+    }
+
+    /// The wrong PINs that `uid` should hear of ([`PinLock::wrong_pins`]); none when the file cannot be trusted.
+    pub fn wrong_pins(&self, uid: u32, now: u64) -> Option<WrongPins> {
+        match &*self.state() {
+            State::Trusted(lock) => lock.wrong_pins(uid, now),
+            State::Untrusted => None,
+        }
+    }
+
+    /// A notification told `uid` about its wrong PINs. Saved in the background.
+    ///
+    /// # Errors
+    ///
+    /// [`PinLockError::BadRecords`] when the lockout file cannot be trusted; nothing changes.
+    pub fn wrong_pins_told(&self, uid: u32) -> Result<(), PinLockError> {
+        self.change(|lock| lock.wrong_pins_told(uid))
+    }
+
+    /// `uid` has seen its wrong PINs: they are forgotten. Saved in the background.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::wrong_pins_told`].
+    pub fn wrong_pins_seen(&self, uid: u32) -> Result<(), PinLockError> {
+        self.change(|lock| lock.wrong_pins_seen(uid))
+    }
+
+    /// Does `change` to the trusted counter and saves it.
+    fn change(&self, change: impl FnOnce(&mut PinLock)) -> Result<(), PinLockError> {
+        let mut state = self.state();
+        let State::Trusted(lock) = &mut *state else {
+            return Err(PinLockError::BadRecords);
+        };
+        change(lock);
+        self.save(lock);
+        Ok(())
     }
 
     /// What the lock says about `uid` at time `now`.

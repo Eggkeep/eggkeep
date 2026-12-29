@@ -14,7 +14,7 @@ Page {
     state: facts.locked ? null : Status.overallState(facts, Status.rows(settings.statusJson, ""))
 
     LockBanner { Layout.fillWidth: true; statusJson: page.settings.statusJson }
-    StatusSection { Layout.fillWidth: true; statusJson: page.settings.statusJson; without: "pin-locked" }
+    StatusSection { Layout.fillWidth: true; statusJson: page.settings.statusJson; without: "pin-locked"; onSeen: page.settings.wrongPinsSeen() }
     Repeater {
         model: [{ kind: "pin", name: "PIN", now: Status.pinState(page.facts) }, { kind: "fingerprint", name: "Fingerprint", now: Status.fingerState(page.facts) },
                 { kind: "face", name: "Face", now: Status.faceState(page.facts) }].filter(function (way) { return way.now !== null; })

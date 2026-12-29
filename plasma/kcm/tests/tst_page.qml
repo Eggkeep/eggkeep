@@ -2,6 +2,7 @@
 // the import path (#786).
 import QtQuick
 import QtTest
+import org.kde.kirigami as Kirigami
 import "../ui"
 
 TestCase {
@@ -47,6 +48,23 @@ TestCase {
         verify(findChild(page, "mine").visible);
         page.link.reachable = false;
         verify(!findChild(page, "mine").visible);
+    }
+
+    function test_wrong_pins_stay_on_the_overview_until_the_person_has_seen_them() {
+        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["wrong-pins: 8,1766700000,1766703600","info",""],["pin-expired","warning",""]]' });
+        var found = messages(page);
+        compare(found.length, 2);
+        compare(found[0].actions.length, 0, "only wrong PINs can be seen away");
+        compare(found[1].type, Kirigami.MessageType.Information, "it was told already");
+        found[1].actions[0].trigger();
+        compare(page.settings.calls, ["wrongPinsSeen"]);
+        page.settings.statusJson = "[]";
+        compare(messages(page).length, 0);
+    }
+    function messages(item) {
+        var found = item.actions !== undefined && item.type !== undefined && item.text && item.visible ? [item] : [];
+        for (var i = 0; item.children && i < item.children.length; i++) found = found.concat(messages(item.children[i]));
+        return found;
     }
 
     function test_a_refused_change_is_said_on_the_page() {

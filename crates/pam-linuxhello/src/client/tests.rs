@@ -124,6 +124,7 @@ const FAST: Limits = Limits {
     wait: Duration::from_millis(300),
     sensor: Duration::from_millis(100),
     settle: Duration::from_millis(50),
+    unsaid: Duration::from_secs(1),
     reaction: Duration::ZERO,
     total: Duration::from_secs(2),
 };
@@ -173,6 +174,59 @@ fn a_right_pin_is_announced_then_sent_on_the_socket_and_succeeds() {
     );
     // The PIN is in no bus call.
     assert!(agent.calls.iter().all(|c| !c.contains("2468")));
+}
+
+#[test]
+fn a_long_check_of_the_pin_is_said_once_and_a_quick_one_is_not() {
+    // `None` is a wait in which the Agent says nothing; `at_once` is a limit that has always passed.
+    let at_once = Limits {
+        unsaid: Duration::ZERO,
+        ..FAST
+    };
+    let said = |signals: Vec<Option<Signal>>, limits: &Limits, context: &str| {
+        let mut agent = Script {
+            signals: signals.into(),
+            ..Script::default()
+        };
+        let mut socket = Socket {
+            accept: true,
+            ..Socket::default()
+        };
+        let mut person = Person {
+            answers: [Some("2468")].into(),
+            ..Person::default()
+        };
+        let start = Instant::now();
+        let code = run(
+            &mut agent,
+            &mut socket,
+            &mut person,
+            "p1",
+            1000,
+            context,
+            limits,
+            start,
+        );
+        assert_eq!(code, Code::Success);
+        let lines = person.shown.iter();
+        lines.filter(|line| line.contains("Checking")).count()
+    };
+    let done = || result("success", "", 0);
+    for context in ["sudo", "unlock", "unlock:pin", "login", "admin-window"] {
+        let slow = vec![active(&["pin"]), None, active(&["pin"]), done()];
+        assert_eq!(said(slow, &at_once, context), 1, "{context}");
+        // The answer is there before half a second is over.
+        let quick = vec![active(&["pin"]), done()];
+        assert_eq!(said(quick, &at_once, context), 0, "{context}");
+    }
+    // The PIN was right and a finger is still missing: nothing checks the PIN any more.
+    let second_factor = vec![
+        active(&["pin", "fingerprint"]),
+        pin_ended("matched", 0),
+        active(&["fingerprint"]),
+        done(),
+    ];
+    assert_eq!(said(second_factor, &at_once, "sudo"), 0);
 }
 
 #[test]
@@ -1775,6 +1829,7 @@ const PATIENT: Limits = Limits {
     wait: Duration::from_secs(10),
     sensor: Duration::from_secs(3),
     settle: Duration::from_secs(1),
+    unsaid: Duration::from_millis(500),
     reaction: Duration::from_millis(200),
     total: Duration::from_secs(20),
 };

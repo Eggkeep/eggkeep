@@ -85,6 +85,10 @@ const PASSWORD_NOW_LINE: &str = "Now type your account password and press Enter.
 /// (#767).
 const READER_GONE_LINE: &str = "The fingerprint sensor is not available now. Use your PIN.";
 
+/// Said while the Agent and the security chip check a typed PIN for longer than `Limits::unsaid` (#889). Without a
+/// word a wait of some seconds, as after a longer pause of the computer, looks like a failure.
+const CHECKING_LINE: &str = "Checking your PIN…";
+
 /// What the module answers PAM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
@@ -112,6 +116,8 @@ pub struct Limits {
     pub sensor: Duration,
     /// For a match that is already on its way after a second empty answer.
     pub settle: Duration,
+    /// How long a check of a PIN goes on before the person is told: a quick answer needs no word.
+    pub unsaid: Duration,
     /// An empty answer that comes sooner than this after the second question was pressed before the
     /// question was there: nobody reads and answers that fast.
     pub reaction: Duration,
@@ -127,6 +133,7 @@ impl Limits {
         wait: Duration::from_secs(30),
         sensor: Duration::from_secs(3),
         settle: Duration::from_secs(1),
+        unsaid: Duration::from_millis(500),
         reaction: Duration::from_millis(200),
         total: Duration::from_secs(120),
     };
@@ -1066,8 +1073,10 @@ impl Attempt<'_> {
         let mut pin_refused = false;
         // The reader that an earlier question named is gone, and the person does not know it yet.
         let mut reader_gone = false;
+        // When to say that the PIN is being checked, until it was said or the Agent has answered about it.
+        let mut say_checking: Option<Instant> = None;
         loop {
-            let heard = match self.next(until) {
+            let heard = match self.next(say_checking.map_or(until, |say| say.min(until))) {
                 Ok(heard) => heard,
                 // Once a PIN was refused, nothing that goes wrong afterwards may turn that into
                 // "unavailable", which would go on to the password prompt (P-32, review finding R-03,
@@ -1075,6 +1084,18 @@ impl Attempt<'_> {
                 Err(Fault) if pin_refused => return Ok(self.refused()),
                 Err(fault) => return Err(fault),
             };
+            if let Some(say) = say_checking {
+                // Only a wait that is really that long: nothing was heard, and the time has come
+                // (`a_long_check_of_the_pin_is_said_once_and_a_quick_one_is_not`).
+                if heard.is_none() && Instant::now() >= say && say < until {
+                    say_checking = None;
+                    self.conversation.info(CHECKING_LINE);
+                    continue;
+                }
+                if matches!(heard, Some(Signal::PinEnded(..))) {
+                    say_checking = None;
+                }
+            }
             let Some(signal) = heard else {
                 if pin_refused {
                     return Ok(self.refused());
@@ -1097,6 +1118,7 @@ impl Attempt<'_> {
                 match asked {
                     Asked::Sent => {
                         pin_sent = true;
+                        say_checking = Some(self.soon(self.limits.unsaid));
                         until = self.soon(self.limits.wait);
                     }
                     // A match may have come while the question was open, or be on its way.
@@ -1213,7 +1235,10 @@ impl Attempt<'_> {
                             }
                         };
                         match asked {
-                            Asked::Sent => pin_sent = true,
+                            Asked::Sent => {
+                                pin_sent = true;
+                                say_checking = Some(self.soon(self.limits.unsaid));
+                            }
                             // The sensors answer in the other service. People press Enter after a
                             // touch from habit, so the first empty answer only asks again
                             // (`an_empty_answer_beside_the_sensor_service_asks_again_at_once`).

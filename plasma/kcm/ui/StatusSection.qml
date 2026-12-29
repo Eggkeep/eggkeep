@@ -9,6 +9,7 @@ ColumnLayout {
     id: section
     property string statusJson: "null"
     property string without: "" // a code that the page shows in another way
+    signal seen() // the person has seen that somebody typed wrong PINs (#792)
     spacing: Kirigami.Units.smallSpacing
     visible: repeater.count > 0
 
@@ -19,8 +20,10 @@ ColumnLayout {
             required property var modelData
             Layout.fillWidth: true
             visible: true
-            type: modelData.severity === "severe" ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
+            type: modelData.severity === "severe" ? Kirigami.MessageType.Error : modelData.severity === "info" ? Kirigami.MessageType.Information : Kirigami.MessageType.Warning
             text: modelData.text
+            actions: modelData.seen ? [okay] : []
+            Kirigami.Action { id: okay; text: "OK"; onTriggered: section.seen() }
         }
     }
 }

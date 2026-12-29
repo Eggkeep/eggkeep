@@ -124,6 +124,9 @@ pub mod qobject {
         fn end_pin_lock(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]
+        fn wrong_pins_seen(self: Pin<&mut AgentSettings>);
+
+        #[qinvokable]
         fn cancel(self: Pin<&mut AgentSettings>);
 
         #[qinvokable]

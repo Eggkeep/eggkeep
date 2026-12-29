@@ -215,5 +215,12 @@ rm "$dir/sddm"
 check "sddm: a computer without SDDM is refused" '! "$cmd" enable sddm 2>/dev/null'
 check "sddm: and disabling it there is no failure" '"$cmd" disable sddm'
 
+# The packages' own versions, as build-debs.sh writes them, against the bounds in the install scripts (#799).
+bound() { sed -n "s/^$2=//p" "$here/$1/postinst"; }
+older() { dpkg --compare-versions "$1" lt "$2"; }
+check "an upgrade from a version of 2026 completes what is on" 'older 0.0.0+git20261229091008.19b3095-1~ubuntu26.04 "$(bound libpam-linuxhello complete_before)"'
+check "an upgrade from a later version does not" '! older 0.0.0+git20270101000000.19b3095-1~ubuntu26.04 "$(bound libpam-linuxhello complete_before)"'
+check "every bound has the 14 digits of a version" '[ "$(cat "$here"/*/{pre,post}inst 2>/dev/null | grep -oE "git20[0-9]+" | grep -cvxE "git[0-9]{14}")" = 0 ]'
+
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]
