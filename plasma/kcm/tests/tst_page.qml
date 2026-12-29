@@ -232,6 +232,33 @@ TestCase {
         verify(findChild(page, "asked-pin").visible, "after Done the PIN is asked for again");
     }
 
+    function test_while_the_pin_counts_every_further_picture_starts_at_the_button() {
+        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        findChild(page, "record-face").clicked();
+        verify(findChild(page, "asked-pin").visible, "the first one asks for the PIN");
+        verify(!findChild(page, "round").visible);
+        findChild(page, "countdown").second = 1;
+        findChild(page, "asked-pin").text = "246810";
+        findChild(page, "confirm").clicked();
+        tryVerify(function () { return page.settings.calls.length === 1; });
+        page.settings.roundOpen = true;
+        page.settings.faceResult = "recorded";
+        compare(findChild(page, "round-head").text, "The PIN you typed still counts");
+        for (var picture = 2; picture < 5; picture++) {
+            findChild(page, "record-face").clicked();
+            verify(!findChild(page, "ask-pin").visible, "no question in between");
+            verify(findChild(page, "countdown-hint").visible && findChild(page, "cancel-face").visible);
+            tryVerify(function () { return page.settings.calls.length === picture; });
+            compare(page.settings.calls[picture - 1], "enrolFace ");
+            page.settings.faceResult = "recorded";
+        }
+        findChild(page, "done").clicked();
+        verify(!page.settings.roundOpen && !findChild(page, "round").visible);
+        findChild(page, "record-face").clicked();
+        verify(findChild(page, "asked-pin").visible, "after Done the PIN is asked for again");
+        compare(page.settings.calls.filter(function (c) { return c === "enrolFace "; }).length, 3, "and nothing was recorded without it");
+    }
+
     function test_a_change_that_comes_too_late_asks_for_the_pin_and_says_why() {
         var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
         findChild(page, "record").clicked();
