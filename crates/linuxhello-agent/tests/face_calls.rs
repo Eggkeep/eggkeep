@@ -60,6 +60,9 @@ impl PinEnrolment for Records {
     fn has_pin(&self, uid: u32) -> bool {
         self.0.lock().unwrap().contains(&uid)
     }
+    fn tpm_is_software(&self) -> Option<bool> {
+        Some(false)
+    }
     fn set(&self, uid: u32, _pin: &[u8]) -> Result<(), EnrolError> {
         self.0.lock().unwrap().insert(uid);
         Ok(())

@@ -429,12 +429,23 @@ impl AgentService {
             return KeyAnswer::Known {
                 loads: None,
                 limits: None,
+                software: None,
             };
         };
-        let (loads, limits) = off_thread(move || (probe.key_loads(uid), probe.tpm_limits()))
-            .await
-            .unwrap_or_default();
-        KeyAnswer::Known { loads, limits }
+        let (loads, limits, software) = off_thread(move || {
+            (
+                probe.key_loads(uid),
+                probe.tpm_limits(),
+                probe.software_tpm(),
+            )
+        })
+        .await
+        .unwrap_or_default();
+        KeyAnswer::Known {
+            loads,
+            limits,
+            software,
+        }
     }
 
     /// Sends the `Closed` signal for every prompt that closed since the last call, to the peers
@@ -692,6 +703,7 @@ impl AgentService {
             let job = Job {
                 subject: start.subject,
                 rules: &start.rules,
+                hardware_tpm: start.hardware_tpm,
                 wait: PIN_WAIT,
                 lock: &lock,
                 enrolment: &*pin_change.enrolment,

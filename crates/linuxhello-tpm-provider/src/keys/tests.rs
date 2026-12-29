@@ -256,3 +256,24 @@ fn a_primary_the_tpm_has_forgotten_is_made_again() {
     let saved = tpm.context.context_load(tpm.saved_primary.clone());
     assert!(saved.is_ok(), "the new one is saved for the next time");
 }
+
+#[test]
+fn the_marks_of_simulators_are_software() {
+    for maker in [b"SIM0", b"SIM7", b"TST0", b"TST7"] {
+        assert!(marks_software(*maker, &[0; 16]));
+    }
+    // As swtpm answers.
+    assert!(marks_software(*b"IBM\0", b"SW   TPM\0\0\0\0\0\0\0\0"));
+}
+
+#[test]
+fn a_maker_of_real_chips_is_not_taken_for_software() {
+    for maker in [
+        b"INTC", b"AMD\0", b"IFX\0", b"NTC\0", b"STM ", b"MSFT", b"GOOG", b"IBM\0", b"SIM8",
+        b"TST ",
+    ] {
+        assert!(!marks_software(*maker, &[0; 16]), "{maker:?}");
+    }
+    // The model alone is no mark either.
+    assert!(!marks_software(*b"INTC", b"SW   TPM\0\0\0\0\0\0\0\0"));
+}
