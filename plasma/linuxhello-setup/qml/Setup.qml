@@ -226,11 +226,12 @@ Rectangle {
                     required property int index
                     readonly property bool current: modelData === setup.step
                     readonly property bool complete: Steps.isDone(modelData, setup.step, setup.hasPin, setup.fingers, setup.face)
+                    readonly property bool skipped: Steps.isSkipped(modelData, setup.step, setup.list, setup.fingers, setup.face)
                     objectName: "go-" + modelData
                     width: parent.width; height: 40
                     enabled: current || (setup.reachable && Steps.mayGoTo(modelData, setup.hasPin, setup.busy))
                     text: Steps.name(modelData)
-                    Accessible.name: "Step " + (index + 1) + ", " + text + (complete ? ", done" : "") + (current ? ", you are here" : "")
+                    Accessible.name: "Step " + (index + 1) + ", " + text + (complete ? ", done" : skipped ? ", skipped" : "") + (current ? ", you are here" : "")
                     onClicked: setup.goTo(modelData)
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
@@ -249,7 +250,7 @@ Rectangle {
                             border { width: entry.current || entry.complete ? 0 : 1; color: setup.colours.line }
                             Text {
                                 anchors.centerIn: parent
-                                text: entry.complete && !entry.current ? "✓" : entry.index + 1
+                                text: entry.complete && !entry.current ? "✓" : entry.skipped ? "–" : entry.index + 1
                                 color: entry.current ? setup.colours.accentText : entry.complete ? setup.colours.goodText : setup.colours.text
                                 font { pixelSize: 14; bold: true }
                             }
@@ -412,23 +413,42 @@ Rectangle {
 
             Column { // done
                 width: parent.width; spacing: 12; visible: setup.step === "done"
-                Note {
-                    good: true; head: "Well done!"; words: summary.text
-                }
-                Words { id: summary; objectName: "summary"; visible: false; text: setup.fingers !== null && setup.fingers.length > 0 && setup.face ? "Your PIN, a finger and your face are set up." : setup.fingers !== null && setup.fingers.length > 0 ? "Your PIN and a finger are set up." : setup.face ? "Your PIN and your face are set up." : "Your PIN is set up." }
-                Words { objectName: "no-face"; visible: Face.unavailable(setup.settings.faceJson); text: "Your face: " + Face.unavailableText().replace("you can record your face here", "the step \"Your face\" appears in this window") }
-                // The command that installs Howdy, to copy: the wizard starts no program itself (ADR-0026; #869). Nothing here is
-                // secret; the field only shares the look of the others.
-                Row {
-                    spacing: 8
-                    visible: Face.unavailable(setup.settings.faceJson)
-                    Secret { id: faceCommand; objectName: "face-command"; echoMode: TextInput.Normal; readOnly: true; text: Face.installCommand; font.family: "monospace"; Accessible.name: "The command that installs Howdy" }
-                    Push { objectName: "copy-face-command"; text: "Copy"; Accessible.name: "Copy the command that installs Howdy"; onClicked: { faceCommand.selectAll(); faceCommand.copy(); } }
+                Rectangle {
+                    objectName: "summary"
+                    width: parent.width
+                    height: rows.implicitHeight + 2
+                    radius: 10
+                    color: setup.colours.raised
+                    border { width: 1; color: setup.colours.line }
+                    Column {
+                        id: rows
+                        y: 1; width: parent.width
+                        Repeater {
+                            model: Steps.summary(setup.list, setup.fingers, setup.face)
+                            Item {
+                                id: line
+                                required property var modelData
+                                required property int index
+                                width: rows.width; height: 46
+                                Rectangle { visible: line.index > 0; width: parent.width; height: 1; color: setup.colours.line }
+                                Rectangle {
+                                    x: 14; anchors.verticalCenter: parent.verticalCenter
+                                    width: 28; height: 28; radius: 14
+                                    color: line.modelData.done ? setup.colours.good : "transparent"
+                                    border { width: line.modelData.done ? 0 : 1; color: setup.colours.line }
+                                    Text { anchors.centerIn: parent; text: line.modelData.done ? "✓" : "–"; color: line.modelData.done ? setup.colours.goodText : setup.colours.text; font { pixelSize: 16; bold: true } }
+                                }
+                                Words { x: 56; width: 130; anchors.verticalCenter: parent.verticalCenter; lineHeight: 1; font.bold: true; text: line.modelData.name }
+                                Words { objectName: "summary-" + line.modelData.step; x: 190; width: parent.width - 310; anchors.verticalCenter: parent.verticalCenter; lineHeight: 1; text: line.modelData.words }
+                                Push { objectName: "add-" + line.modelData.step; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } visible: !line.modelData.done; text: "Add"; Accessible.name: "Add: " + line.modelData.name; onClicked: setup.goTo(line.modelData.step) }
+                            }
+                        }
+                    }
                 }
                 Note {
                     objectName: "pin-not-password"
                     head: "From now on: your PIN, not your password"
-                    words: "The lock screen and sudo now want your PIN or your finger. To use your password there, type the word \"password\" and press Enter. Then type your password."
+                    words: "The lock screen and sudo now want your PIN or your finger. For your password, type the word \"password\" first."
                 }
                 Note {
                     objectName: "login-order"
@@ -436,8 +456,8 @@ Rectangle {
                     head: "After each start of the computer: your PIN first"
                     words: "Type your PIN once. After that, until the next start, " + (setup.fingers !== null && setup.fingers.length > 0 ? (setup.face === true ? "your finger and your face are" : "your finger is") : "your face is") + " enough. If the login screen comes back before that, press Enter in the empty field first, then " + (setup.fingers !== null && setup.fingers.length > 0 ? (setup.face === true ? "touch the sensor or look at the camera." : "touch the sensor.") : "look at the camera.")
                 }
-                Words { text: "Websites: when one offers you a passkey, choose \"security key\". Linux Hello then asks for your PIN or your finger. Keep a second way to sign in there." }
-                Words { text: "To change something later, open \"Set up Linux Hello\" again from the application menu." }
+                Words { text: "Websites: when one offers you a passkey, choose \"security key\". Keep a second way to sign in there." }
+                Words { objectName: "last-words"; text: "Change something later: System Settings, Linux Hello." }
             }
         }
     }
@@ -454,7 +474,7 @@ Rectangle {
         id: buttons
         anchors { right: parent.right; bottom: parent.bottom; margins: 28 }
         spacing: 8
-        Push { objectName: "later"; text: setup.hasPin ? "Close" : "Not now"; visible: setup.step !== "done"; enabled: !setup.busy; onClicked: setup.finished() }
+        Push { objectName: "later"; text: "Not now"; visible: setup.step !== "done" && setup.hasPin !== true; enabled: !setup.busy; onClicked: setup.finished() }
         Push {
             id: next
             objectName: "next"

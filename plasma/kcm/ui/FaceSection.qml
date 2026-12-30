@@ -1,6 +1,6 @@
-// The face sheet (#323, ADR-0027 point 3): whether the person's face is set up, recording,
-// testing and deleting it. Where the Agent cannot reach Howdy it says what is
-// missing instead (#773). The PIN is typed in Linux Hello's own window, never here (#879); the page
+// The face section (#323, ADR-0027 point 3; #911): recording the face, another picture for a person who is not always
+// recognised, and the deletion, each on a line of its own. The first picture and the test start in the box at the top of the
+// page. Where the Agent cannot reach Howdy it says what is missing instead (#773). The PIN is typed in Linux Hello's own window, never here (#879); the page
 // starts no program and shows no camera picture (ADR-0015).
 import QtQuick
 import QtQuick.Controls as QQC2
@@ -15,6 +15,16 @@ ColumnLayout {
     readonly property bool unavailable: Face.unavailable(settings.faceJson)
     readonly property bool busy: Face.busy(settings.faceResult) || countdown.counting
     property bool asked: false // whether to delete the face
+    property bool setsUp: false // whether to say how the face can be set up on this computer
+    // What the box at the top of the page offers: the test, the first picture, or how to get there.
+    readonly property string offer: asked || pinFirst.asking || countdown.counting ? "" : unavailable ? (setsUp ? "" : "Set up your face…") : hasFace === null ? "" : hasFace ? "Test" : "Record"
+    function take() {
+        if (unavailable) { setsUp = true; return; }
+        if (!hasFace) { record(); return; }
+        pinFirst.said = "";
+        last = "test";
+        settings.testFace();
+    }
     // What ran last, "record", "delete" or "test".
     property string last: ""
     spacing: Kirigami.Units.largeSpacing
@@ -32,12 +42,13 @@ ColumnLayout {
         objectName: "face-state"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
-        text: section.unavailable ? Face.unavailableText() : Face.stateText(section.settings.faceJson)
+        visible: text !== ""
+        text: section.unavailable ? (section.setsUp ? Face.unavailableText() : "") : Face.stateText(section.settings.faceJson)
     }
     // The command that installs Howdy, to copy: the page starts no program itself (ADR-0026; #869).
     RowLayout {
         Layout.fillWidth: true
-        visible: section.unavailable
+        visible: section.unavailable && section.setsUp
         QQC2.TextField {
             id: command
             objectName: "face-command"
@@ -55,13 +66,6 @@ ColumnLayout {
             onClicked: { command.selectAll(); command.copy(); }
         }
     }
-    QQC2.Label {
-        objectName: "pin-first"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        visible: section.hasFace && !section.unavailable
-        text: Face.pinFirstText()
-    }
     RowLayout {
         visible: countdown.counting
         spacing: Kirigami.Units.gridUnit
@@ -78,26 +82,8 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: !section.unavailable && !section.asked && !pinFirst.asking
+        visible: !section.unavailable && !pinFirst.asking
         spacing: Kirigami.Units.largeSpacing
-        QQC2.Button {
-            objectName: "record-face"
-            text: section.hasFace ? "Improve recognition" : "Record"
-            visible: !section.busy
-            onClicked: section.record()
-        }
-        QQC2.Button {
-            objectName: "test-face"
-            text: "Test"
-            visible: section.hasFace === true && !section.busy
-            onClicked: { pinFirst.said = ""; section.last = "test"; section.settings.testFace(); }
-        }
-        QQC2.Button {
-            objectName: "delete-face"
-            text: "Delete"
-            visible: section.hasFace === true && !section.busy
-            onClicked: section.asked = true
-        }
         Feedback {
             objectName: "face-feedback"
             result: pinFirst.said !== "" || countdown.counting || section.result === "round-closed" ? "" : section.settings.faceResult
@@ -111,12 +97,37 @@ ColumnLayout {
         }
     }
     RoundBar { objectName: "round"; Layout.fillWidth: true; settings: section.settings; busy: section.busy }
-    AskFirst {
-        objectName: "ask-first"
-        question: section.asked ? "Delete your face?" : ""
-        action: "Delete"
-        onConfirmed: { section.asked = false; section.remove(); }
-        onCancelled: section.asked = false
+    Frame {
+        objectName: "face-tasks"
+        visible: section.hasFace === true && !section.unavailable && !pinFirst.asking
+        TaskRow {
+            title: "Not always recognised?"
+            words: "Add a picture, for example with your glasses, without them, or in the evening light. The ones you have stay."
+            action: "Add a picture…"
+            actionName: "record-face"
+            ready: !section.busy && !section.asked
+            onActed: section.record()
+        }
+        TaskRow {
+            visible: !section.asked
+            line: true
+            title: "Delete your face"
+            words: "Your PIN and your fingers stay."
+            action: "Delete…"
+            actionName: "delete-face"
+            ready: !section.busy
+            onActed: section.asked = true
+        }
+        Kirigami.Separator { visible: section.asked; Layout.fillWidth: true }
+        AskFirst {
+            objectName: "ask-first"
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.gridUnit
+            question: section.asked ? "Delete your face?" : ""
+            action: "Delete"
+            onConfirmed: { section.asked = false; section.remove(); }
+            onCancelled: section.asked = false
+        }
     }
     PinAsked { Layout.fillWidth: true; asking: pinFirst.asking; late: pinFirst.late; said: pinFirst.said; onCancelled: section.settings.cancel() }
 }

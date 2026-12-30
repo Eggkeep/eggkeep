@@ -338,26 +338,11 @@ TestCase {
             compare(part(setup, name).echoMode, TextInput.Password, name);
     }
 
-    function test_without_howdy_the_last_step_says_what_the_face_needs() {
+    // What the computer lacks is no news for somebody who has just finished; System Settings says it on the page Face (#911).
+    function test_the_last_page_says_nothing_of_what_the_computer_lacks() {
         var setup = show({ pinJson: '{"set":true}' }, "done");
-        verify(part(setup, "no-face").visible);
-        verify(part(setup, "no-face").text.indexOf("Howdy") > 0);
-        verify(part(setup, "no-face").text.indexOf("the line below") > 0);
-        verify(part(setup, "no-face").text.indexOf("appears in this window") > 0);
-    }
-
-    function test_the_wizard_lets_the_person_copy_the_command_that_installs_howdy() {
-        var setup = show({ pinJson: '{"set":true}' }, "done");
-        var command = part(setup, "face-command");
-        verify(command.visible);
-        verify(command.readOnly);
-        compare(command.text, "sudo linuxhello-face install");
-        part(setup, "copy-face-command").clicked();
-        compare(command.selectedText, command.text);
-        paste.text = ""; paste.paste();
-        compare(paste.text, "sudo linuxhello-face install");
-        setup.settings.faceJson = '{"has":false}';
-        verify(!command.visible, "the face can be used");
+        verify(part(setup, "summary-pin").visible);
+        verify(!findChild(setup, "summary-face") && !findChild(setup, "summary-finger"));
     }
 
     function test_the_face_step_appears_by_itself_once_howdy_is_there() {
@@ -371,7 +356,7 @@ TestCase {
         verify(!clock.running, "nothing is left to ask");
         verify(setup.list.indexOf("face") > 0);
         compare(setup.step, "done", "the person is not moved");
-        verify(!part(setup, "no-face").visible);
+        tryVerify(function () { return findChild(setup, "summary-face") !== null; });
         setup.settings.faceJson = "null"; setup.reachable = false;
         verify(!clock.running);
     }
@@ -384,14 +369,18 @@ TestCase {
         compare(part(setup, "next").text, "Skip");
         setup.goOn();
         compare(setup.step, "done");
-        compare(part(setup, "summary").text, "Your PIN is set up.");
-        verify(!part(setup, "no-face").visible);
+        compare(["pin", "finger", "face"].map(function (step) { return part(setup, "summary-" + step).text; }), ["Works from now on", "Skipped", "Skipped"]);
+        verify(part(setup, "go-finger").skipped && !part(setup, "go-pin").skipped);
+        verify(part(setup, "go-finger").Accessible.name.indexOf(", skipped") > 0);
+        part(setup, "add-finger").clicked();
+        compare(setup.step, "finger", "it is not too late");
+        verify(!part(setup, "go-finger").skipped && !part(setup, "go-face").skipped);
     }
 
     function test_nobody_leaves_a_step_while_something_is_recorded() {
         var setup = show({ pinJson: '{"set":true}', fingersJson: "[]", fingerResult: "recording", fingerProgress: '{"step":"lift","done":2,"needed":5}' }, "finger");
         verify(!part(setup, "next").enabled);
-        verify(!part(setup, "later").enabled);
+        verify(!part(setup, "later").visible, "Skip is enough");
         setup.goOn();
         compare(setup.step, "finger");
         compare(part(setup, "finger-said").text, "Good. Lift your finger and touch again.");
@@ -413,7 +402,10 @@ TestCase {
 
     function test_the_end_says_what_is_set_up() {
         var both = show({ pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}' }, "done");
-        compare(part(both, "summary").text, "Your PIN, a finger and your face are set up.");
+        compare(["pin", "finger", "face"].map(function (step) { return part(both, "summary-" + step).text; }), ["Works from now on", "One finger", "Recorded"]);
+        verify(!part(both, "add-finger").visible);
+        both.height = 690; // as in Main.qml
+        tryVerify(function () { var end = part(both, "last-words"); return end.mapToItem(both, 0, end.height).y <= part(both, "next").mapToItem(both, 0, 0).y - 12; }, 1000, "all of it shows");
         verify(part(both, "login-order").words.indexOf("Type your PIN once. After that, until the next start, your finger and your face are enough.") === 0);
         verify(part(both, "login-order").words.indexOf("press Enter in the empty field first, then touch the sensor or look at the camera") > 0);
         verify(!part(show({ pinJson: '{"set":true}' }, "done"), "login-order").visible, "nothing to say with a PIN alone");

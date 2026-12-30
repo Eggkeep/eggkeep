@@ -15,6 +15,7 @@ Rectangle {
     property string detail: ""
     property string picture: ""  // a kind of MethodPicture, in place of the sign
     property string action: ""   // the words of the button; empty for none
+    property bool ready: true    // whether it can be pressed now
     signal acted()
 
     readonly property color accent: Colours.accent(mood, Kirigami.Theme)
@@ -54,6 +55,6 @@ Rectangle {
             Kirigami.Heading { objectName: "headline"; Layout.fillWidth: true; wrapMode: Text.WordWrap; level: 2; text: box.headline }
             QQC2.Label { objectName: "detail"; Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""; text: box.detail }
         }
-        QQC2.Button { objectName: "act"; visible: text !== ""; text: box.action; highlighted: true; onClicked: box.acted() }
+        QQC2.Button { objectName: "act"; visible: text !== ""; text: box.action; highlighted: true; enabled: box.ready; onClicked: box.acted() }
     }
 }

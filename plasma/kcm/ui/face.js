@@ -35,12 +35,11 @@ function busy(faceResult) {
     return faceResult === "recording" || faceResult === "testing" || faceResult === "deleting";
 }
 
-// What the sheet says about the person's face before any action.
+// What to do for the first picture; nothing once there is one.
 function stateText(faceJson) {
     var has = hasFace(faceJson);
     if (has === null) return "";
-    return has ? "Your face is set up. You can sign in by looking at the camera. Does it not always recognise you? Press Improve recognition: it adds another picture and keeps the ones you have. Take one with your glasses and one without, one from a slightly different angle, one in the evening light. Three or four are enough; more make it slower."
-               : "Press Record and type your PIN in the window that opens; then look straight at the camera until it is done.";
+    return has ? "" : "Press Record and type your PIN in the window that opens; then look straight at the camera until it is done.";
 }
 
 // The words for faceResult: what is happening, or how the last action ended.
@@ -68,6 +67,6 @@ function resultText(faceResult) {
 
 // What to think of just before a picture is taken: `again` when there is one already.
 function pictureHint(again) {
-    return again ? "Do you wear glasses? Then take one picture with them and one without. Look straight at the camera, or turn your head a little."
+    return again ? "Do you wear glasses? Then take one picture with them and one without. Look straight at the camera, or turn your head a little. Three or four pictures are enough; more make it slower."
                  : "Look straight at the camera. If you wear glasses, start with the way you usually sit here; you can add a picture without them afterwards.";
 }

@@ -5,12 +5,12 @@ import "../ui"
 
 TestCase {
     id: test
-    name: "PolicySwitch"
+    name: "PolicyTick"
     width: 200; height: 100
     when: windowShown
     visible: true
 
-    Component { id: one; PolicySwitch { allowed: true } }
+    Component { id: one; PolicyTick { allowed: true } }
     Component { id: spy; SignalSpy { signalName: "changed" } }
 
     function test_after_cancel_or_a_refused_save_it_shows_the_policy_again() {

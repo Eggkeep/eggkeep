@@ -43,21 +43,19 @@ function offered(fingersJson, faceJson) {
     });
 }
 
-// What the table shows for `method` in a row: "switch", or why there is none. A switch that is moved and changes nothing
+// What the table shows for `method` in a row: "box", or why there is none. A box that is ticked and changes nothing
 // looks like a fault, so there is one only where the person's own choice counts. "never": a passkey takes no face, whatever
 // the policy says (P-77). "admin": the face for administrator tasks is off, and only an administrator's file turns it on;
 // a person's own layer cannot (ADR-0018).
 function cell(row, method) {
-    if (method !== "face") return "switch";
+    if (method !== "face") return "box";
     if (row.context === "session") return "never";
-    return row.context === "sudo" && !row.methods.face ? "admin" : "switch";
+    return row.context === "sudo" && !row.methods.face ? "admin" : "box";
 }
 
-// What the face is worth for a passkey (P-77), said where the table has the face at all; otherwise empty.
-function passkeyNote(policyJson, offeredMethods) {
-    var session = table(policyJson).filter(function (r) { return r.context === "session"; })[0];
-    if (!session || offeredMethods.indexOf("face") < 0) return "";
-    return "A passkey never accepts your face: it asks for your PIN or a finger.";
+// Whether to answer why the face says "never" for a passkey (P-77): where the table has the face at all.
+function explainsFaceForPasskeys(policyJson, offeredMethods) {
+    return offeredMethods.indexOf("face") >= 0 && table(policyJson).some(function (r) { return r.context === "session"; });
 }
 
 // The person's layer `text` with the methods of `context` set to `list`, every other line kept.
@@ -90,7 +88,7 @@ function saveResultText(policyResult) {
     return "The change was not saved (" + policyResult + ").";
 }
 
-// The changes that wait for Apply, `changes` = [{ context, method, on }, …], after one more switch was toggled. A switch
+// The changes that wait for Apply, `changes` = [{ context, method, on }, …], after one more box was ticked. A box
 // that is back at what the policy says is no change, and a managed row takes none.
 function withChange(changes, policyJson, context, method, on) {
     var row = table(policyJson).filter(function (r) { return r.context === context; })[0];
@@ -99,7 +97,7 @@ function withChange(changes, policyJson, context, method, on) {
     return row.methods[method] === on ? rest : rest.concat([{ context: context, method: method, on: on }]);
 }
 
-// The change of one switch among `changes`, or null.
+// The change of one box among `changes`, or null.
 function changeOf(changes, context, method) {
     return changes.filter(function (c) { return c.context === context && c.method === method; })[0] || null;
 }
@@ -120,7 +118,7 @@ function changedLayer(userPolicy, policyJson, changes) {
 // A change in words: "the fingerprint for administrator tasks".
 function words(change) {
     var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[change.method] || change.method;
-    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "administrator tasks", session: "passkeys in apps" }[change.context] || change.context;
+    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "administrator tasks", session: "passkeys" }[change.context] || change.context;
     return method + " for " + where;
 }
 
@@ -163,7 +161,7 @@ function faceForSudoSteps() {
 // Where `method` may be used, for the overview: "Allowed for: logging in, unlocking the screen, sudo." from policyJson; empty
 // when the policy is not known. A passkey never accepts the face, whatever the policy says (ADR-0020).
 function worksFor(policyJson, method) {
-    var names = { login: "logging in", unlock: "unlocking the screen", sudo: "administrator tasks", session: "passkeys in apps" };
+    var names = { login: "logging in", unlock: "unlocking the screen", sudo: "administrator tasks", session: "passkeys" };
     var rows = table(policyJson);
     if (rows.length === 0) return "";
     var places = rows.filter(function (row) { return row.methods[method] && !(method === "face" && row.context === "session"); })

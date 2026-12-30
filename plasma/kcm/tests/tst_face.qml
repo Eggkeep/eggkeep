@@ -27,6 +27,8 @@ TestCase {
         var section = createTemporaryObject(component, test, { settings: settings });
         var command = findChild(section, "face-command");
         verify(command, "there is a field with the command");
+        verify(!command.visible && section.offer !== "", "the page offers it first");
+        section.take();
         verify(command.visible);
         verify(command.readOnly);
         compare(command.text, "sudo linuxhello-face install");
@@ -68,7 +70,7 @@ TestCase {
 
     function test_without_a_face_the_page_says_how_to_record_one() {
         verify(Face.stateText('{"has":false}').indexOf("Press Record and type your PIN") >= 0);
-        verify(Face.stateText('{"has":true}').indexOf("Your face is set up") === 0);
+        compare(Face.stateText('{"has":true}'), "", "the box at the top says it");
     }
 
     function test_no_second_action_starts_while_one_runs() {

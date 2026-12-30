@@ -60,10 +60,10 @@ TestCase {
         var on = JSON.stringify({ toml: 'context.session.methods = ["pin", "fingerprint", "face"]\n', managed: [] });
         var off = JSON.stringify({ toml: 'context.session.methods = ["pin", "fingerprint"]\n', managed: [] });
         var all = ["pin", "fingerprint", "face"];
-        verify(Methods.passkeyNote(on, all).indexOf("never accepts your face") > 0);
-        verify(Methods.passkeyNote(off, all).indexOf("never accepts your face") > 0, "the table says never, whatever the rule");
-        compare(Methods.passkeyNote(on, ["pin", "fingerprint"]), "", "no face column to explain");
-        compare(Methods.passkeyNote("null", all), "");
+        verify(Methods.explainsFaceForPasskeys(on, all));
+        verify(Methods.explainsFaceForPasskeys(off, all), "the table says never, whatever the rule");
+        verify(!Methods.explainsFaceForPasskeys(on, ["pin", "fingerprint"]), "no face column to explain");
+        verify(!Methods.explainsFaceForPasskeys("null", all));
     }
 
     function test_each_save_ending_has_its_own_words() {
@@ -92,9 +92,9 @@ TestCase {
         var row = function (context, face) { return { context: context, managed: false, methods: { pin: true, fingerprint: false, face: face } }; };
         for (var on of [true, false]) compare(Methods.cell(row("session", on), "face"), "never", "a passkey takes no face");
         compare(Methods.cell(row("sudo", false), "face"), "admin", "a person's own layer cannot turn it on");
-        compare(Methods.cell(row("sudo", true), "face"), "switch");
-        for (var place of ["login", "unlock"]) compare(Methods.cell(row(place, false), "face"), "switch", place);
-        for (var context of ["login", "unlock", "sudo", "session"]) for (var method of ["pin", "fingerprint"]) compare(Methods.cell(row(context, false), method), "switch");
+        compare(Methods.cell(row("sudo", true), "face"), "box");
+        for (var place of ["login", "unlock"]) compare(Methods.cell(row(place, false), "face"), "box", place);
+        for (var context of ["login", "unlock", "sudo", "session"]) for (var method of ["pin", "fingerprint"]) compare(Methods.cell(row(context, false), method), "box");
     }
 
     function test_what_waits_is_named() {
@@ -139,7 +139,7 @@ TestCase {
     function test_the_overview_never_says_that_a_passkey_takes_the_face() {
         var all = JSON.stringify({ toml: "context.session.methods = [\"pin\", \"face\"]\ncontext.sudo.methods = [\"pin\"]", managed: [] });
         compare(Methods.worksFor(all, "face"), "Not allowed anywhere.");
-        compare(Methods.worksFor(all, "pin"), "Allowed for: administrator tasks, passkeys in apps.");
+        compare(Methods.worksFor(all, "pin"), "Allowed for: administrator tasks, passkeys.");
         compare(Methods.worksFor("null", "pin"), "");
     }
 }
