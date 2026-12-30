@@ -9,25 +9,39 @@ use crate::methods::pin::VerifyError;
 use crate::pinlock::service::{Limits, PauseTry};
 use crate::pinlock::store::PinLockFile;
 
-/// A unit that records its calls.
+/// A unit that records its calls. Like systemd it starts no second window while one runs, and a window that starts
+/// reads its request from the desk, unless it is `slow`.
 struct FakeUnit {
+    desk: Arc<Desk>,
     starts: bool,
+    runs: AtomicBool,
+    slow: AtomicBool,
+    /// Whether a stopped window does not go.
+    lingers: AtomicBool,
     ended: AtomicBool,
     calls: Mutex<Vec<(&'static str, u32)>>,
 }
 
 impl WindowUnit for FakeUnit {
     fn start(&self, uid: u32) -> bool {
+        if self.starts
+            && !self.runs.swap(true, Ordering::SeqCst)
+            && !self.slow.load(Ordering::SeqCst)
+        {
+            self.desk.read(uid);
+        }
         self.calls.lock().unwrap().push(("start", uid));
         self.starts
     }
 
     fn stop(&self, uid: u32) {
+        self.runs.store(false, Ordering::SeqCst);
         self.calls.lock().unwrap().push(("stop", uid));
     }
 
     fn ended(&self, _uid: u32) -> bool {
         self.ended.load(Ordering::SeqCst)
+            || !(self.runs.load(Ordering::SeqCst) || self.lingers.load(Ordering::SeqCst))
     }
 }
 
@@ -55,7 +69,11 @@ impl Rig {
     fn new(starts: bool) -> Self {
         let desk = Arc::new(Desk::default());
         let unit = Arc::new(FakeUnit {
+            desk: Arc::clone(&desk),
             starts,
+            runs: AtomicBool::new(false),
+            slow: AtomicBool::new(false),
+            lingers: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             calls: Mutex::default(),
         });
@@ -102,6 +120,15 @@ impl Rig {
                 Some(waiting) if self.calls().len() > before => return (waiting, asked),
                 _ => assert!(Instant::now() < until, "the request never waited"),
             }
+            std::thread::yield_now();
+        }
+    }
+
+    /// Waits until `count` windows have been started.
+    fn starts_become(&self, count: usize) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.calls().iter().filter(|c| c.0 == "start").count() < count {
+            assert!(Instant::now() < until, "not started: {:?}", self.calls());
             std::thread::yield_now();
         }
     }
@@ -165,7 +192,7 @@ fn an_answer_that_came_before_the_window_ended_counts() {
 #[test]
 fn a_second_gesture_for_one_request_is_refused() {
     let desk = Desk::default();
-    let (request, receiver) = desk.put(1000, "example.org", true, &[], &[]).unwrap();
+    let (request, receiver, _) = desk.put(1000, "example.org", true, &[], &[]).unwrap();
     desk.answer(1000, request, Err(NoGesture::Refused)).unwrap();
     // The first answer has not been read yet, and still it is the only one.
     assert_eq!(
@@ -209,8 +236,8 @@ fn a_gesture_for_an_ended_request_is_refused() {
 #[test]
 fn a_gesture_for_another_users_request_is_refused() {
     let desk = Desk::default();
-    let (first, _first) = desk.put(1000, "example.org", true, &[], &[]).unwrap();
-    let (second, _second) = desk.put(1001, "example.org", true, &[], &[]).unwrap();
+    let (first, _first, _) = desk.put(1000, "example.org", true, &[], &[]).unwrap();
+    let (second, _second, _) = desk.put(1001, "example.org", true, &[], &[]).unwrap();
     assert_ne!(first, second);
     for (uid, request) in [(1000, second), (1001, first), (1002, first)] {
         assert_eq!(
@@ -271,19 +298,76 @@ fn a_cancelled_request_stops_the_window_and_takes_no_gesture() {
 }
 
 #[test]
-fn a_newer_request_takes_over_and_keeps_its_window() {
+fn a_newer_request_gets_a_window_of_its_own() {
     let rig = Rig::new(true);
     let (_, old) = rig.ask(1000, "old.example", &Cancel::default());
     let (new, asked) = rig.ask(1000, "new.example", &Cancel::default());
-    // The old request has ended completely, and has not stopped the window of the new one.
+    rig.starts_become(2);
+    // The old request has ended completely, its window is gone, and it has not stopped that of the new one.
     assert!(matches!(old.join().unwrap(), Err(NoGesture::Cancelled)));
-    assert_eq!(rig.calls(), [("start", 1000), ("start", 1000)]);
+    let calls = [("start", 1000), ("stop", 1000), ("start", 1000)];
+    assert_eq!(rig.calls(), calls);
     assert_eq!(rig.desk.waiting(1000), Some(new.clone()));
     rig.desk
         .answer(1000, new.request, Ok(Gesture::Match))
         .unwrap();
     assert!(asked.join().unwrap().is_ok());
     assert_eq!(rig.calls().last(), Some(&("stop", 1000)));
+}
+
+/// R-36: the older window is asked to go, and if it stays the new request still ends in the same way.
+#[test]
+fn a_window_that_is_slow_to_go_holds_up_no_other_user() {
+    let rig = Rig::new(true);
+    rig.unit.lingers.store(true, Ordering::SeqCst);
+    let (cancel, other) = (Cancel::default(), Cancel::default());
+    let (_, old) = rig.ask(1000, "old.example", &Cancel::default());
+    let (_, new) = rig.ask(1000, "new.example", &cancel);
+    let asked = Instant::now();
+    let (_, neighbour) = rig.ask(1001, "example.org", &other);
+    assert!(asked.elapsed() < STOP_LIMIT / 2, "{:?}", asked.elapsed());
+    let calls = [("start", 1000), ("stop", 1000), ("start", 1001)];
+    assert_eq!(rig.calls(), calls);
+    rig.starts_become(3);
+    assert_eq!(rig.calls().last(), Some(&("start", 1000)));
+    cancel.fire();
+    other.fire();
+    for ended in [old, new, neighbour] {
+        assert!(matches!(ended.join().unwrap(), Err(NoGesture::Cancelled)));
+    }
+}
+
+/// R-36: what the older window read last does not count for the window that comes after it.
+#[test]
+fn a_look_of_the_older_window_does_not_start_the_reader() {
+    let (s, reader) = sensor_rig(true, true, &[MethodEnd::Success]);
+    s.rig.unit.slow.store(true, Ordering::SeqCst);
+    s.rig.unit.lingers.store(true, Ordering::SeqCst);
+    let (_, old) = s.rig.ask(1000, "old.example", &Cancel::default());
+    let (_, asked) = s.rig.ask(1000, "new.example", &Cancel::default());
+    s.rig.desk.read(1000);
+    s.rig.unit.lingers.store(false, Ordering::SeqCst);
+    s.rig.starts_become(2);
+    std::thread::sleep(CANCEL_POLL * 5);
+    assert_eq!(reader.scans(), 0, "the new window shows nothing yet");
+    s.rig.desk.read(1000);
+    assert!(matches!(asked.join().unwrap(), Ok(Gesture::Match)));
+    assert!(old.join().unwrap().is_err());
+}
+
+/// R-36: a request that ends while the older window goes starts no window.
+#[test]
+fn a_request_cancelled_before_its_window_starts_none() {
+    let rig = Rig::new(true);
+    rig.unit.lingers.store(true, Ordering::SeqCst);
+    let cancel = Cancel::default();
+    let (_, old) = rig.ask(1000, "old.example", &Cancel::default());
+    let (_, asked) = rig.ask(1000, "new.example", &cancel);
+    cancel.fire();
+    assert!(matches!(asked.join().unwrap(), Err(NoGesture::Cancelled)));
+    assert!(old.join().unwrap().is_err());
+    let calls = [("start", 1000), ("stop", 1000), ("stop", 1000)];
+    assert_eq!(rig.calls(), calls);
 }
 
 #[test]
@@ -625,6 +709,19 @@ fn a_fingerprint_match_answers_the_waiting_request() {
     assert_eq!(reader.scans(), 2);
     assert_eq!(s.asked(), 0, "no PIN was needed");
     assert_eq!(s.rig.calls(), [("start", 1000), ("stop", 1000)]);
+}
+
+/// R-36: a finger names no request, so none counts while the window may still show another one.
+#[test]
+fn the_reader_waits_until_the_window_has_read_its_request() {
+    let (s, reader) = sensor_rig(true, true, &[MethodEnd::Success]);
+    s.rig.unit.slow.store(true, Ordering::SeqCst);
+    let (_, asked) = s.rig.ask(1000, "example.org", &Cancel::default());
+    std::thread::sleep(CANCEL_POLL * 5);
+    assert_eq!(reader.scans(), 0, "the window shows nothing yet");
+    assert!(!asked.is_finished());
+    s.rig.desk.read(1000);
+    assert!(matches!(asked.join().unwrap(), Ok(Gesture::Match)));
 }
 
 #[test]

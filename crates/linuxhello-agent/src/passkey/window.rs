@@ -35,7 +35,11 @@
 //! and a wrong one spends one of the same tries as at a sign-in.
 //!
 //! The fingerprint reader runs while the request waits, on a thread of its own, and a match answers
-//! that request (`a_fingerprint_match_answers_the_waiting_request`). It stays off when the policy
+//! that request (`a_fingerprint_match_answers_the_waiting_request`). A finger names no request, unlike a PIN and a
+//! picked account. So the reader takes a finger only once the window has read which request it shows
+//! (`the_reader_waits_until_the_window_has_read_its_request`), and a request that takes the place of an older one gets
+//! a new window: the old one would go on showing the older website
+//! (`a_newer_request_gets_a_window_of_its_own`, review finding R-36). The reader stays off when the policy
 //! forbids it and when a match would open nothing, because the unlock window of ADR-0029 is closed:
 //! the person is then left with the PIN (`the_reader_stays_off_while_a_match_would_open_nothing`).
 //! A reader that another program holds is not taken from it (`a_reader_in_use_leaves_the_pin`). A
@@ -76,6 +80,9 @@ const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 /// How often a waiting request asks whether its window still runs.
 const WINDOW_LOOK: Duration = Duration::from_secs(1);
+
+/// How long a newer request waits for the window of an older one to go.
+const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// How many touches that do not match a request allows; after them only the PIN is left.
 const MAX_SCANS: u32 = 3;
@@ -151,6 +158,8 @@ type Ended = (Result<Gesture, NoGesture>, Option<usize>);
 struct Entry {
     /// What the window shows.
     waiting: Waiting,
+    /// Whether the window has read it ([`Desk::read`]).
+    read: bool,
     /// Where the answer goes; dropped with the entry.
     answer: Sender<Ended>,
 }
@@ -173,7 +182,7 @@ pub struct Desk {
     /// The number of the next request or question; never used twice while the Agent runs.
     next: AtomicU64,
     /// Held while a window is started or stopped together with its entry, so that the end of one
-    /// request cannot stop the window of the next (`a_newer_request_takes_over_and_keeps_its_window`).
+    /// request cannot stop the window of the next (`a_newer_request_gets_a_window_of_its_own`).
     turn: Mutex<()>,
 }
 
@@ -199,6 +208,27 @@ impl Desk {
             .requests
             .get(&uid)
             .map(|entry| entry.waiting.clone())
+    }
+
+    /// What the window of `uid` must show, for the window itself: from now on it shows that request, so a finger may
+    /// answer it.
+    pub fn read(&self, uid: u32) -> Option<Waiting> {
+        let mut waits = self.lock();
+        let entry = waits.requests.get_mut(&uid)?;
+        entry.read = true;
+        Some(entry.waiting.clone())
+    }
+
+    /// Forgets that a window has read request `request` of `uid`, because that window is gone; `false` when the
+    /// request does not wait any more.
+    fn unread(&self, uid: u32, request: u64) -> bool {
+        match self.lock().requests.get_mut(&uid) {
+            Some(entry) if entry.waiting.request == request => {
+                entry.read = false;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Ends the wait of request `request` of `uid` with `answer`: a gesture the Agent has checked,
@@ -265,6 +295,14 @@ impl Desk {
             .is_some_and(|e| e.waiting.request == request && e.waiting.takes_gesture())
     }
 
+    /// Whether a window has read request `request` of `uid`, which so is the one it shows.
+    fn is_read(&self, uid: u32, request: u64) -> bool {
+        self.lock()
+            .requests
+            .get(&uid)
+            .is_some_and(|e| e.waiting.request == request && e.read)
+    }
+
     /// Notes what the reader does for request `request` of `uid`; nothing when that request does
     /// not wait any more.
     fn set_reader(&self, uid: u32, request: u64, reader: Reader) {
@@ -275,7 +313,8 @@ impl Desk {
         }
     }
 
-    /// Puts a request of `uid` for `rp_id` on the desk, in place of an older one, whose wait ends.
+    /// Puts a request of `uid` for `rp_id` on the desk, in place of an older one, whose wait ends; the last value
+    /// says whether there was one.
     /// `None` while a settings page asks the same person for the PIN: that window is theirs until it ends
     /// (`one_question_at_a_time_for_a_person`).
     fn put(
@@ -285,7 +324,7 @@ impl Desk {
         takes_pin: bool,
         accounts: &[Account],
         notices: &[&'static str],
-    ) -> Option<(u64, Receiver<Ended>)> {
+    ) -> Option<(u64, Receiver<Ended>, bool)> {
         let mut waits = self.lock();
         if waits.pages.values().any(|page| page.asks() == Some(uid)) {
             return None;
@@ -301,8 +340,13 @@ impl Desk {
             chosen: None,
             notices: notices.to_vec(),
         };
-        waits.requests.insert(uid, Entry { waiting, answer });
-        Some((request, receiver))
+        let entry = Entry {
+            waiting,
+            read: false,
+            answer,
+        };
+        let older = waits.requests.insert(uid, entry).is_some();
+        Some((request, receiver, older))
     }
 }
 
@@ -430,7 +474,8 @@ impl SensorCheck {
             // Dropped when the thread ends, also by a panic.
             let _over = over;
             let reader = |reader| desk.set_reader(uid, request, reader);
-            if check.scan(uid, &flag, &reader) {
+            let shown = || desk.is_read(uid, request);
+            if check.scan(uid, &flag, &reader, &shown) {
                 // Refused when the request has ended meanwhile.
                 let _ = desk.answer(uid, request, Ok(Gesture::Match));
             }
@@ -441,8 +486,10 @@ impl SensorCheck {
     /// Whether a finger of `uid` matched before `stop` was set. The reader is free again when this
     /// returns. `says` hears what the reader does: the window shows that it starts, because asking
     /// the TPM and opening the reader can take a second or more
-    /// (`the_window_learns_that_the_reader_is_starting`).
-    fn scan(&self, uid: u32, stop: &Stop, says: &dyn Fn(Reader)) -> bool {
+    /// (`the_window_learns_that_the_reader_is_starting`). No finger is taken before `shown` says that
+    /// the window shows the request; everything slow is done before that, so that a person waits for the
+    /// slower of the two and not for both.
+    fn scan(&self, uid: u32, stop: &Stop, says: &dyn Fn(Reader), shown: &dyn Fn() -> bool) -> bool {
         if !(self.allowed)(uid) {
             return false;
         }
@@ -466,8 +513,17 @@ impl SensorCheck {
         }
         says(Reader::Starting);
         let _stopped = Stopped(says);
-        // Asked last, so that the answer is as fresh as it can be.
-        (self.opens)(uid) && Self::touches(&mut *method, stop, says)
+        // Asked after the reader, so that the answer is fresh; the TPM judges the match itself as well.
+        if !(self.opens)(uid) {
+            return false;
+        }
+        while !shown() {
+            if stop.is_cancelled() {
+                return false;
+            }
+            std::thread::sleep(CANCEL_POLL);
+        }
+        Self::touches(&mut *method, stop, says)
     }
 
     /// Scans until a finger matches, for at most [`MAX_SCANS`] touches that do not. A reader that
@@ -598,6 +654,21 @@ impl Presence for WindowPresence {
 }
 
 impl WindowPresence {
+    /// Starts the window of request `request` of `uid` once the window of the older request is gone, or after
+    /// [`STOP_LIMIT`]: systemd starts no second one before that. The turn is not held meanwhile, so that a window
+    /// that is slow to go holds up nobody else (`a_window_that_is_slow_to_go_holds_up_no_other_user`). `false` when
+    /// the start was refused. A request that has ended meanwhile starts nothing, and its wait then says so.
+    fn start_after_older(&self, uid: u32, request: u64, cancel: &Cancel) -> bool {
+        let until = Instant::now() + STOP_LIMIT;
+        while !self.unit.ended(uid) && Instant::now() < until && !cancel.is_fired() {
+            std::thread::sleep(CANCEL_POLL);
+        }
+        let turn = &self.desk.turn;
+        let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        // The older window may have read this request just before it went.
+        cancel.is_fired() || !self.desk.unread(uid, request) || self.unit.start(uid)
+    }
+
     /// Lets a request wait for its window, for the account the person picks from `accounts` when
     /// there are any, and then for one gesture. The window shows `notices` meanwhile.
     fn wait(
@@ -637,14 +708,22 @@ impl WindowPresence {
             }
             let pin = self.pin.as_ref().filter(|_| !paused);
             let put = self.desk.put(uid, rp_id, pin.is_some(), accounts, &notices);
-            let Some((request, receiver)) = put else {
+            let Some((request, receiver, older)) = put else {
                 return (Err(NoGesture::Refused), None);
             };
             seat.request = Some(request);
             // Before the window starts, so that no PIN it sends can come too early.
             let pins = pin.and_then(|pin| pin.inbox.expect_for(pin_target(uid, request)));
-            (request, receiver, pins, self.unit.start(uid))
+            // The window of an older request goes on showing that request, so it is ended.
+            let started = if older {
+                self.unit.stop(uid);
+                None
+            } else {
+                Some(self.unit.start(uid))
+            };
+            (request, receiver, pins, started)
         };
+        let started = started.unwrap_or_else(|| self.start_after_older(uid, request, cancel));
         if !started {
             return (Err(NoGesture::Refused), None);
         }
@@ -653,7 +732,7 @@ impl WindowPresence {
         let mut taking = false;
         let mut looked = Instant::now();
         loop {
-            // The reader starts at once, or as soon as the account is picked.
+            // The reader is made ready at once, or as soon as the account is picked.
             if !taking && self.desk.takes_gesture(uid, request) {
                 taking = true;
                 _scanning = self
