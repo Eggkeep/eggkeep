@@ -1419,6 +1419,47 @@ fn a_pin_from_the_window_lets_the_change_of_the_page_happen() {
 }
 
 #[test]
+fn each_wrong_pin_in_the_window_is_audited() {
+    asking(async |on| {
+        let id = open_prompt(&on.page, "ask").await;
+        let mut results = signals(&on.page, "Result").await;
+        call(&on.page, "DeleteFingerprint", &(id.as_str(), "left-thumb"))
+            .await
+            .unwrap();
+        call(&on.page, "AskForPin", &(id.as_str(),)).await.unwrap();
+        let (first, _) = on.question(None).await;
+        on.types(first, b"907351").await;
+        let (second, _) = on.question(Some(first)).await;
+        on.types(second, b"860249").await;
+        let (third, _) = on.question(Some(second)).await;
+        on.types(third, b"1234").await;
+        next_within(&mut results, 5_000).await.expect("a result");
+        let events = on.audited.0.lock().unwrap();
+        let records: Vec<_> = events.iter().map(Event::fields).collect();
+        let word = |record: &[(&str, String)], name: &str| {
+            let field = record.iter().find(|(n, _)| *n == name);
+            field.map(|(_, value)| value.clone()).unwrap_or_default()
+        };
+        let said: Vec<_> = records
+            .iter()
+            .map(|r| ["LH_EVENT", "LH_REASON", "LH_OUTCOME"].map(|name| word(r, name)))
+            .collect();
+        let wrong = ["wrong_pin", "finger_deletion", "refused"].map(String::from);
+        let done = ["finger_deletion", "", "success"].map(String::from);
+        assert_eq!(said, [wrong.clone(), wrong, done]);
+        for record in &records {
+            assert_eq!(word(record, "LH_UID"), my_uid().to_string());
+            for typed in ["907351", "860249", "1234"] {
+                // The id of a kind of record is a fixed number and may hold any digits.
+                assert!(!record
+                    .iter()
+                    .any(|(name, value)| *name != "MESSAGE_ID" && value.contains(typed)));
+            }
+        }
+    });
+}
+
+#[test]
 fn a_page_asks_and_only_the_window_gets_the_question() {
     asking(async |on| {
         let id = open_prompt(&on.page, "ask").await;

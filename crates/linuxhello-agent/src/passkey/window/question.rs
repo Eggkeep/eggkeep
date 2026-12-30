@@ -9,7 +9,8 @@
 //!
 //! A question has a number, and a number takes one PIN. After a wrong PIN the question goes on under a new
 //! number, which tells the window that the PIN was wrong
-//! (`a_wrong_pin_in_the_window_asks_again_and_counts`). Only the PIN answers: no reader is started here
+//! (`a_wrong_pin_in_the_window_asks_again_and_counts`), and the audit log is told of it
+//! (`each_wrong_pin_in_the_window_is_audited`). Only the PIN answers: no reader is started here
 //! (`no_finger_answers_a_question_for_the_pin`).
 //!
 //! A person has one question at a time, a passkey's or a page's (`one_question_at_a_time_for_a_person`).
@@ -139,6 +140,8 @@ pub struct PageSeat {
     number: u64,
     /// Whether this seat has asked for the window.
     opened: bool,
+    /// Called for each wrong PIN after which the window asks again.
+    on_wrong_pin: Box<dyn Fn() + Send>,
 }
 
 impl PageSeat {
@@ -160,7 +163,16 @@ impl PageSeat {
             target,
             number,
             opened: false,
+            on_wrong_pin: Box::new(|| {}),
         }
+    }
+
+    /// The same seat, which calls `tell` for each wrong PIN after which the window asks again. The PIN that
+    /// ends the change, because it locks the PIN, is not told: the end of the change says so.
+    #[must_use]
+    pub fn telling_of_wrong_pins(mut self, tell: impl Fn() + Send + 'static) -> Self {
+        self.on_wrong_pin = Box::new(tell);
+        self
     }
 
     /// Reads this seat's page; `None` when a newer seat has its place.
@@ -290,6 +302,7 @@ fn check_within(
                 Ok(()) => return Ok(()),
                 // Asked for counts, not open: the PIN may be faster than systemd's answer.
                 Err(end) if seat.asked() && end == failure(PromptReason::NotRecognised) => {
+                    (seat.on_wrong_pin)();
                     seat.ask_again();
                 }
                 Err(end) => return Err(end),
