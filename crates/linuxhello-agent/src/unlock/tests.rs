@@ -324,3 +324,66 @@ fn a_close_that_ends_late_does_not_undo_a_later_unlock() {
         "no close came after the opening"
     );
 }
+
+/// A logind that takes a while to say who is logged in, and how often it was asked.
+struct SlowSessions {
+    present: Vec<u32>,
+    asked: std::sync::atomic::AtomicU32,
+}
+
+impl Sessions for SlowSessions {
+    fn users_with_sessions(&self) -> Option<Vec<u32>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(800));
+        Some(self.present.clone())
+    }
+}
+
+/// Waits until `done` holds, at most five seconds.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn ending_sessions_do_not_hold_up_the_lock_of_another_user() {
+    // User 1001 ends many sessions of their own; then the screen of user 1000 locks (R-38).
+    let closer = FakeCloser::new(&[1000, 1001], Behaviour::Close);
+    let sessions = Arc::new(SlowSessions {
+        present: vec![1000],
+        asked: std::sync::atomic::AtomicU32::new(0),
+    });
+    let state = Arc::new(UnlockState::new(closer.clone(), sessions.clone()));
+    let started = Instant::now();
+    for _ in 0..50 {
+        state.hear(UnlockEvent::SessionRemoved);
+    }
+    state.hear(UnlockEvent::Locked { uid: Some(1000) });
+    wait_until("the lock is handled", || closer.asked().contains(&1000));
+    // Before the first end of a session is even through.
+    assert!(started.elapsed() < Duration::from_millis(790));
+    assert_eq!(closer.asked(), vec![1000]);
+    // What user 1001 left open is closed as well, and fifty ends are not fifty rounds.
+    wait_until("the logout is handled", || closer.asked().contains(&1001));
+    std::thread::sleep(Duration::from_millis(1800));
+    assert!(sessions.asked.load(Ordering::SeqCst) <= 2);
+}
+
+#[test]
+fn a_session_that_ends_during_a_logout_is_handled_after_it() {
+    let closer = FakeCloser::new(&[1000], Behaviour::Close);
+    let sessions = Arc::new(SlowSessions {
+        present: vec![1000],
+        asked: std::sync::atomic::AtomicU32::new(0),
+    });
+    let state = Arc::new(UnlockState::new(closer, sessions.clone()));
+    let asked = || sessions.asked.load(Ordering::SeqCst);
+    state.hear(UnlockEvent::SessionRemoved);
+    wait_until("the first end is handled", || asked() == 1);
+    // logind may have made its list already, so this end needs a round of its own.
+    state.hear(UnlockEvent::SessionRemoved);
+    wait_until("the second end is handled", || asked() == 2);
+}
