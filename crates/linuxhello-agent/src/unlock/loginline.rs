@@ -15,6 +15,11 @@
 //! pause (`a_locked_pin_is_not_asked_for`, #883), and the words are the same: a sentence of its own would tell
 //! everybody in front of the screen that somebody typed wrong PINs for an account.
 //!
+//! A security chip can take many seconds after a start until it answers, and people sign in before that. So the
+//! line does not wait for it: right after the start of the computer nobody can have typed a PIN yet. What the
+//! chip knows, that a PIN was typed or is paused, corrects the line once it answers
+//! (`the_line_does_not_wait_for_a_slow_chip`).
+//!
 //! The line goes with the first right PIN of anyone (`the_line_is_there_until_the_first_right_pin`):
 //! an account that is never used would otherwise keep it for ever. The file lies in the Agent's runtime
 //! directory, which goes when the Agent stops.
@@ -23,6 +28,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::methods::pin::PinVerifier;
 use crate::pinlock::service::PinLockService;
@@ -102,6 +108,37 @@ impl LoginLine {
         !known.typed
     }
 
+    /// Says that the PIN is needed first, or nothing, and whether to [`follow`](Self::follow) from there.
+    ///
+    /// `sensor` is whether somebody with a PIN has a finger or a face. It is asked again after `chip`, which waits
+    /// until the security chip answers, because a reader may not be there yet at the first look. `typed` is whether
+    /// one of them has typed the PIN since the start; only the chip knows it. `fresh` is whether the computer itself
+    /// has just started ([`just_started`]): only then does the line come before the chip answers, with `locked` for
+    /// what the Agent's own file says of the PIN.
+    pub fn begin(
+        &self,
+        fresh: bool,
+        sensor: impl Fn() -> bool,
+        locked: impl Fn() -> bool,
+        chip: impl Fn(),
+        typed: impl Fn() -> bool,
+    ) -> bool {
+        let early = fresh && sensor();
+        if early {
+            self.settle(Some(if locked() {
+                Says::PinPaused
+            } else {
+                Says::PinFirst
+            }));
+        }
+        chip();
+        let needed = !typed() && (early || sensor());
+        if !needed {
+            self.settle(None);
+        }
+        needed
+    }
+
     /// Keeps the line true until the first right PIN: asks `paused` whether the PIN is paused, settles the
     /// file, and does so again after each `wait`.
     pub fn follow(&self, paused: impl Fn() -> bool, wait: impl Fn()) {
@@ -136,15 +173,13 @@ impl LoginLine {
     }
 }
 
-/// Whether the login screen should say that the PIN is needed first: none of the `holders` of a PIN has
-/// typed it since the start, by `typed`, and for one of them a finger or the face would otherwise count,
-/// by `sensor`. The readers are asked last, because that takes longer.
-pub fn pin_needed_first(
-    holders: &[u32],
-    typed: impl Fn(u32) -> bool,
-    sensor: impl Fn(u32) -> bool,
-) -> bool {
-    !holders.iter().any(|uid| typed(*uid)) && holders.iter().any(|uid| sensor(*uid))
+/// How long after the start of the computer an Agent that starts belongs to that start.
+const FRESH: Duration = Duration::from_secs(60);
+
+/// Whether the computer has just started, `since_boot` ago: nobody can have typed a PIN before this Agent then. An
+/// Agent that starts later was restarted, and asks the chip first.
+pub fn just_started(since_boot: Duration) -> bool {
+    since_boot < FRESH
 }
 
 /// Whether a PIN of `uid` would be refused unread at the time `now`, in seconds since the Unix epoch: `lock`
@@ -337,27 +372,65 @@ mod tests {
 
     #[test]
     fn a_pin_typed_before_the_agent_restarted_leaves_no_line() {
-        // 1001 typed it, 1000 did not.
-        assert!(!pin_needed_first(
-            &[1000, 1001],
-            |uid| uid == 1001,
-            |_| true
-        ));
         let (_dir, path, line) = line();
         std::fs::write(&path, Says::PinFirst.file()).unwrap();
-        line.settle(None);
+        let before = || assert!(path.exists(), "nothing is decided before the chip answers");
+        assert!(!line.begin(false, || true, || false, before, || true));
+        assert!(!path.exists());
+    }
+
+    /// The chip of a real computer may need longer than a person needs to sign in.
+    #[test]
+    fn the_line_does_not_wait_for_a_slow_chip() {
+        let (_dir, path, line) = line();
+        let says = || std::fs::read_to_string(&path).ok();
+        let at_once = || assert_eq!(says().as_deref(), Some(Says::PinFirst.file()));
+        assert!(line.begin(true, || true, || false, at_once, || false));
+        // The chip knows better: the line goes.
+        assert!(!line.begin(true, || true, || false, at_once, || true));
+        assert_eq!(says(), None);
+    }
+
+    #[test]
+    fn before_the_chip_answers_a_locked_pin_is_not_asked_for_either() {
+        let (_dir, path, line) = line();
+        let at_once = || {
+            let says = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(says, Says::PinPaused.file());
+        };
+        assert!(line.begin(true, || true, || true, at_once, || false));
+    }
+
+    #[test]
+    fn a_right_pin_while_the_chip_is_awaited_leaves_no_line() {
+        let (_dir, path, line) = line();
+        line.begin(true, || true, || false, || line.pin_typed(), || false);
+        assert!(!line.settle(Some(Says::PinFirst)));
         assert!(!path.exists());
     }
 
     #[test]
+    fn a_reader_that_comes_late_is_still_seen() {
+        let (_dir, path, line) = line();
+        let there = std::cell::Cell::new(false);
+        assert!(line.begin(true, || there.get(), || false, || there.set(true), || false));
+        assert!(!path.exists(), "what follows writes it");
+    }
+
+    #[test]
+    fn only_a_start_of_the_computer_itself_is_fresh() {
+        assert!(just_started(Duration::from_secs(7)));
+        assert!(!just_started(Duration::from_secs(3600)));
+    }
+
+    #[test]
     fn without_a_finger_or_a_face_there_is_no_line() {
-        assert!(!pin_needed_first(&[1000], |_| false, |_| false));
-        assert!(!pin_needed_first(&[], |_| false, |_| true));
-        assert!(pin_needed_first(
-            &[1000, 1001],
-            |_| false,
-            |uid| uid == 1001
-        ));
+        let (_dir, path, line) = line();
+        for fresh in [true, false] {
+            let nothing = || assert!(!path.exists());
+            assert!(!line.begin(fresh, || false, || false, nothing, || false));
+            assert!(!path.exists());
+        }
     }
 
     #[test]
