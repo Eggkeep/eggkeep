@@ -16,6 +16,8 @@ use super::*;
 struct Script {
     calls: Vec<String>,
     refuse: Vec<&'static str>,
+    /// Refused from its second call on.
+    refuse_again: Option<&'static str>,
     signals: VecDeque<Option<Signal>>,
     /// The answers to `GetPromptStatus`, one per call; `None` is a failed call. Calls are counted
     /// in `asked_status`, not in `calls`.
@@ -37,7 +39,9 @@ impl Agent for Script {
             })
             .collect();
         self.calls.push(format!("{member}({})", shown.join(",")));
-        if self.refuse.contains(&member) {
+        let again = self.refuse_again == Some(member)
+            && self.calls.iter().filter(|c| c.starts_with(member)).count() > 1;
+        if again || self.refuse.contains(&member) {
             Err(Fault)
         } else {
             Ok(())
@@ -2539,6 +2543,23 @@ fn a_wrong_pin_in_the_admin_window_is_refused() {
         [Some("1111"), Some("2222")],
     );
     assert_eq!(code, Code::Unavailable);
+}
+
+/// The Agent that is gone after a wrong PIN does not turn it into the password either (P-32).
+#[test]
+fn a_wrong_pin_and_then_no_new_prompt_is_refused() {
+    let mut agent = Script {
+        signals: [active(&["pin"]), pin_ended("failed", 0)].into(),
+        refuse_again: Some("OpenPrompt"),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("1111")].into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    let opened = agent.calls.iter().filter(|c| c.starts_with("OpenPrompt"));
+    assert_eq!((code, opened.count()), (Code::Denied, 2));
 }
 
 /// While the Agent waits for the account password it refuses the window (P-100): the module steps aside, without a

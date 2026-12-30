@@ -718,7 +718,12 @@ pub fn run(
             .is_err()
         {
             conversation.info(UNAVAILABLE_LINE);
-            return Code::Unavailable;
+            // As below: a wrong PIN never leads on to the password (P-32).
+            return if wrong > 0 {
+                Code::Denied
+            } else {
+                Code::Unavailable
+            };
         }
         let locked = tell(agent, conversation, &prompt, context, &mut told);
         if locked.is_some() && matches!(answer, Some(Answer::Pin(_))) {
