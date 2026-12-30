@@ -729,3 +729,40 @@ fn a_check_and_a_change_salt_their_session_to_the_key_the_record_names() {
     );
     assert_eq!(tpm.verify(&changed, &NEW), Ok(true));
 }
+
+/// A user with an unlock window has two keys that carry the PIN, and a change sends the new value for
+/// each. Both must be out of reach of a device that answers in the TPM's place (R-25, T22).
+#[test]
+fn a_change_of_both_keys_salts_every_session_to_the_key_the_record_names() {
+    let Some(soft) = SoftTpm::start() else { return };
+    let dialogue = Dialogue::default();
+    let mut tpm = linuxhello_tpm_provider::testing::open_when_ready(&dialogue.start(&soft));
+    let agent_auth = [9; AUTH_BYTES];
+    let agent = tpm.make_agent_key(&agent_auth).unwrap();
+    let (root, unlock) = tpm.enrol_with_unlock(&OLD, &agent, &agent_auth).unwrap();
+    dialogue.clear();
+    let (root, unlock) = tpm.change_pin(&root, &unlock, &OLD, &NEW).unwrap();
+    assert_eq!(
+        dialogue.salts(),
+        Salts {
+            to_the_loaded_key: 2,
+            ..Salts::default()
+        },
+        "a change salted a session to a key the record does not name"
+    );
+    let changes: Vec<Command> = dialogue
+        .commands()
+        .into_iter()
+        .filter(|command| command.code == OBJECT_CHANGE_AUTH)
+        .collect();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    for command in changes {
+        assert_eq!(
+            command.encrypted_by,
+            Some(Salt::To(Key::UnderThePrimary)),
+            "the new value is not in a session salted to the root key: {command:?}"
+        );
+    }
+    assert_eq!(tpm.verify_bound(&root, &NEW, Some(&unlock)), Ok(true));
+    assert_eq!(tpm.open_window(&root, &unlock, &NEW), Ok(true));
+}

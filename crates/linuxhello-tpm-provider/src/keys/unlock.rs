@@ -199,6 +199,10 @@ impl Tpm {
     /// branch, stays too. Returns R's new blobs and the `Unlock` with K's new private blob; the old
     /// blobs still open with the old PIN, as with [`Tpm::change_auth`].
     ///
+    /// Both new values are sent in sessions salted to R as the record names it, so a device that
+    /// answers in the TPM's place cannot read them
+    /// (`a_change_of_both_keys_salts_every_session_to_the_key_the_record_names`, R-25).
+    ///
     /// # Errors
     ///
     /// [`TpmError::Failed`] with a wrong `old` (which counts in the TPM's lockout) or any other
@@ -217,19 +221,32 @@ impl Tpm {
         let new_root = self.change_auth_bound(root, old, new, Some(unlock))?;
         let old = auth_of(old)?;
         let new = auth_of(new)?;
-        let k = self.load_under_primary(k_public.clone(), k_private)?;
-        // K is a keyed-hash key, which cannot receive a salt, so the session is salted to the
-        // storage primary, as K's own creation was.
+        // K is a keyed-hash key, which cannot receive a salt, so the session is salted to R as the
+        // record names it, and not to the storage primary, which is whatever the TPM answered. R is
+        // unloaded before K is loaded: the session does not need it any more, and a TPM may have
+        // room for only three keys.
+        let r = self.load_root(&new_root, Some(unlock))?;
+        let session = self.encrypted_session(r);
+        let _ = self.context.flush_context(r.into());
+        let session = session?;
+        let k = match self.load_under_primary(k_public.clone(), k_private) {
+            Ok(k) => k,
+            Err(error) => {
+                self.end(session);
+                return Err(error);
+            }
+        };
         let changed = self.with_primary(|tpm, primary| {
-            let session = tpm.encrypted_session(primary)?;
-            let changed = tpm.context.tr_set_auth(k.into(), old).and_then(|()| {
-                tpm.context.execute_with_session(Some(session), |c| {
-                    c.object_change_auth(k.into(), primary.into(), new)
+            tpm.context
+                .tr_set_auth(k.into(), old)
+                .and_then(|()| {
+                    tpm.context.execute_with_session(Some(session), |c| {
+                        c.object_change_auth(k.into(), primary.into(), new)
+                    })
                 })
-            });
-            tpm.end(session);
-            changed.map_err(classify)
+                .map_err(classify)
         });
+        self.end(session);
         let _ = self.context.flush_context(k.into());
         let mut changed_unlock = unlock.clone();
         changed_unlock.key = blobs_of(&k_public, &changed?)?;
