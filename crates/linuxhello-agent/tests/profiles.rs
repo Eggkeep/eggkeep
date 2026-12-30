@@ -784,11 +784,12 @@ fn agent_profile_lets_the_agent_read_its_own_label_and_nothing_else_of_proc() {
 }
 
 #[test]
-fn both_polkit_actions_ask_for_the_persons_own_password_in_front_only() {
+fn every_polkit_action_asks_for_the_persons_own_password_in_front_only() {
     let policy = read("polkit/io.github.LinuxHello.policy");
     let actions: Vec<&str> = policy.split("<action ").skip(1).collect();
     let ids: Vec<&str> = actions.iter().filter_map(|a| a.split('"').nth(1)).collect();
-    let names = ["reset", "end-pin-lock"].map(|name| format!("io.github.LinuxHello.{name}"));
+    let names = ["reset", "end-pin-lock", "set-first-pin"]
+        .map(|name| format!("io.github.LinuxHello.{name}"));
     assert_eq!(ids, names);
     for action in actions {
         for line in [

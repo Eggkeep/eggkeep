@@ -160,7 +160,7 @@ TestCase {
 
     function test_setting_the_pin_says_to_wait_in_red_and_then_that_it_worked() {
         var setup = show({ pinResult: "running" }, "pin");
-        compare(part(setup, "pin-said").text, "Please wait: this can take up to 40 seconds.");
+        compare(part(setup, "pin-said").text, "Type your account password in the window that opens. After that, please wait: this can take up to 40 seconds.");
         compare(part(setup, "pin-said").color, setup.colours.wait);
         verify(!part(setup, "pin-set").visible);
         setup.settings.pinResult = "success"; setup.settings.pinJson = '{"set":true}';
@@ -439,7 +439,7 @@ TestCase {
         var link = window.data.filter(function (o) { return o.standIn === "link"; })[0];
         var settings = window.data.filter(function (o) { return o.standIn === "settings"; })[0];
         settings.answer = mode;
-        return { window: window, link: link, ends: ends };
+        return { window: window, link: link, settings: settings, ends: ends };
     }
 
     function test_a_first_run_opens_only_for_a_person_without_a_pin() {
@@ -477,6 +477,35 @@ TestCase {
         tryVerify(function () { return run.window.visible; });
         compare(run.ends, [], "hiding for a moment ends nothing");
         run.window.destroy();
+    }
+
+    // KDE's window for the account password opens while the desktop may still be starting. The password must not go here.
+    function test_a_window_that_the_setup_waits_for_keeps_the_keyboard() {
+        var run = open("FirstRun.qml", '{"set":false}');
+        run.link.reachable = true;
+        tryVerify(function () { return run.window.active; });
+        run.settings.pinResult = "running";
+        var password = createTemporaryObject(other, test);
+        password.visible = true;
+        password.requestActivate();
+        tryVerify(function () { return password.active; });
+        wait(400);
+        compare(run.window.comebacks, 0);
+        verify(password.active && run.window.visible);
+        run.window.destroy();
+    }
+
+    function test_nothing_is_typed_into_the_pin_fields_while_the_password_is_asked_for() {
+        var setup = show({}, "pin");
+        for (var name of ["new-pin", "again"]) {
+            var field = part(setup, name);
+            verify(!field.readOnly);
+            setup.settings.pinResult = "running";
+            field.forceActiveFocus();
+            type("secret");
+            compare(field.text, "", name);
+            setup.settings.pinResult = "";
+        }
     }
 
     function test_opened_by_hand_it_always_shows() {

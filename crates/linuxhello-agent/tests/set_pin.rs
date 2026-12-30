@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use common::{call, connect, is_error, my_uid, next_within, pid, run, signals, Daemon};
 use linuxhello_agent::audit::{Audit, AuditSink, Event};
+use linuxhello_agent::bus::polkit::Polkit;
 use linuxhello_agent::bus::{serve_with_extras, Extras, PinChange};
 use linuxhello_agent::credindex::{CredentialIndex, Record};
 use linuxhello_agent::methods::pin::enrol::{PasskeyFiles, PinEnrolment};
@@ -95,6 +96,33 @@ impl PinVerifier for Memory {
     }
 }
 
+/// A polkit whose answer the test chooses: yes, no, or a dialog that was closed. It keeps the actions it was asked.
+#[derive(Clone)]
+struct Authority {
+    says: Arc<Mutex<&'static str>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+#[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+impl Authority {
+    fn check_authorization(
+        &self,
+        _subject: (String, HashMap<String, zbus::OwnedVariant>),
+        action: String,
+        _details: HashMap<String, String>,
+        _flags: u32,
+        _cancel: String,
+    ) -> (bool, bool, HashMap<String, String>) {
+        self.asked.lock().unwrap().push(action);
+        let says = *self.says.lock().unwrap();
+        let mut details = HashMap::new();
+        if says == "closed" {
+            details.insert("polkit.dismissed".to_string(), "true".to_string());
+        }
+        (says == "yes", false, details)
+    }
+}
+
 /// An audit sink that keeps what it is given.
 #[derive(Clone, Default)]
 struct Recorder(Arc<Mutex<Vec<Event>>>);
@@ -124,6 +152,8 @@ fn send_pin(path: &Path, pin: &[u8]) -> u8 {
 struct World {
     daemon: Daemon,
     _service: zbus::Connection,
+    _polkit: zbus::Connection,
+    authority: Authority,
     socket: std::path::PathBuf,
     memory: Arc<Memory>,
     file: Arc<OneFile>,
@@ -157,6 +187,16 @@ async fn world() -> World {
     let audit = Recorder::default();
     let index = Arc::new(CredentialIndex::new(dir.path().join("users"), my_uid()));
     let locks = Arc::new(Locks::default());
+    let authority = Authority {
+        says: Arc::new(Mutex::new("yes")),
+        asked: Arc::default(),
+    };
+    let polkit = Builder::address(daemon.address.as_str())
+        .name("org.freedesktop.PolicyKit1")
+        .serve_at("/org/freedesktop/PolicyKit1/Authority", authority.clone())
+        .build()
+        .await
+        .expect("serve the fake polkit");
     let service = serve_with_extras(
         Builder::address(daemon.address.as_str()),
         Config::new(vec![]),
@@ -173,6 +213,7 @@ async fn world() -> World {
             passkey_files: Some(Arc::clone(&file) as Arc<dyn PasskeyFiles>),
             credential_index: Some(Arc::clone(&index)),
             locks: Some(Arc::clone(&locks)),
+            polkit: Some(Polkit::on_bus(daemon.address.clone())),
             ..Extras::default()
         },
     )
@@ -181,6 +222,8 @@ async fn world() -> World {
     World {
         daemon,
         _service: service,
+        _polkit: polkit,
+        authority,
         socket: socket_path,
         memory,
         file,
@@ -267,6 +310,41 @@ fn set_pin_enrols_the_user_and_set_pin_twice_is_refused() {
             is_error(&again, "io.github.LinuxHello.Error.InvalidArgument"),
             "{again:?}"
         );
+    });
+}
+
+/// P-104 (R-34): see `docs/security/properties.md`.
+#[test]
+fn a_first_pin_needs_the_account_password() {
+    run(async {
+        let world = world().await;
+        let client = connect(&world.daemon).await;
+        open(&client, &world).await;
+        let mut heard = signals(&client, "Result").await;
+        for (says, result, reason) in [
+            ("no", "failure", "not-recognised"),
+            ("closed", "cancelled", ""),
+            ("yes", "success", ""),
+        ] {
+            *world.authority.says.lock().unwrap() = says;
+            call(&client, "SetPin", &(world.id.as_str(),))
+                .await
+                .expect("set a PIN");
+            announce_and_send(&client, &world, b"123456").await;
+            let end = result_of(&mut heard).await;
+            assert_eq!((end.0.as_str(), end.1.as_str()), (result, reason), "{says}");
+            assert_eq!(world.memory.has_pin(my_uid()), says == "yes");
+        }
+        let first = "io.github.LinuxHello.set-first-pin";
+        assert_eq!(*world.authority.asked.lock().unwrap(), [first; 3]);
+        // A change needs the PIN and no password.
+        call(&client, "ChangePin", &(world.id.as_str(),))
+            .await
+            .expect("change the PIN");
+        announce_and_send(&client, &world, b"123456").await;
+        announce_and_send(&client, &world, b"567890").await;
+        assert_eq!(result_of(&mut heard).await.0, "success");
+        assert_eq!(world.authority.asked.lock().unwrap().len(), 3);
     });
 }
 

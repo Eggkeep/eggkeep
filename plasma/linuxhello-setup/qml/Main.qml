@@ -36,7 +36,7 @@ Window {
     }
 
     // At a first login the desktop is still starting, and takes the keyboard when it is ready.
-    KeepsKeyboard { id: keeper; window: window; open: window.opened; settle: window.firstRun ? 20000 : 5000 }
+    KeepsKeyboard { id: keeper; window: window; open: window.opened; yields: setup.busy; settle: window.firstRun ? 20000 : 5000 }
     property alias comebacks: keeper.comebacks // for the tests
 
     AgentLink {

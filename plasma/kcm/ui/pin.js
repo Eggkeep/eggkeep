@@ -62,10 +62,13 @@ function isSet(pinJson) {
     try { var p = JSON.parse(pinJson); return p ? !!p.set : null; } catch (e) { return null; }
 }
 
-// The words for pinResult: how the last set or change ended.
-function resultText(pinResult) {
+// The words for pinResult: how the last set or change ended. `first` is whether there was no PIN: the computer then asks
+// for the account password.
+function resultText(pinResult, first) {
     if (pinResult === "" ) return "";
-    if (pinResult === "running") return "Please wait: this can take up to 40 seconds.";
+    if (pinResult === "running") return (first ? "Type your account password in the window that opens. After that, please wait" : "Please wait") + ": this can take up to 40 seconds.";
+    if (first && pinResult.indexOf("cancelled") === 0) return "No PIN was set.";
+    if (first && pinResult.indexOf("failure: not-recognised") === 0) return "The account password was not right. No PIN was set.";
     if (pinResult === "success") return "Done. Your PIN is saved.";
     if (pinResult.indexOf("failure: not-recognised") === 0) return "The current PIN is not right. Nothing was changed.";
     if (pinResult.indexOf("failure: software-tpm") === 0) return "No PIN was set. The security chip (TPM) of this computer is only software, as in a virtual machine, and the rules here ask for a real one. An administrator can allow it.";
