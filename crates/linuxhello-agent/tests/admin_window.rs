@@ -72,6 +72,9 @@ impl SessionProbe for UntilTheyLeave {
     fn person(&self, subject: u32) -> Locality {
         self.locality(0, subject)
     }
+    fn lock_screen(&self, _pid: u32, _subject: u32) -> Locality {
+        Locality::Local
+    }
 }
 
 /// A sensor that recognises the person once a test says so.
@@ -100,6 +103,9 @@ impl SessionProbe for PersonIs {
         Locality::Local
     }
     fn person(&self, _subject: u32) -> Locality {
+        self.0
+    }
+    fn lock_screen(&self, _pid: u32, _subject: u32) -> Locality {
         self.0
     }
 }

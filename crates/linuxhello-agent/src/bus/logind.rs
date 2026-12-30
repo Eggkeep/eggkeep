@@ -14,6 +14,10 @@
 //! holds up a bus handler or another caller (finding R-20). Every answer that is not a clear "local"
 //! is a refusal of the sensors, and a missing logind is one too ([fail closed]).
 //!
+//! For the lock screen (`unlock`) the question is turned round: the person's own session at this
+//! machine must be locked and in front (amendment of 2026-12-30; review finding R-37, #929).
+//! Otherwise a shell over SSH could call itself the lock screen and start that person's camera.
+//!
 //! The same module also listens to logind for the unlock state manager (`crate::unlock`, #502):
 //! [`watch`] turns logind's signals into the events that end a user's unlock window. A session's
 //! `Lock` signal or its `LockedHint` property turning true is a lock; `SessionRemoved` is a logout;
@@ -49,12 +53,12 @@ use zbus::{MatchRule, MessageStream, OwnedFd};
 /// How long logind has to answer before the answer is "unknown": the limit of the amendment.
 pub const ASK_LIMIT: Duration = Duration::from_millis(500);
 
-/// The contexts in which the caller must be at this machine for a sensor to start. The login screen
-/// has no session of the person yet, and the lock screen is left for later (the amendment's "Not
-/// decided").
+/// The contexts in which the caller must be at this machine, at an open screen, for a sensor to start.
+/// The login screen has no session of the person yet, and the lock screen has a rule of its own,
+/// [`SessionProbe::lock_screen`].
 pub const NEEDS_LOCAL_SEAT: [&str; 2] = ["sudo", "session"];
 
-/// Whether a prompt of `context` needs the caller to be at this machine.
+/// Whether a prompt of `context` needs the caller to be at this machine, at an open screen.
 pub fn needs_local_seat(context: &str) -> bool {
     NEEDS_LOCAL_SEAT.contains(&context)
 }
@@ -68,7 +72,8 @@ pub enum Locality {
     Remote,
     /// In a session without a seat, or in no session at all.
     NoSeat,
-    /// In a session that is not the one in front.
+    /// In a session that is not the one in front, or whose screen is locked where it must be open, or
+    /// open where it must be locked.
     Inactive,
     /// logind did not say: not there, too slow, or not understood.
     Unknown,
@@ -127,6 +132,53 @@ pub fn judge_managed(uid: u32, sessions: &[SessionFacts]) -> Locality {
     }
 }
 
+/// Which question logind is asked about a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Question {
+    /// Is it at an open screen of this machine?
+    OpenScreen,
+    /// Is it the lock screen of this machine?
+    LockScreen,
+}
+
+impl Question {
+    /// The verdict for a program in a session of its own.
+    fn of_session(self, remote: bool, seat: &str, active: bool, locked: bool) -> Locality {
+        match self {
+            Self::OpenScreen => judge(remote, seat, active, locked),
+            // The same rule for a screen in the other state.
+            Self::LockScreen => judge(remote, seat, active, !locked),
+        }
+    }
+
+    /// The verdict for a program that the service manager of `uid` started.
+    fn of_managed(self, uid: u32, sessions: &[SessionFacts]) -> Locality {
+        match self {
+            Self::OpenScreen => judge_managed(uid, sessions),
+            Self::LockScreen => judge_managed_lock_screen(uid, sessions),
+        }
+    }
+}
+
+/// The verdict for a lock screen that the service manager of `uid` started, as Plasma's is: local when
+/// one session of that person has a seat, is not remote, is in front and is locked. Another session of
+/// theirs does not matter, so an open SSH session does not take the finger and the face away
+/// (`an_open_ssh_session_does_not_take_the_finger_from_the_lock_screen`).
+fn judge_managed_lock_screen(uid: u32, sessions: &[SessionFacts]) -> Locality {
+    let mut verdict = Locality::NoSeat;
+    for session in sessions {
+        if session.uid != uid || session.class != "user" || session.remote {
+            continue;
+        }
+        match judge(false, &session.seat, session.active, !session.locked) {
+            Locality::Local => return Locality::Local,
+            Locality::Inactive => verdict = Locality::Inactive,
+            _ => {}
+        }
+    }
+    verdict
+}
+
 /// Something that says where the process `pid` is, which asks for the user `subject`.
 pub trait SessionProbe: Send + Sync {
     /// The locality of the process; [`Locality::Unknown`] when it cannot be told.
@@ -135,6 +187,11 @@ pub trait SessionProbe: Send + Sync {
     /// Whether the person `subject` is at this machine, whatever program asks: the verdict of [`judge_managed`] on
     /// that person's sessions; [`Locality::Unknown`] when it cannot be told.
     fn person(&self, subject: u32) -> Locality;
+
+    /// Whether the process `pid` may be the lock screen of `subject`: [`Locality::Local`] when it is in a session
+    /// with a seat that is not remote, in front and locked, or in no session while `subject`, whose process it is,
+    /// has such a session; [`Locality::Unknown`] when it cannot be told (ADR-0023, amendment of 2026-12-30).
+    fn lock_screen(&self, pid: u32, subject: u32) -> Locality;
 
     /// The locality for polkit's administrator window, which the program `asker` shows. The person must be at this
     /// machine, and so must that program. polkit's helper is root, in no session, and works for whoever asked: anybody
@@ -193,7 +250,13 @@ impl LogindProbe {
 
 impl SessionProbe for LogindProbe {
     fn locality(&self, pid: u32, subject: u32) -> Locality {
-        self.within_the_limit(ask(self.address.clone(), pid, subject))
+        let question = Question::OpenScreen;
+        self.within_the_limit(ask(self.address.clone(), pid, subject, question))
+    }
+
+    fn lock_screen(&self, pid: u32, subject: u32) -> Locality {
+        let question = Question::LockScreen;
+        self.within_the_limit(ask(self.address.clone(), pid, subject, question))
     }
 
     fn person(&self, subject: u32) -> Locality {
@@ -206,7 +269,7 @@ const LOGIND: &str = "org.freedesktop.login1";
 
 /// Asks logind for the session of `pid` and its facts; for a process in no session of its own, asks
 /// [`ask_managed`].
-async fn ask(address: Option<String>, pid: u32, subject: u32) -> Locality {
+async fn ask(address: Option<String>, pid: u32, subject: u32, question: Question) -> Locality {
     let Ok(connection) = connect(address.as_deref()).await else {
         return Locality::Unknown;
     };
@@ -227,7 +290,7 @@ async fn ask(address: Option<String>, pid: u32, subject: u32) -> Locality {
         Err(zbus::Error::MethodError(name, _, _))
             if name.as_str() == "org.freedesktop.login1.NoSessionForPID" =>
         {
-            return ask_managed(&connection, pid, subject).await
+            return ask_managed(&connection, pid, subject, question).await
         }
         Err(_) => return Locality::Unknown,
     };
@@ -248,18 +311,23 @@ async fn ask(address: Option<String>, pid: u32, subject: u32) -> Locality {
     };
     // From systemd 256 the user's service manager may have a session of its own.
     if class_of(&properties).is_some_and(|class| class.starts_with("manager")) {
-        return ask_managed(&connection, pid, subject).await;
+        return ask_managed(&connection, pid, subject, question).await;
     }
     match facts_of(&properties) {
-        Some((remote, seat, active, locked)) => judge(remote, &seat, active, locked),
+        Some((remote, seat, active, locked)) => question.of_session(remote, &seat, active, locked),
         None => Locality::Unknown,
     }
 }
 
-/// Where a process without a session of its own is: [`judge_managed`] when logind says that it belongs
+/// Where a process without a session of its own is: the verdict of `question` when logind says that it belongs
 /// to `subject`, and no seat when it belongs to nobody or to another user, whose session says nothing
 /// about the person who is asked for (`a_program_of_another_users_service_manager_gets_no_sensor`).
-async fn ask_managed(connection: &Connection, pid: u32, subject: u32) -> Locality {
+async fn ask_managed(
+    connection: &Connection,
+    pid: u32,
+    subject: u32,
+    question: Question,
+) -> Locality {
     let reply = connection
         .call_method(
             Some(LOGIND),
@@ -285,7 +353,7 @@ async fn ask_managed(connection: &Connection, pid: u32, subject: u32) -> Localit
         return Locality::NoSeat;
     }
     match sessions_on(connection).await {
-        Some(sessions) => judge_managed(subject, &sessions),
+        Some(sessions) => question.of_managed(subject, &sessions),
         None => Locality::Unknown,
     }
 }
@@ -692,6 +760,9 @@ mod tests {
         }
         fn person(&self, _subject: u32) -> Locality {
             self.person
+        }
+        fn lock_screen(&self, _pid: u32, _subject: u32) -> Locality {
+            unreachable!("the administrator window is not the lock screen")
         }
     }
 

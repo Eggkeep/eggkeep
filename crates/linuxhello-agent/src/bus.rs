@@ -1740,6 +1740,11 @@ impl AgentService {
             .then(|| self.session_probe.clone())
             .flatten()
             .map(|probe| (probe, self.api().audit_handle()));
+        // The lock screen's own rule. Its PIN part starts no sensor, so there is nothing to ask for it.
+        let lock_screen_check = (context == "unlock" && start.part != SignInPart::Pin)
+            .then(|| self.session_probe.clone())
+            .flatten()
+            .map(|probe| (probe, self.api().audit_handle()));
         let watch = needs_local_seat(context)
             .then(|| self.api().locks_handle())
             .map(|locks| locks.watch(start.subject, start.stop.clone()));
@@ -1766,6 +1771,15 @@ impl AgentService {
                     // administrator window is for somebody at this machine, and has the password for everybody else.
                     methods
                         .retain(|method| !start.admin_window && method.kind() == AuthMethod::Pin);
+                }
+            }
+            if let Some((probe, audit)) = &lock_screen_check {
+                let place = asker.map_or(Locality::Unknown, |pid| {
+                    probe.lock_screen(pid, start.subject)
+                });
+                if let Some(why) = place.refusal() {
+                    audit.record(Event::sensors_refused(start.subject, why));
+                    methods.retain(|method| method.kind() == AuthMethod::Pin);
                 }
             }
             let mut reporter = ChannelReporter {
