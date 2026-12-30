@@ -1,8 +1,7 @@
-// The page Overview (#786): how things stand, a locked PIN, what else needs attention, and for each way to sign in whether
-// it works and where it may be used. The other pages are listed beside it, so it has no links: a link would start a
-// program, which ADR-0026 forbids.
+// The page Overview (#786): the worst of how things stand, a locked PIN, what else needs attention, and a line for each way
+// to sign in and for the passkeys. Each line, and a button where something is to be done, leads to the page for it: the
+// Agent Link asks the running System Settings to show that page, and nothing here starts a program (ADR-0026).
 import QtQuick
-import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "status.js" as Status
@@ -10,26 +9,43 @@ import "methods.js" as Methods
 
 Page {
     id: page
+    readonly property var rows: Status.rows(settings.statusJson, [])
     // A locked PIN has a box of its own, which says it large.
-    state: facts.locked ? null : Status.overallState(facts, Status.rows(settings.statusJson, ""))
+    state: facts.locked ? null : Status.overallState(facts, rows)
+    statePicture: state !== null && state.code !== "" ? "pin" : ""
 
     LockBanner { Layout.fillWidth: true; statusJson: page.settings.statusJson }
-    StatusSection { Layout.fillWidth: true; statusJson: page.settings.statusJson; without: "pin-locked"; onSeen: page.settings.wrongPinsSeen() }
-    Repeater {
-        model: [{ kind: "pin", name: "PIN", now: Status.pinState(page.facts) }, { kind: "fingerprint", name: "Fingerprint", now: Status.fingerState(page.facts) },
-                { kind: "face", name: "Face", now: Status.faceState(page.facts) }].filter(function (way) { return way.now !== null; })
-        delegate: StateBox {
-            id: way
-            required property var modelData
-            readonly property string where: modelData.now.mood === "good" ? Methods.worksFor(page.settings.policyJson, modelData.kind) : ""
-            objectName: "way-" + modelData.kind
-            plain: true
-            picture: modelData.kind
-            mood: modelData.now.mood
-            level: 3
-            headline: modelData.name
-            detail: modelData.now.headline + "." + (modelData.now.detail && !page.facts.locked ? " " + modelData.now.detail : "")
-            QQC2.Label { objectName: "where-" + way.modelData.kind; Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""; text: way.where; opacity: 0.75 }
+    StatusSection {
+        Layout.fillWidth: true
+        statusJson: page.settings.statusJson
+        without: ["pin-locked", page.state !== null ? page.state.code : ""]
+        onSeen: page.settings.wrongPinsSeen()
+        onChange: page.go("kcm_linuxhello_pin")
+    }
+    Frame {
+        objectName: "ways"
+        visible: page.facts.hasPin !== null
+        Repeater {
+            model: [{ kind: "pin", name: "PIN", now: Status.pinState(page.facts) }, { kind: "fingerprint", name: "Fingerprint", now: Status.fingerState(page.facts) },
+                    { kind: "face", name: "Face", now: Status.faceState(page.facts) }, { kind: "passkey", name: "Passkeys", now: Status.passkeyState(page.facts) }].filter(function (way) { return way.now !== null; })
+            delegate: ColumnLayout {
+                id: way
+                required property var modelData
+                required property int index
+                Layout.fillWidth: true
+                spacing: 0
+                Kirigami.Separator { visible: way.index > 0; Layout.fillWidth: true }
+                WayRow {
+                    objectName: "way-" + way.modelData.kind
+                    kind: way.modelData.kind
+                    name: way.modelData.name
+                    mood: way.modelData.now.mood
+                    // The box above says the rest about the PIN.
+                    detail: way.modelData.now.headline + "."
+                    where: way.modelData.now.mood === "good" && kind !== "passkey" ? Methods.worksFor(page.settings.policyJson, kind) : ""
+                    onClicked: page.go(kind === "passkey" ? "kcm_linuxhello_passkeys" : "kcm_linuxhello_" + kind)
+                }
+            }
         }
     }
 }

@@ -4,6 +4,9 @@
 <file alias="Page.qml">ui/Page.qml</file>
 <file alias="WhenBack.qml">ui/WhenBack.qml</file>
 <file alias="StateBox.qml">ui/StateBox.qml</file>
+<file alias="WayRow.qml">ui/WayRow.qml</file>
+<file alias="Frame.qml">ui/Frame.qml</file>
+<file alias="moods.js">ui/moods.js</file>
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
 <file alias="LockBanner.qml">ui/LockBanner.qml</file>
 <file alias="LockSection.qml">ui/LockSection.qml</file>

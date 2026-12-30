@@ -10,6 +10,13 @@ function exists(fileJson) {
     try { var f = JSON.parse(fileJson); return f ? !!f.exists : null; } catch (e) { return null; }
 }
 
+// Whether the page speaks of the file at all: there is one, or a rule sends a website to it. Without such a rule the file
+// would stay empty, and nobody needs to choose a password for it.
+function inUse(fileJson, policyJson) {
+    if (exists(fileJson) === true) return true;
+    try { return /^(user\.)?rp_class\.[^\n]*\.provider = "keepassxc"\s*$/m.test(JSON.parse(policyJson).toml); } catch (e) { return false; }
+}
+
 // How many bytes the text takes as UTF-8, which is how it reaches the Agent: each %XX of the encoded
 // form is one byte. Qt's Array.from splits an emoji in two, so characters are not counted here.
 function bytes(text) {
@@ -33,7 +40,7 @@ function introduction(fileJson) {
 }
 // Which websites use it. There is no switch for this on the page.
 function websites() {
-    return "It stays empty until a website is set to use it. That is a setting of the administrator for now; this page has no switch for it.";
+    return "Only the websites that a rule sends there use it. The administrator of this computer sets such a rule; this page has no switch for it.";
 }
 // What the password is for: a new database, or one that is there.
 function passwordWords(fileJson) {

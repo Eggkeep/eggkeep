@@ -67,6 +67,7 @@ pub mod qobject {
         #[qproperty(QString, passkeys_json)]
         #[qproperty(QString, passkeys_result)]
         #[qproperty(QString, answer_address)]
+        #[qproperty(QString, page_not_opened)]
         type AgentSettings = super::AgentSettingsRust;
 
         #[qinvokable]
@@ -131,6 +132,9 @@ pub mod qobject {
 
         #[qinvokable]
         fn open_answer(self: Pin<&mut AgentSettings>, name: &QString);
+
+        #[qinvokable]
+        fn open_page(self: Pin<&mut AgentSettings>, name: &QString);
     }
 
     impl cxx_qt::Threading for AgentSettings {}

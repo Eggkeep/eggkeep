@@ -19,17 +19,16 @@ function websites(websitesJson) {
 function introduction(websitesJson) {
     var list = websites(websitesJson);
     if (list === null) return "Linux Hello cannot say which websites have a passkey here.";
-    if (list.length === 0) return "No website has a passkey on this computer. " + unlisted;
+    if (list.length === 0) return unlisted;
     return "";
 }
 
-// What the frame says while the passkeys are hidden: the PIN opens it, and what is inside.
-function lockedTitle() {
-    return "Type your PIN to see your passkeys";
+// What stands above the websites: whether the accounts show, and what shows or hides them.
+function accountsTitle(shown) {
+    return shown ? "Your accounts are shown" : "Your accounts are hidden";
 }
-function lockedWords(list) {
-    return "The accounts are hidden, so that nobody else at this computer reads them. You have passkeys for "
-        + (list.length === 1 ? "this website:" : "these " + list.length + " websites:");
+function accountsWords(shown) {
+    return shown ? "They are hidden again after five minutes, and when the screen locks." : "Your PIN shows them, so that nobody beside you reads them.";
 }
 
 // The passkeys by website, those of one website together; the first of each carries the website's name.
@@ -80,7 +79,7 @@ function resultText(result) {
     if (result === "opening") return PinWindow.askingText();
     if (result === "deleting") return "Deleting…";
     if (result === "deleted") return "The passkey is deleted.";
-    if (result === "closed") return "Your passkeys are hidden again. Press Show my passkeys to see them.";
+    if (result === "closed") return "Your passkeys are hidden again. Press Show accounts to see them.";
     if (result.indexOf("cancelled") === 0) return "Your passkeys stay hidden.";
     if (result === "NoAnswer" || result === "LimitReached" || result.indexOf("locked") === 0 || result.indexOf("failure") === 0) return PinWindow.endedText(result);
     if (result === "Damaged") return "The list of passkeys on this computer is damaged. Starting over, under PIN, deletes it.";
