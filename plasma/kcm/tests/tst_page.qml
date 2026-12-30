@@ -51,15 +51,55 @@ TestCase {
     }
 
     function test_wrong_pins_stay_on_the_overview_until_the_person_has_seen_them() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["wrong-pins: 8,1766700000,1766703600","info",""],["pin-expired","warning",""]]' });
+        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["wrong-pins: 8,1766700000,1766703600","info",""],["tpm-dictionary-limit-low","warning",""]]' });
         var found = messages(page);
         compare(found.length, 2);
         compare(found[0].actions.length, 0, "only wrong PINs can be seen away");
         compare(found[1].type, Kirigami.MessageType.Information, "it was told already");
+        compare(found[1].actions.map(function (a) { return a.text; }), ["Choose a new PIN", "It was me"]);
         found[1].actions[0].trigger();
-        compare(page.settings.calls, ["wrongPinsSeen"]);
+        found[1].actions[1].trigger();
+        compare(page.settings.calls, ["openPage kcm_linuxhello_pin", "wrongPinsSeen"]);
         page.settings.statusJson = "[]";
         compare(messages(page).length, 0);
+    }
+
+    function test_an_expired_pin_is_what_the_overview_says_first_with_the_way_out() {
+        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', statusJson: '[["pin-expired","warning",""],["wrong-pins: 8,1766700000,1766703600","warning",""]]' });
+        var state = findChild(page, "state");
+        compare([state.mood, state.headline, state.picture], ["todo", "Your PIN has expired", "pin"]);
+        compare(messages(page).length, 1, "the box says it, and no line says it again");
+        findChild(state, "act").clicked();
+        compare(page.settings.calls, ["openPage kcm_linuxhello_pin"]);
+    }
+
+    function test_every_line_of_the_overview_opens_its_page() {
+        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null", websitesJson: '["bank.example"]' });
+        for (var way of [["pin", "pin"], ["fingerprint", "fingerprint"], ["face", "face"], ["passkey", "passkeys"]]) {
+            page.settings.calls = [];
+            findChild(page, "way-" + way[0]).clicked();
+            compare(page.settings.calls, ["openPage kcm_linuxhello_" + way[1]]);
+        }
+        verify(!findChild(page, "not-opened").visible);
+        page.settings.pageNotOpened = "kcm_linuxhello_face";
+        verify(findChild(page, "not-opened").visible && findChild(page, "not-opened").text.indexOf("Choose Face in") > 0);
+    }
+
+    function test_the_table_has_no_switch_that_changes_nothing_and_names_all_that_sudo_rules() {
+        var page = open("kcm_linuxhello_methods", { fingersJson: "null", faceJson: '{"has":true}', policyJson: JSON.stringify({ toml: 'context.sudo.methods = ["pin"]\ncontext.session.methods = ["pin", "face"]\ncontext.login.methods = ["pin"]', managed: [] }) });
+        compare(findChild(page, "place-sudo").text, "Administrator tasks");
+        verify(/sudo.*KDE's password window/.test(findChild(page, "also-sudo").text));
+        verify(!findChild(page, "also-login").visible);
+        for (var cell of [["sudo-face", "admin"], ["session-face", "never"], ["login-face", "switch"], ["sudo-pin", "switch"]]) {
+            var place = findChild(page, "cell-" + cell[0]);
+            compare(place.shows, cell[1], cell[0]);
+            compare(switches(place), cell[1] === "switch" ? 1 : 0, cell[0]);
+        }
+    }
+    function switches(item) {
+        var found = item.allowed !== undefined && item.visible ? 1 : 0;
+        for (var i = 0; item.children && i < item.children.length; i++) found += switches(item.children[i]);
+        return found;
     }
     function messages(item) {
         var found = item.actions !== undefined && item.type !== undefined && item.text && item.visible ? [item] : [];
@@ -91,14 +131,8 @@ TestCase {
         compare(findChild(page, "state").headline, "Linux Hello is working");
         compare(findChild(page, "way-pin").detail, "Your PIN is set and working.");
         compare(findChild(page, "way-fingerprint").mood, "good");
-        compare(findChild(page, "way-face").mood, "bad");
+        compare(findChild(page, "way-face").mood, "none", "a computer without a camera has no fault");
         verify(findChild(page, "way-face").detail.indexOf("cannot be used") > 0);
-        // One coloured box, at the top; below it only the pictures and the signs have a colour.
-        verify(!findChild(page, "state").plain);
-        for (var way of ["way-pin", "way-fingerprint", "way-face"]) {
-            compare(findChild(page, way).color.a, 0, way);
-            compare(findChild(page, way).border.width, 0, way);
-        }
         verify(!Qt.colorEqual(findChild(page, "way-pin").strong, findChild(page, "way-face").strong));
         page.settings.fingersJson = "[]";
         compare(findChild(page, "way-fingerprint").mood, "todo");
@@ -113,7 +147,9 @@ TestCase {
         compare(findChild(page, "state").headline, "Passkeys need a PIN first");
         verify(!findChild(page, "on-this-computer").visible && !findChild(page, "to-copy").visible);
         page.settings.pinJson = '{"set":true}';
-        verify(findChild(page, "on-this-computer").visible && findChild(page, "to-copy").visible);
+        verify(findChild(page, "on-this-computer").visible && !findChild(page, "to-copy").visible, "no website uses the file");
+        page.settings.passkeyFileJson = '{"exists":true}';
+        verify(findChild(page, "to-copy").visible);
     }
 
     function test_a_locked_pin_can_be_unlocked_on_its_page() {
@@ -161,8 +197,8 @@ TestCase {
 
     function test_the_overview_says_where_each_method_may_be_used() {
         var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', policyJson: policy });
-        compare(findChild(page, "where-pin").text, "Allowed for: logging in, unlocking the screen, sudo, passkeys in apps.");
-        verify(findChild(page, "where-fingerprint").visible);
+        compare(findChild(page, "way-pin").where, "Allowed for: logging in, unlocking the screen, administrator tasks, passkeys in apps.");
+        verify(findChild(page, "way-fingerprint").where !== "");
     }
 
     function test_a_recording_says_when_no_touch_gets_through_and_can_be_cancelled() {

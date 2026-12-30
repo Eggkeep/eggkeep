@@ -43,12 +43,21 @@ function offered(fingersJson, faceJson) {
     });
 }
 
-// What the face is worth for a passkey (P-77), said only where the table shows the face as on for
-// passkeys; otherwise empty.
+// What the table shows for `method` in a row: "switch", or why there is none. A switch that is moved and changes nothing
+// looks like a fault, so there is one only where the person's own choice counts. "never": a passkey takes no face, whatever
+// the policy says (P-77). "admin": the face for administrator tasks is off, and only an administrator's file turns it on;
+// a person's own layer cannot (ADR-0018).
+function cell(row, method) {
+    if (method !== "face") return "switch";
+    if (row.context === "session") return "never";
+    return row.context === "sudo" && !row.methods.face ? "admin" : "switch";
+}
+
+// What the face is worth for a passkey (P-77), said where the table has the face at all; otherwise empty.
 function passkeyNote(policyJson, offeredMethods) {
     var session = table(policyJson).filter(function (r) { return r.context === "session"; })[0];
-    if (!session || !session.methods.face || offeredMethods.indexOf("face") < 0) return "";
-    return "A passkey never accepts your face: it asks for your PIN or a finger, also when the face is on here.";
+    if (!session || offeredMethods.indexOf("face") < 0) return "";
+    return "A passkey never accepts your face: it asks for your PIN or a finger.";
 }
 
 // The person's layer `text` with the methods of `context` set to `list`, every other line kept.
@@ -108,14 +117,14 @@ function changedLayer(userPolicy, policyJson, changes) {
     return text;
 }
 
-// A change in words: "the fingerprint for sudo".
+// A change in words: "the fingerprint for administrator tasks".
 function words(change) {
     var method = { pin: "the PIN", fingerprint: "the fingerprint", face: "the face" }[change.method] || change.method;
-    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" }[change.context] || change.context;
+    var where = { login: "logging in", unlock: "unlocking the screen", sudo: "administrator tasks", session: "passkeys in apps" }[change.context] || change.context;
     return method + " for " + where;
 }
 
-// What waits, for the line above Apply: "Not applied yet: turn off the fingerprint for sudo."
+// What waits, for the line above Apply: "Not applied yet: turn off the fingerprint for administrator tasks."
 function waitingText(changes) {
     if (changes.length === 0) return "";
     return "Not applied yet: " + changes.map(function (c) { return "turn " + (c.on ? "on " : "off ") + words(c); }).join("; ") + ".";
@@ -154,7 +163,7 @@ function faceForSudoSteps() {
 // Where `method` may be used, for the overview: "Allowed for: logging in, unlocking the screen, sudo." from policyJson; empty
 // when the policy is not known. A passkey never accepts the face, whatever the policy says (ADR-0020).
 function worksFor(policyJson, method) {
-    var names = { login: "logging in", unlock: "unlocking the screen", sudo: "sudo", session: "passkeys in apps" };
+    var names = { login: "logging in", unlock: "unlocking the screen", sudo: "administrator tasks", session: "passkeys in apps" };
     var rows = table(policyJson);
     if (rows.length === 0) return "";
     var places = rows.filter(function (row) { return row.methods[method] && !(method === "face" && row.context === "session"); })

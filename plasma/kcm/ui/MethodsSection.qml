@@ -13,7 +13,9 @@ import "feedback.js" as Kinds
 ColumnLayout {
     id: section
     required property var settings
-    readonly property var names: ({ login: "Logging in", unlock: "Unlocking the screen", sudo: "sudo", session: "Passkeys in apps" })
+    readonly property var names: ({ login: "Logging in", unlock: "Unlocking the screen", sudo: "Administrator tasks", session: "Passkeys in apps" })
+    // The rules of sudo hold for KDE's window too (P-100); where that window does not take a PIN, they change nothing there.
+    readonly property var also: ({ sudo: "sudo, and KDE's password window where it takes your PIN" })
     readonly property var titles: ({ pin: "PIN", fingerprint: "Fingerprint", face: "Face" })
     readonly property var offered: Methods.offered(settings.fingersJson, settings.faceJson)
     readonly property int labelWidth: Kirigami.Units.gridUnit * 10
@@ -51,20 +53,53 @@ ColumnLayout {
         delegate: RowLayout {
             id: line
             required property var modelData
-            QQC2.Label { text: section.names[line.modelData.context] || line.modelData.context; Layout.preferredWidth: section.labelWidth }
+            ColumnLayout {
+                Layout.preferredWidth: section.labelWidth
+                Layout.maximumWidth: section.labelWidth
+                spacing: 0
+                QQC2.Label { objectName: "place-" + line.modelData.context; Layout.fillWidth: true; text: section.names[line.modelData.context] || line.modelData.context }
+                QQC2.Label {
+                    objectName: "also-" + line.modelData.context
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.75
+                    visible: text !== ""
+                    text: section.also[line.modelData.context] || ""
+                }
+            }
             Repeater {
                 model: section.offered
-                delegate: PolicySwitch {
+                delegate: RowLayout {
+                    id: place
                     required property string modelData
+                    readonly property string shows: Methods.cell(line.modelData, modelData)
+                    objectName: "cell-" + line.modelData.context + "-" + modelData
                     Layout.preferredWidth: section.cellWidth
-                    allowed: line.modelData.methods[modelData]
-                    readonly property var change: Methods.changeOf(section.changes, line.modelData.context, modelData)
-                    waiting: change !== null
-                    chosen: change !== null && change.on
-                    enabled: !line.modelData.managed && !section.locked
-                    onChanged: on => {
-                        section.notInForce = "";
-                        section.changes = Methods.withChange(section.changes, section.settings.policyJson, line.modelData.context, modelData, on);
+                    PolicySwitch {
+                        visible: place.shows === "switch"
+                        allowed: line.modelData.methods[place.modelData]
+                        readonly property var change: Methods.changeOf(section.changes, line.modelData.context, place.modelData)
+                        waiting: change !== null
+                        chosen: change !== null && change.on
+                        enabled: !line.modelData.managed && !section.locked
+                        onChanged: on => {
+                            section.notInForce = "";
+                            section.changes = Methods.withChange(section.changes, section.settings.policyJson, line.modelData.context, place.modelData, on);
+                        }
+                    }
+                    // In place of a switch that could change nothing; the text below the table says why.
+                    QQC2.Label { visible: place.shows === "never"; text: "never"; opacity: 0.75 }
+                    Kirigami.Icon {
+                        visible: place.shows === "admin"
+                        source: "object-locked"
+                        implicitWidth: Kirigami.Units.iconSizes.small
+                        implicitHeight: implicitWidth
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: "Off. Only an administrator can turn this on."
+                        QQC2.ToolTip.visible: over.hovered
+                        QQC2.ToolTip.text: Accessible.name
+                        HoverHandler { id: over }
                     }
                 }
             }

@@ -15,14 +15,14 @@ TestCase {
             verify(rows[0].text.indexOf("no words for") < 0, code + " has words of its own");
             verify(rows[0].text.indexOf("linuxhello-ctl") < 0, code + " does not send the person to a command");
         });
-        compare(Status.rows('[["pin-expires-soon:5","warning",""]]')[0].text, "Your PIN expires in 5 days. Change it on the page PIN.");
+        compare(Status.rows('[["pin-expires-soon:5","warning",""]]')[0].text, "Your PIN expires in 5 days.");
         compare(Status.rows('[["context-unsatisfiable:sudo","severe",""]]')[0].text.indexOf("sudo") > 0, true);
     }
 
     // On the bus a space follows the colon (ADR-0024).
     function test_the_number_of_a_code_is_read_as_the_bus_writes_it() {
-        compare(Status.rows('[["pin-expires-soon: 1","warning",""]]')[0].text, "Your PIN expires tomorrow. Change it on the page PIN.");
-        compare(Status.rows('[["pin-expires-soon: 5","warning",""]]')[0].text, "Your PIN expires in 5 days. Change it on the page PIN.");
+        compare(Status.rows('[["pin-expires-soon: 1","warning",""]]')[0].text, "Your PIN expires tomorrow.");
+        compare(Status.rows('[["pin-expires-soon: 5","warning",""]]')[0].text, "Your PIN expires in 5 days.");
         verify(Status.rows('[["pin-paused: 120","warning",""]]')[0].text.indexOf("in at most 120 minutes") > 0);
         verify(Status.rows('[["pin-paused: 1","warning",""]]')[0].text.indexOf("in at most 1 minute.") > 0);
         verify(Status.rows('[["pin-pause-near: 3","warning",""]]')[0].text.indexOf("After 3 more") > 0);
@@ -84,12 +84,38 @@ TestCase {
         for (var good of [Status.pinState(facts({})), Status.fingerState(facts({})), Status.faceState(facts({})), Status.passkeyState(facts({})), Status.overallState(facts({}), [])])
             compare(good.mood, "good", good.headline);
         for (var todo of [Status.pinState(facts({ hasPin: false })), Status.fingerState(facts({ fingers: [] })), Status.faceState(facts({ hasFace: false })),
-                          Status.passkeyState(facts({ websites: [] })), Status.passkeyState(facts({ hasPin: false })), Status.overallState(facts({ hasPin: false }), [])])
+                          Status.passkeyState(facts({ hasPin: false })), Status.overallState(facts({ hasPin: false }), [])])
             compare(todo.mood, "todo", todo.headline);
-        for (var bad of [Status.pinState(facts({ locked: "Your PIN is locked for 3 minutes." })), Status.pinState(facts({ codes: ["pin-expired"] })),
-                         Status.pinState(facts({ codes: ["tpm-cleared"] })), Status.fingerState(facts({ noReader: true })), Status.fingerState(facts({ codes: ["policy-pin-only"] })),
-                         Status.faceState(facts({ noCamera: true })), Status.overallState(facts({}), [{ severity: "severe", text: "" }])])
+        for (var bad of [Status.pinState(facts({ locked: "Your PIN is locked for 3 minutes." })), 
+                         Status.pinState(facts({ codes: ["tpm-cleared"] })), Status.fingerState(facts({ codes: ["policy-pin-only"] })), Status.faceState(facts({ codes: ["policy-pin-only"] })),
+                         Status.overallState(facts({}), [{ severity: "severe", text: "" }])])
             compare(bad.mood, "bad", bad.headline);
+        // What the computer does not have, or the person does not use, is no fault.
+        for (var none of [Status.fingerState(facts({ noReader: true })), Status.faceState(facts({ noCamera: true })), Status.passkeyState(facts({ websites: [] }))])
+            compare(none.mood, "none", none.headline);
+    }
+
+    function overall(status, changes) { return Status.overallState(facts(Object.assign({ codes: Status.codes(status) }, changes)), Status.rows(status)); }
+
+    function test_the_overview_never_says_working_over_something_that_is_not() {
+        var expired = overall('[["pin-expired","warning",""],["wrong-pins: 8,1766700000,1766703600","warning",""]]');
+        compare([expired.mood, expired.headline, expired.action, expired.page], ["todo", "Your PIN has expired", "Choose a new PIN", "kcm_linuxhello_pin"]);
+        verify(expired.detail.indexOf("It still works") === 0, "expiry warns and refuses nothing");
+        compare(overall('[["pin-expired","warning",""],["policy-pin-only","warning",""]]').mood, "bad", "the worst comes first");
+        compare(overall('[["pin-paused: 120","warning",""]]').headline, "Your PIN is paused");
+        compare(overall('[["policy-pin-only","warning",""]]').mood, "bad");
+        var soon = overall('[["pin-expires-soon: 3","warning",""]]');
+        compare(soon.mood, "todo");
+        verify(soon.headline.indexOf("needs you") > 0);
+        // What the person was told already, and what this computer does not have, changes nothing.
+        compare(overall('[["wrong-pins: 8,1766700000,1766703600","info",""]]').mood, "good");
+        compare(overall("[]", { noReader: true, noCamera: true, websites: [] }).mood, "good");
+    }
+
+    function test_the_box_and_the_rows_do_not_say_the_same_twice() {
+        var status = '[["pin-paused: 120","warning",""],["pin-pause-near: 3","warning",""]]';
+        compare(Status.rows(status, ["pin-paused"]).length, 1);
+        compare(Status.rows(status, ["pin-locked", ""]).length, 2);
     }
 
     function test_nothing_is_claimed_before_it_is_known() {

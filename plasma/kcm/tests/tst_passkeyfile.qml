@@ -53,7 +53,15 @@ TestCase {
         [none, there].forEach(function (file) {
             verify(PasskeyFile.introduction(file).indexOf("encrypted KeePassXC database") > 0);
         });
-        verify(PasskeyFile.websites().indexOf("stays empty") > 0, "an empty database is no fault");
+        verify(PasskeyFile.websites().indexOf("administrator") > 0, "it says who decides");
+    }
+
+    function test_the_page_speaks_of_the_file_only_when_it_is_used() {
+        var policy = function (line) { return JSON.stringify({ toml: "pin.min_length = 6\n" + line + "\n", managed: [] }); };
+        verify(PasskeyFile.inUse(there, policy("")), "it is there");
+        for (var used of ['rp_class.work.provider = "keepassxc"', 'user.rp_class.mine.provider = "keepassxc"']) verify(PasskeyFile.inUse(none, policy(used)), used);
+        for (var unused of ["", 'rp_class.work.provider = "tpm"', 'rp_class.work.provider = "any"', 'rp_class.work.match = ["provider = keepassxc"]']) verify(!PasskeyFile.inUse(none, policy(unused)), unused);
+        for (var unknown of ["", "null", "not json"]) verify(!PasskeyFile.inUse("null", unknown));
     }
 
     function test_a_database_that_is_there_says_where_it_is_and_what_to_do_with_it() {
