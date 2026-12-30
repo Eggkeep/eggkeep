@@ -168,6 +168,9 @@ profile linuxhello-agent /usr/libexec/linuxhello/linuxhello-agent flags=(attach_
   /run/linuxhello/ rw,
   /run/linuxhello/pin.sock rw,
 
+  # The login screen's line (ADR-0016, amendment of 2026-12-28): one fixed setting, readable by everyone.
+  /run/linuxhello/login.conf w,
+
   # The TPM provider's socket (ADR-0021): the Agent reaches the TPM through it and opens no TPM
   # library. The unix stream rule above covers connecting.
   /run/linuxhello-tpm/tpm.sock rw,

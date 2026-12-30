@@ -23,6 +23,7 @@
 //!
 //! C4 component: `unlockState` ([workspace.dsl](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl))
 
+pub mod loginline;
 pub mod open;
 
 use std::sync::mpsc;
