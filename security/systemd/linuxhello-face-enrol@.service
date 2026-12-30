@@ -11,7 +11,7 @@
 # (AGENTS.md invariant 3), and the helper checks it again.
 [Unit]
 Description=Linux Hello face recording
-Documentation=https://github.com/LinuxHello/linux-hello
+Documentation=https://github.com/Eggkeep/linux-hello
 CollectMode=inactive-or-failed
 
 [Service]

@@ -1,13 +1,13 @@
 Package: linuxhello-qml
 Version: @VERSION@
 Architecture: amd64
-Maintainer: Linux Hello maintainers <https://github.com/LinuxHello/linux-hello/issues>
+Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/linux-hello/issues>
 Section: libs
 Priority: optional
 Depends: @SHLIBS@, linuxhello (= @VERSION@)
 Breaks: linuxhello-passkeys (<< @VERSION@)
 Replaces: linuxhello-passkeys (<< @VERSION@)
-Homepage: https://linuxhello.github.io/
+Homepage: https://eggkeep.github.io/
 Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (Qt module)
  Linux Hello lets you prove who you are with a PIN, a fingerprint or your face
  instead of the account password.

@@ -1,6 +1,6 @@
 [Unit]
 Description=Linux Hello security key helper
-Documentation=https://github.com/LinuxHello/linux-hello
+Documentation=https://github.com/Eggkeep/linux-hello
 # Creates each user's virtual security key through /dev/uhid when the Agent asks (ADR-0025,
 # ADR-0030). It creates no key until asked, and every key goes when the helper stops.
 StartLimitIntervalSec=0

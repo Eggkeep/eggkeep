@@ -14,7 +14,7 @@
 # ruleset's pull_request rule.
 set -euo pipefail
 
-repo="LinuxHello/linux-hello"
+repo="Eggkeep/linux-hello"
 checks=(quality-gate fuzz unsafe-policy)
 github_actions_app_id=15368
 

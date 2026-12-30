@@ -1,6 +1,6 @@
 [Unit]
 Description=Linux Hello TPM provider
-Documentation=https://github.com/LinuxHello/linux-hello
+Documentation=https://github.com/Eggkeep/linux-hello
 # The Agent reaches the TPM through this service's socket (ADR-0021). The Agent does not need it to
 # start: a provider that is not there is a PIN that cannot be checked, never a wrong one.
 Before=linuxhello-agent.service

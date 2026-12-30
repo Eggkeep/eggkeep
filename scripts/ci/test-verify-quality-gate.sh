@@ -9,7 +9,7 @@ pass=0; fail=0
 dir="$(mktemp -d)"; trap 'rm -rf "$dir"' EXIT
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
-subject() { jq -cn --argjson g "$1" '{type: "quality-gate/v1", repository: "LinuxHello/linux-hello", commit: "x", gates: $g}' > "$dir/s.json"; }
+subject() { jq -cn --argjson g "$1" '{type: "quality-gate/v1", repository: "Eggkeep/linux-hello", commit: "x", gates: $g}' > "$dir/s.json"; }
 missing() { bash "$here/verify-quality-gate.sh" --missing-gates "$dir/s.json"; }
 
 subject '["fmt","clippy","test","cargo-deny","cargo-audit","unsafe-policy","fuzz","docs"]'
