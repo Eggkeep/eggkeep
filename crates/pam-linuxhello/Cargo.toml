@@ -18,7 +18,7 @@ libc = "0.2"
 zeroize = "1"
 # Already in the tree (the Agent uses it): a connect that cannot wait for ever, without `unsafe`
 # (review finding R-16, #358).
-rustix = { version = "1", default-features = false, features = ["std", "net"] }
+rustix = { version = "1", default-features = false, features = ["std", "net", "process"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

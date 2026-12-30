@@ -16,6 +16,8 @@ use super::*;
 struct Script {
     calls: Vec<String>,
     refuse: Vec<&'static str>,
+    /// Refused from its second call on.
+    refuse_again: Option<&'static str>,
     signals: VecDeque<Option<Signal>>,
     /// The answers to `GetPromptStatus`, one per call; `None` is a failed call. Calls are counted
     /// in `asked_status`, not in `calls`.
@@ -37,7 +39,9 @@ impl Agent for Script {
             })
             .collect();
         self.calls.push(format!("{member}({})", shown.join(",")));
-        if self.refuse.contains(&member) {
+        let again = self.refuse_again == Some(member)
+            && self.calls.iter().filter(|c| c.starts_with(member)).count() > 1;
+        if again || self.refuse.contains(&member) {
             Err(Fault)
         } else {
             Ok(())
@@ -2418,6 +2422,22 @@ fn the_admin_window_is_told_in_a_message_what_it_takes() {
     assert!(!agent.asked_status.is_empty());
 }
 
+/// R-33: an administrator's finger must not answer a window that somebody else sees.
+#[test]
+fn the_admin_window_is_only_for_the_person_who_sees_it() {
+    let me = rustix::process::getuid().as_raw();
+    let (helper, _window) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mine = format!("admin-window:{}", std::process::id());
+    assert_eq!(shown_to(me, &helper), Some(mine.clone()));
+    assert_eq!(shown_to(me + 1, &helper), None, "somebody else asks");
+    let file = std::fs::File::open("/dev/null").unwrap();
+    assert_eq!(shown_to(me, &file), None, "nobody says who asks");
+    // The rest of the module takes it for the same window.
+    let named = sign_in(&mine).unwrap();
+    assert_eq!(named.context, "admin-window");
+    assert_eq!(sign_in("admin-windows"), None);
+}
+
 /// KDE's window keeps showing the last message, so after the word it must not go on asking for the PIN.
 #[test]
 fn the_admin_window_asks_for_the_password_after_the_word() {
@@ -2523,6 +2543,23 @@ fn a_wrong_pin_in_the_admin_window_is_refused() {
         [Some("1111"), Some("2222")],
     );
     assert_eq!(code, Code::Unavailable);
+}
+
+/// The Agent that is gone after a wrong PIN does not turn it into the password either (P-32).
+#[test]
+fn a_wrong_pin_and_then_no_new_prompt_is_refused() {
+    let mut agent = Script {
+        signals: [active(&["pin"]), pin_ended("failed", 0)].into(),
+        refuse_again: Some("OpenPrompt"),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: [Some("1111")].into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    let opened = agent.calls.iter().filter(|c| c.starts_with("OpenPrompt"));
+    assert_eq!((code, opened.count()), (Code::Denied, 2));
 }
 
 /// While the Agent waits for the account password it refuses the window (P-100): the module steps aside, without a

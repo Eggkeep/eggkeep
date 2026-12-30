@@ -550,13 +550,19 @@ fn the_login_and_unlock_contexts_are_not_asked_about_a_session() {
 #[test]
 fn a_session_is_local_only_when_it_has_a_seat_is_not_remote_and_is_in_front() {
     use linuxhello_agent::bus::logind::judge;
-    assert_eq!(judge(false, "seat0", true), Locality::Local);
-    assert_eq!(judge(true, "seat0", true), Locality::Remote);
+    assert_eq!(judge(false, "seat0", true, false), Locality::Local);
+    assert_eq!(judge(true, "seat0", true, false), Locality::Remote);
     assert_eq!(
-        judge(true, "", false),
+        judge(true, "", false, false),
         Locality::Remote,
         "remote is named first"
     );
-    assert_eq!(judge(false, "", true), Locality::NoSeat);
-    assert_eq!(judge(false, "seat0", false), Locality::Inactive);
+    assert_eq!(judge(false, "", true, false), Locality::NoSeat);
+    assert_eq!(judge(false, "seat0", false, false), Locality::Inactive);
+    assert_eq!(
+        judge(false, "seat0", true, true),
+        Locality::Inactive,
+        "locked"
+    );
+    assert_eq!(judge(true, "seat0", true, true), Locality::Remote);
 }

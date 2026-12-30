@@ -124,8 +124,22 @@ pub const AGENT_OPENER: &str = "linuxhello-agent";
 
 /// The argument of `Authenticate` for polkit's administrator window, KDE's "Authentication Required" (ADR-0027,
 /// amendment of 2026-12-29, second part; #799). It is no context of the policy: the rules are those of
-/// `sudo`.
+/// `sudo`. polkit's helper, which is root, names behind a colon the process that shows the window:
+/// `admin-window:4711`. Whoever else calls is that process itself.
 pub const ADMIN_WINDOW: &str = "admin-window";
+
+/// What `context` says about the administrator window: `None` when it is something else, and else the process that a
+/// helper names. Digits alone, without a sign or a zero in front, so that one process has one name
+/// (`the_admin_window_names_who_shows_it_in_one_way`).
+fn admin_window(context: &str) -> Option<Option<u32>> {
+    let rest = context.strip_prefix(ADMIN_WINDOW)?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let digits = rest.strip_prefix(':')?;
+    let pid: u32 = digits.parse().ok()?;
+    (pid > 0 && pid.to_string() == digits).then_some(Some(pid))
+}
 
 /// The policy context whose rules hold for [`ADMIN_WINDOW`] (`the_admin_window_follows_the_rules_of_sudo`).
 const ADMIN_WINDOW_RULES: &str = "sudo";
@@ -270,6 +284,8 @@ pub struct AuthStart {
     pub part: SignInPart,
     /// Whether polkit's administrator window asks ([`ADMIN_WINDOW`]).
     pub admin_window: bool,
+    /// The process that shows that window, when root named it.
+    pub shown_by: Option<u32>,
     /// The methods the context allows for the subject, and how many must succeed.
     pub rule: MethodRule,
     /// Set when the prompt closes; the orchestrator stops at once.
@@ -484,6 +500,11 @@ impl Api {
     /// The audit trail, for a job that records something from its own thread.
     pub fn audit_handle(&self) -> Arc<Audit> {
         Arc::clone(&self.audit)
+    }
+
+    /// What says that a screen was locked.
+    pub fn locks_handle(&self) -> Arc<Locks> {
+        Arc::clone(&self.locks)
     }
 
     /// Records the refusal in `result`, if it is one, and returns the result unchanged. A
@@ -1026,7 +1047,12 @@ impl Api {
     ) -> Result<AuthStart, ApiError> {
         let uid = caller.uid.ok_or(ApiError::Denied)?;
         let prompt = parse_prompt(prompt_id)?;
-        let admin_window = context == ADMIN_WINDOW;
+        let named = admin_window(context);
+        let (admin_window, shown_by) = (named.is_some(), named.flatten());
+        // Only root may speak for another program.
+        if shown_by.is_some() && uid != 0 {
+            return Err(ApiError::Denied);
+        }
         let context = if admin_window {
             ADMIN_WINDOW_RULES
         } else {
@@ -1055,6 +1081,7 @@ impl Api {
             context: context.to_string(),
             part,
             admin_window,
+            shown_by,
             rule,
             stop,
             generation,
@@ -4488,6 +4515,28 @@ mod tests {
         for other in ["admin-window:pin", "Admin-window", "admin-window "] {
             let refused = api.begin_authentication(opener, &id, other);
             assert_eq!(refused.err(), Some(ApiError::InvalidArgument), "{other}");
+        }
+        let for_another = api.begin_authentication(opener, &id, "admin-window:7");
+        assert_eq!(for_another.err(), Some(ApiError::Denied), "only root");
+    }
+
+    #[test]
+    fn the_admin_window_names_who_shows_it_in_one_way() {
+        assert_eq!(admin_window("admin-window"), Some(None));
+        assert_eq!(admin_window("admin-window:4711"), Some(Some(4711)));
+        for other in [
+            "sudo",
+            "admin-window:",
+            "admin-window:0",
+            "admin-window:07",
+            "admin-window:+7",
+            "admin-window:-7",
+            "admin-window: 7",
+            "admin-window:7:8",
+            "admin-window:4294967296",
+            "admin-windows",
+        ] {
+            assert_eq!(admin_window(other), None, "{other}");
         }
     }
 
