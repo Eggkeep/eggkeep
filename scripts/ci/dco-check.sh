@@ -13,15 +13,20 @@
 # main:      every new commit on main carries "Signed-off-by: ", or an "Assisted-by: " trailer: a
 #            squash commit the Lead merged, which awaits certification (ADR-0032). A first push
 #            (before is all zeros) checks the pushed commit only.
-# certified: every commit reachable from <sha> carries "Signed-off-by: " or is reachable from a
-#            certification tag (dco-certified-*), which the maintainer signs after his review
-#            (ADR-0032). A release requires this.
+# certified: every commit reachable from <sha> carries a person's "Signed-off-by: " or is reachable
+#            from a certification tag (dco-certified-*), which the maintainer signs after his review
+#            (ADR-0032). A release requires this. A bot's own sign-off ("[bot]") does not count:
+#            no person made it, and the maintainer certifies a bot's commits (ADR-0031).
 # Prints one ::error:: line per refused commit and exits 1 if any was refused.
 set -euo pipefail
 
 mode=${1:-}
 trailer() { git log -1 --format=%B "$2" | grep -q "^$1: "; }
 signed() { trailer Signed-off-by "$1"; }
+signed_by_a_person() {
+  local lines
+  lines=$(git log -1 --format=%B "$1" | grep '^Signed-off-by: ' | grep -vF '[bot] <') && [[ -n "$lines" ]]
+}
 agent_or_bot() {
   trailer Assisted-by "$1" && return 0
   [[ "$(git log -1 --format=%an "$1")" == *"[bot]" ]]
@@ -65,8 +70,8 @@ case "$mode" in
       [[ -n "$t" ]] && exclude+=("^$t")
     done < <(git for-each-ref --format='%(*objectname)' 'refs/tags/dco-certified-*')
     for c in $(git rev-list "$target" "${exclude[@]}"); do
-      signed "$c" && continue
-      echo "::error::Commit $(describe "$c") is not certified: no Signed-off-by, and no certification tag covers it. The maintainer certifies with make certify after his review (ADR-0032)."
+      signed_by_a_person "$c" && continue
+      echo "::error::Commit $(describe "$c") is not certified: no Signed-off-by of a person, and no certification tag covers it. The maintainer certifies with make certify after his review (ADR-0032)."
       missing=1
     done
     ;;
