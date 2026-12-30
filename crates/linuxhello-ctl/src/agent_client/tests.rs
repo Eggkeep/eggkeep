@@ -4,8 +4,10 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use linuxhello_agent::bus::polkit::Polkit;
 use linuxhello_agent::bus::{serve_with_extras, Extras, PinChange};
 use linuxhello_agent::methods::pin::enrol::{PasskeyFiles, PinEnrolment};
 use linuxhello_agent::methods::pin::tpm::EnrolError;
@@ -128,10 +130,30 @@ impl Pins for Script {
     }
 }
 
+/// A polkit that says yes or no, as if the account password was right or not.
+struct Authority(Arc<AtomicBool>);
+
+#[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+impl Authority {
+    fn check_authorization(
+        &self,
+        _subject: (String, HashMap<String, zbus::OwnedVariant>),
+        _action: String,
+        _details: HashMap<String, String>,
+        _flags: u32,
+        _cancel: String,
+    ) -> (bool, bool, HashMap<String, String>) {
+        (self.0.load(Ordering::SeqCst), false, HashMap::new())
+    }
+}
+
 /// An Agent on a private bus, and a connection of the command to it.
 struct World {
     _daemon: Daemon,
     _agent: Connection,
+    _polkit: zbus::Connection,
+    /// Whether polkit says yes.
+    password: Arc<AtomicBool>,
     client: Connection,
     socket: std::path::PathBuf,
     memory: Arc<Memory>,
@@ -167,6 +189,16 @@ fn world_with(probe: bool) -> World {
         ));
         let memory = Arc::new(Memory::default());
         let file = Arc::new(OneFile::default());
+        let password = Arc::new(AtomicBool::new(true));
+        let polkit = zbus::connection::Builder::address(daemon.address.as_str())
+            .name("org.freedesktop.PolicyKit1")
+            .serve_at(
+                "/org/freedesktop/PolicyKit1/Authority",
+                Authority(Arc::clone(&password)),
+            )
+            .build()
+            .await
+            .unwrap();
         let agent = serve_with_extras(
             zbus::connection::Builder::address(daemon.address.as_str()),
             Config::new(vec![]),
@@ -183,6 +215,7 @@ fn world_with(probe: bool) -> World {
                 key_probe: probe.then(|| {
                     Arc::clone(&memory) as Arc<dyn linuxhello_agent::methods::pin::KeyProbe>
                 }),
+                polkit: Some(Polkit::on_bus(daemon.address.clone())),
                 ..Extras::default()
             },
         )
@@ -195,6 +228,8 @@ fn world_with(probe: bool) -> World {
         World {
             _daemon: daemon,
             _agent: agent,
+            _polkit: polkit,
+            password,
             client,
             socket: socket_path,
             memory,
@@ -229,6 +264,17 @@ fn pin_set_then_pin_change_work_end_to_end() {
     let (code, said) = command(&w, true, vec![b"123456", b"654321", b"654321"]);
     assert_eq!((code, said.lines().last()), (0, Some("Done.")));
     assert_eq!(w.memory.0.lock().unwrap()[&w.uid], b"654321");
+}
+
+/// P-104: without the account password there is no first PIN, and the person reads why.
+#[test]
+fn pin_set_says_that_the_account_password_is_missing() {
+    let w = world();
+    w.password.store(false, Ordering::SeqCst);
+    let (code, said) = command(&w, false, vec![b"123456", b"123456"]);
+    assert_eq!((code, said.lines().last()), (1, Some(NO_PASSWORD)));
+    assert!(said.contains("Type your account password in the window that opens."));
+    assert!(w.memory.0.lock().unwrap().is_empty());
 }
 
 #[test]
