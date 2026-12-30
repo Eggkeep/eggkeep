@@ -1763,12 +1763,14 @@ impl AgentService {
                 )
             }));
             match ran {
-                // The finger or the face stood in for the PIN, so it opens the window too.
+                // A finger or a face stood in for the PIN, so it opens the window too.
                 Ok(outcome) if outcome.result == PromptResult::Success => {
-                    if let Some(openings) = openings
-                        .filter(|_| opens_the_window && typed.is_some_and(|typed| typed.matched()))
-                    {
-                        openings.after_match(start.subject);
+                    if let Some(openings) = openings.filter(|_| opens_the_window) {
+                        if typed.is_some_and(|typed| typed.matched()) {
+                            openings.after_match(start.subject);
+                        } else {
+                            openings.pin_typed();
+                        }
                     }
                 }
                 Ok(_) => {}

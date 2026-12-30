@@ -1,0 +1,13 @@
+[SddmGreeterTheme]
+Name=Linux Hello
+Description=The theme in use, with one line of Linux Hello on top after a restart
+Author=The Linux Hello maintainers
+License=LGPL-3.0-or-later
+Type=sddm-theme
+Version=1.0
+Website=https://linuxhello.github.io/
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=linuxhello
+Theme-API=2.0
+QtVersion=6

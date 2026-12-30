@@ -11,6 +11,7 @@ root="$here/../.."
 mkdir "$dir/share" "$dir/vendor" "$dir/xdg"
 cp "$root"/scripts/prototype/{pam-insert.awk,lock-screen-pam.sh} "$root"/crates/pam-linuxhello/pam.d/kde-{unavailable,sensors} "$dir/share/"
 export LH_PAM_ETC="$dir" LH_PAM_VENDOR="$dir/vendor" LH_XDG="$dir/xdg" LINUXHELLO_SHARE="$dir/share" LH_PAM_ETC_TEST=yes
+export LH_SDDM_THEMES="$dir/themes" LH_SDDM_ETC="$dir/sddm.conf.d" LH_SDDM_VENDOR="$dir/sddm.vendor" LH_SDDM_GREETER="$dir/greeter-qt6"
 export LH_POLKIT_HELPER_UNIT="$dir/polkit-helper.service"
 cmd="$here/linuxhello-pam"
 pass=0; fail=0
@@ -186,6 +187,30 @@ check "sddm: status names it" 'grep -qx "sddm    enabled" "$dir/status"'
 check "sddm: disable gives back the file as it was" 'cmp -s "$dir/sddm" "$dir/sddm.before" && [ ! -e "$dir/sddm.linuxhello-orig" ]'
 "$cmd" enable sddm >/dev/null; "$cmd" disable --all >/dev/null
 check "sddm: disable --all removes it too" 'cmp -s "$dir/sddm" "$dir/sddm.before"'
+
+# The layer over SDDM's theme (ADR-0016, amendment of 2026-12-28; #836).
+switch="$dir/sddm.conf.d/zz-linuxhello.conf"; mkdir -p "$dir/themes/linuxhello" "$dir/sddm.conf.d" "$dir/sddm.vendor"
+printf '[Theme]\nCurrent=kubuntu\n' > "$dir/sddm.vendor/20-kubuntu.conf"
+printf '[Autologin]\nCurrent=no\n[Theme]\nCurrent = my theme \n' > "$dir/sddm.conf.d/kde_settings.conf"
+listing() { (cd "$dir" && find themes sddm.conf.d sddm.vendor -type f | sort | xargs -d '\n' md5sum); }
+"$cmd" enable sddm >/dev/null
+check "layer: none without SDDM for Qt 6" '[ ! -e "$switch" ]'
+printf '#!/bin/sh\n' > "$dir/greeter-qt6"; chmod 755 "$dir/greeter-qt6"; "$cmd" enable sddm >/dev/null
+check "layer: none without the theme's files" '[ ! -e "$switch" ]'
+touch "$dir/themes/linuxhello/Main.qml"; before=$(listing)
+"$cmd" complete >/dev/null
+check "layer: complete puts it over a login screen that has Linux Hello" 'grep -qx "Current=linuxhello" "$switch"'
+check "layer: it knows the theme that was in use" 'grep -qx "below=my theme" "$dir/themes/linuxhello/theme.conf.user"'
+once=$(listing); "$cmd" enable sddm >/dev/null; "$cmd" complete >/dev/null
+check "layer: twice is the same as once" '[ "$(listing)" = "$once" ]'
+"$cmd" disable sddm >/dev/null
+check "layer: disable leaves the login screen as it was" '[ "$(listing)" = "$before" ]'
+"$cmd" complete >/dev/null
+check "layer: complete puts none where Linux Hello is off" '[ "$(listing)" = "$before" ]'
+"$cmd" enable sddm >/dev/null; "$cmd" disable --all >/dev/null
+check "layer: disable --all takes it away too" '[ "$(listing)" = "$before" ]'
+printf '[Theme]\nCurrent=mine\n' > "$switch"; before=$(listing); "$cmd" enable sddm >/dev/null 2>&1; "$cmd" disable sddm >/dev/null
+check "layer: a switch that somebody else wrote is left alone" '[ "$(listing)" = "$before" ]'
 rm "$dir/sddm"
 check "sddm: a computer without SDDM is refused" '! "$cmd" enable sddm 2>/dev/null'
 check "sddm: and disabling it there is no failure" '"$cmd" disable sddm'

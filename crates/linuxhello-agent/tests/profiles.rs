@@ -724,14 +724,19 @@ fn agent_profile_allows_the_notify_socket_and_no_other_datagram_path() {
     assert!(rules.contains(&"/run/systemd/notify w,"));
     assert!(rules.contains(&"network unix dgram,"));
     // Nothing else under /run is writable but logind's sleep inhibitor, a FIFO the Agent receives
-    // and closes (#502), and no other socket family is granted.
+    // and closes (#502), and the login screen's line, one fixed setting that names nobody (#859); no
+    // other socket family is granted.
     let writes_to_run: Vec<&&str> = rules
         .iter()
         .filter(|l| l.starts_with("/run/") && l.ends_with(" w,"))
         .collect();
     assert_eq!(
         writes_to_run,
-        [&"/run/systemd/notify w,", &"/run/systemd/inhibit/*.ref w,"]
+        [
+            &"/run/systemd/notify w,",
+            &"/run/systemd/inhibit/*.ref w,",
+            &"/run/linuxhello/login.conf w,",
+        ]
     );
     assert!(!rules.iter().any(|l| l.starts_with("network inet")));
 }

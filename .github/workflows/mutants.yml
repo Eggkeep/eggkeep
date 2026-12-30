@@ -21,7 +21,14 @@ concurrency:
 
 jobs:
   mutants:
-    name: mutants
+    # One computer does not finish: 594 mutants at 75 seconds or more each took longer than the 240
+    # minutes (the run of 2026-12-28 was stopped at about a third). Eight parts run side by side.
+    # Every part must get the same arguments and the same number of parts, or mutants are skipped.
+    name: mutants (part ${{ matrix.shard }} of 0 to 7)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -33,8 +40,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-      - name: The private bus the Agent's integration tests start
-        run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends dbus-daemon libpam0g-dev
+      # tss-esapi (the TPM provider, which the Agent's tests use) builds against the system's TSS2
+      # libraries; the same packages as in the `test` job of ci.yml.
+      - name: The private bus the Agent's integration tests start, and the TSS2 development libraries
+        run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends dbus-daemon libtss2-dev libpam0g-dev clang libclang-dev pkg-config
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cargo-mutants
         with:
@@ -54,17 +63,18 @@ jobs:
             --file 'crates/linuxhello-agent/src/pinlock/**' \
             --file 'crates/linuxhello-agent/src/pinlock.rs' \
             --file 'crates/linuxhello-agent/src/pinkdf.rs' \
-            --timeout-multiplier 3 --no-shuffle
+            --timeout-multiplier 3 --no-shuffle \
+            --shard '${{ matrix.shard }}/8' --sharding round-robin
           status=$?
           set -e
           missed=$(wc -l < mutants.out/missed.txt 2>/dev/null || echo 0)
-          echo "### Mutants no test caught: $missed" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Mutants no test caught in part ${{ matrix.shard }}: $missed" >> "$GITHUB_STEP_SUMMARY"
           sed 's/^/    /' mutants.out/missed.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           # 0: every mutant caught; 2: some missed; 3: some timed out. Anything else is a failure to run.
           case $status in 0|2|3) exit 0 ;; *) exit "$status" ;; esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutants.out
+          name: mutants.out-${{ matrix.shard }}
           path: mutants.out
           retention-days: 30
