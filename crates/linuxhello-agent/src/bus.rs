@@ -683,7 +683,9 @@ impl AgentService {
                     opener: start.opener_uid,
                     prompt: start.prompt.clone(),
                 };
-                PageSeat::take(&window.desk, &window.unit, start.subject, target)
+                let (audit, subject) = (self.api().audit_handle(), start.subject);
+                PageSeat::take(&window.desk, &window.unit, subject, target)
+                    .telling_of_wrong_pins(move || audit.record(Event::wrong_pin(subject, action)))
             });
         let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
         self.spawn_job(&prompt, opener, move || {

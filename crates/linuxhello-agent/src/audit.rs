@@ -76,6 +76,9 @@ const ID_PASSKEY: &str = "50f0657d02ee462ea07daeb261461fb3";
 /// `MESSAGE_ID` of a passkey that its person deleted (ADR-0027, amendment of 2026-12-26).
 const ID_PASSKEY_DELETED: &str = "0b7e6b1d5a0c4f5e9a3c8d2f7164e9ab";
 
+/// `MESSAGE_ID` of a wrong PIN after which the prompt window asked again (#920).
+const ID_WRONG_PIN: &str = "2c846f06523741949403ca34e4581c7d";
+
 /// How many refusal records one uid may cause per window, for each kind of refusal.
 const REFUSAL_BURST: u32 = 5;
 
@@ -295,6 +298,8 @@ enum Kind {
         /// How it ended.
         result: PromptResult,
     },
+    /// A wrong PIN in the prompt window, for a change that goes on waiting for the right one.
+    WrongPin(Action),
     /// The user's unlock window stays closed, for the reason given.
     Window(WindowNote),
     /// The Agent wrote 0 to the user's unlock index, for the cause given.
@@ -410,6 +415,17 @@ impl Event {
     pub fn job_ended(subject: u32, action: Action, result: PromptResult) -> Self {
         Self {
             kind: Kind::JobEnded { action, result },
+            uid: Some(subject),
+            peer: None,
+        }
+    }
+
+    /// Somebody typed a wrong PIN of `subject` in the prompt window, which asks again for `action`. The job
+    /// goes on, so this is not its end; nothing of the PIN is recorded, not even its length
+    /// (`each_wrong_pin_in_the_window_is_audited`).
+    pub fn wrong_pin(subject: u32, action: Action) -> Self {
+        Self {
+            kind: Kind::WrongPin(action),
             uid: Some(subject),
             peer: None,
         }
@@ -551,6 +567,13 @@ impl Event {
                 result.as_wire(),
                 action.message(),
             ),
+            Kind::WrongPin(_) => (
+                "4",
+                ID_WRONG_PIN,
+                "wrong_pin",
+                "refused",
+                "wrong PIN in the prompt window: it asks again",
+            ),
             Kind::Window(_) => (
                 "4",
                 ID_WINDOW,
@@ -608,6 +631,9 @@ impl Event {
         }
         if let Kind::SensorsRefused(why) = self.kind {
             fields.push(("LH_REASON", why.word().to_string()));
+        }
+        if let Kind::WrongPin(action) = self.kind {
+            fields.push(("LH_REASON", action.word().to_string()));
         }
         if let Kind::Window(note) = self.kind {
             fields.push(("LH_REASON", note.word().to_string()));
@@ -767,9 +793,9 @@ pub struct Audit {
     /// Where the records go.
     sink: Box<dyn AuditSink>,
     /// The limit on refusal records per uid: denied, limit reached, invalid argument, a job
-    /// that ended without success and a refusal to start a sensor each have their own, so a flood of one kind does not hide
-    /// another.
-    limiters: Mutex<[RateLimiter; 5]>,
+    /// that ended without success, a refusal to start a sensor and a wrong PIN in the prompt window each
+    /// have their own, so a flood of one kind does not hide another.
+    limiters: Mutex<[RateLimiter; 6]>,
 }
 
 impl Audit {
@@ -805,6 +831,7 @@ impl Audit {
                 Some((3, "job_ended"))
             }
             Kind::SensorsRefused(_) => Some((4, "sensors_refused")),
+            Kind::WrongPin(_) => Some((5, "wrong_pin")),
             _ => None,
         };
         if let (Some((index, word)), Some(uid)) = (slot, event.uid) {
@@ -942,6 +969,35 @@ mod tests {
             !fields.iter().any(|(_, value)| value == "pin_change"),
             "{fields:?}"
         );
+    }
+
+    #[test]
+    fn a_wrong_pin_is_recorded_with_what_it_was_for_and_within_a_limit() {
+        let recorder = Recorder::default();
+        let audit = Audit::new(Box::new(recorder.clone()));
+        let wrong = Event::wrong_pin(1000, Action::PasskeyList);
+        for _ in 0..50 {
+            audit.record(wrong.clone());
+        }
+        let burst = usize::try_from(REFUSAL_BURST).unwrap();
+        assert_eq!(*recorder.0.lock().unwrap(), vec![wrong.clone(); burst]);
+        // The end of a job has a limit of its own.
+        audit.record(Event::job_ended(
+            1000,
+            Action::PasskeyList,
+            PromptResult::Failure,
+        ));
+        assert_eq!(recorder.0.lock().unwrap().len(), burst + 1);
+        let fields = wrong.fields();
+        for (name, value) in [
+            ("PRIORITY", "4"),
+            ("LH_EVENT", "wrong_pin"),
+            ("LH_UID", "1000"),
+            ("LH_REASON", "passkey_list"),
+            ("LH_OUTCOME", "refused"),
+        ] {
+            assert!(fields.contains(&(name, value.to_string())), "{fields:?}");
+        }
     }
 
     #[test]
