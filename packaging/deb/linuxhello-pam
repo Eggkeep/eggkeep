@@ -21,6 +21,10 @@
 # fails or its module cannot be loaded (#359). The first change of a file keeps the original as
 # <file>.linuxhello-orig; disable removes that copy when the file equals it again. What the lock
 # screen needs besides the line is in lock-screen-pam.sh, which the prototype installer uses too.
+#
+# At SDDM on Qt 6 it also puts a layer over the login screen's theme, which says after a restart that the
+# PIN is needed first (ADR-0016, amendment of 2026-12-28; #836). A file of its own switches that on:
+# /etc/sddm.conf.d/zz-linuxhello.conf. Without the file SDDM looks as before.
 set -euo pipefail
 
 SHARE=${LINUXHELLO_SHARE:-/usr/share/linuxhello/pam}
@@ -44,6 +48,47 @@ hello_line() { echo "auth [success=done authinfo_unavail=ignore module_unknown=i
 # which would refuse it as a wrong PIN. awk turns \n into a new line.
 sddm_lines() {
   echo "auth [success=2 default=ignore] pam_unix.so nullok $MARK\\nauth [success=ignore default=1] pam_localuser.so $MARK\\n$(hello_line login)"
+}
+
+# The layer over SDDM's theme, its switch, and SDDM's login screen for Qt 6, the only one that it is for.
+SDDM_THEMES=${LH_SDDM_THEMES:-/usr/share/sddm/themes}
+SDDM_ETC=${LH_SDDM_ETC:-/etc/sddm.conf.d}
+SDDM_VENDOR=${LH_SDDM_VENDOR:-/usr/lib/sddm/sddm.conf.d}
+SDDM_GREETER=${LH_SDDM_GREETER:-/usr/bin/sddm-greeter-qt6}
+SDDM_SWITCH=$SDDM_ETC/zz-linuxhello.conf
+
+# The theme that SDDM uses without the layer: the last one named in SDDM's files, in the order SDDM reads them.
+sddm_theme() {
+  local file
+  for file in "$SDDM_VENDOR"/*.conf "$SDDM_ETC"/*.conf "${SDDM_ETC%.d}"; do
+    [[ -f $file && $file != "$SDDM_SWITCH" ]] || continue
+    awk '/^[ \t]*\[/ { theme = ($0 ~ /^[ \t]*\[Theme\]/) }
+      theme && /^[ \t]*Current[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t]+$/, ""); print }' "$file"
+  done | tail -n 1
+}
+
+# Puts the layer over the theme in use. /etc/sddm.conf is read after every other file: a theme named there
+# wins over the switch, and then nothing is said at the login screen.
+sddm_layer_on() {
+  local below
+  [[ -x $SDDM_GREETER && -f $SDDM_THEMES/linuxhello/Main.qml ]] || return 0
+  if [[ -f $SDDM_SWITCH ]] && ! grep -qF "$MARK" "$SDDM_SWITCH"; then
+    echo "linuxhello-pam: $SDDM_SWITCH was written by somebody else; the login screen stays as it is" >&2
+    return 0
+  fi
+  below=$(sddm_theme)
+  if [[ -n $below && $below != linuxhello ]]; then
+    printf '%s\n[General]\nbelow=%s\n' "$MARK" "$below" > "$SDDM_THEMES/linuxhello/theme.conf.user"
+  fi
+  mkdir -p "$SDDM_ETC"
+  printf '%s\n[Theme]\nCurrent=linuxhello\n' "$MARK" > "$SDDM_SWITCH"
+  chmod 644 "$SDDM_SWITCH"
+}
+
+# Takes the layer away again.
+sddm_layer_off() {
+  if [[ -f $SDDM_SWITCH ]] && grep -qF "$MARK" "$SDDM_SWITCH"; then rm -f "$SDDM_SWITCH"; fi
+  rm -f "$SDDM_THEMES/linuxhello/theme.conf.user"
 }
 
 die() { echo "linuxhello-pam: $*" >&2; exit 1; }
@@ -156,6 +201,7 @@ enable_file() {
     lock_screen_install_kde_services "$SHARE/kde-unavailable" "$SHARE/kde-sensors"
     lock_screen_show_prompt
   fi
+  if [[ $1 == sddm ]]; then sddm_layer_on; fi
 }
 
 disable_file() {
@@ -167,6 +213,7 @@ disable_file() {
   fi
   if [[ -f $file.linuxhello-orig ]] && cmp -s "$file" "$file.linuxhello-orig"; then rm -f "$file.linuxhello-orig"; fi
   if [[ $file == "$PAMDIR/kde" ]]; then lock_screen_uninstall; fi
+  if [[ $file == "$PAMDIR/sddm" ]]; then sddm_layer_off; fi
   # A copy that the administrator changed meanwhile stays.
   if [[ $file == "$PAMDIR/polkit-1" && -f $file.linuxhello-copied ]]; then
     if [[ ! -f $file ]] || cmp -s "$file" "$LH_PAM_VENDOR/polkit-1"; then rm -f "$file" "$file.linuxhello-copied"; fi
@@ -201,6 +248,7 @@ case "$command" in
   complete)
     for file in $(left_out_of_sudo); do enable_file sudo "$file"; done
     if unlock_needs_enter; then enable_file unlock "$PAMDIR/kde"; fi
+    if has_line "$PAMDIR/sddm" && [[ ! -f $SDDM_SWITCH ]]; then sddm_layer_on; fi
     ;;
   status)
     for context in sudo unlock login sddm; do

@@ -38,6 +38,7 @@
 //! the file is there; it never opens it.
 //!
 //! `openAnswer(name)` has the desktop open an answer of the project's website (#833); see `answers`.
+//! `openPage(name)` has System Settings show another page of Linux Hello; see `pages`.
 //!
 //! Every call runs on a thread of its own and hands its answer to Qt's thread; the page never waits
 //! on the bus. It starts no program (ADR-0026).
@@ -65,6 +66,7 @@ use zeroize::Zeroizing;
 
 use crate::answers;
 use crate::bridge::qobject::AgentSettings;
+use crate::pages;
 use crate::passkey::visible;
 use round::{Change, Told};
 
@@ -143,6 +145,8 @@ pub struct AgentSettingsRust {
     /// The address of the answer on the website that the desktop could not open, for the person to type;
     /// else empty.
     pub(crate) answer_address: QString,
+    /// The page that System Settings did not open when the person asked for it; else empty.
+    pub(crate) page_not_opened: QString,
     /// Tells the thread that holds the open list what to do; `None` while there is none.
     pub(crate) passkeys: Option<mpsc::Sender<ListOrder>>,
     /// Which opening of the list the page shows: what an earlier one still says is not for it.
@@ -1261,6 +1265,21 @@ impl AgentSettings {
             });
             if shown {
                 let _ = qt.queue(move |object| object.set_answer_address(QString::from(&address)));
+            }
+        });
+    }
+
+    /// Has System Settings show Linux Hello's page `name`. When it cannot, `pageNotOpened` holds the name.
+    pub fn open_page(mut self: Pin<&mut Self>, name: &QString) {
+        self.as_mut().set_page_not_opened(QString::default());
+        let name = name.to_string();
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let opened = futures_lite::future::block_on(async {
+                pages::opens(Connection::session().await, &name).await
+            });
+            if !opened {
+                let _ = qt.queue(move |object| object.set_page_not_opened(QString::from(&name)));
             }
         });
     }

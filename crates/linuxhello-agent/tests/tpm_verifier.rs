@@ -1785,6 +1785,34 @@ fn ending_a_pause_does_not_end_it_for_another_user() {
     assert!(verifier.held_back_for(1001).is_some());
 }
 
+/// P-97, #836: see `docs/security/properties.md`.
+#[test]
+fn a_pause_that_was_ended_is_none_for_the_login_line() {
+    use linuxhello_agent::unlock::loginline::pin_paused;
+    let Some((s, lock, verifier)) = paused() else {
+        return;
+    };
+    let holders = [1000, 1001];
+    assert!(pin_paused(&holders, |uid| verifier
+        .held_back_for(uid)
+        .is_some()));
+    lock.end_early(1000, 0, Pause::On, true).unwrap();
+    lock.stop();
+    // After a restart of the Agent the TPM's count is as high as before.
+    let limits = Limits {
+        max_attempts: 5,
+        lockout_secs: 60,
+        max_lockout_secs: 3600,
+    };
+    let file = PinLockFile::new(s.records.with_file_name("pause.toml"), me());
+    let restarted = TpmVerifier::new(PinRecordStore::new(&s.records, me()), &s.socket)
+        .with_pin_lock(Arc::new(PinLockService::start(file, limits)));
+    assert!(restarted.held_back_for(1001).is_some());
+    assert!(!pin_paused(&holders, |uid| restarted
+        .held_back_for(uid)
+        .is_some()));
+}
+
 /// P-36, #843: see `docs/security/properties.md`.
 #[test]
 fn the_last_try_before_the_limit_is_kept_after_an_early_end() {

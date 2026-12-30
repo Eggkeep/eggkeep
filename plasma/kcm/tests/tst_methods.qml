@@ -61,7 +61,7 @@ TestCase {
         var off = JSON.stringify({ toml: 'context.session.methods = ["pin", "fingerprint"]\n', managed: [] });
         var all = ["pin", "fingerprint", "face"];
         verify(Methods.passkeyNote(on, all).indexOf("never accepts your face") > 0);
-        compare(Methods.passkeyNote(off, all), "", "the face is off for passkeys");
+        verify(Methods.passkeyNote(off, all).indexOf("never accepts your face") > 0, "the table says never, whatever the rule");
         compare(Methods.passkeyNote(on, ["pin", "fingerprint"]), "", "no face column to explain");
         compare(Methods.passkeyNote("null", all), "");
     }
@@ -88,15 +88,24 @@ TestCase {
         compare(Methods.withChange(changes, policy, "login", "face", true).length, 2, "back to what it was is no change");
     }
 
+    function test_a_switch_is_offered_only_where_it_can_change_something() {
+        var row = function (context, face) { return { context: context, managed: false, methods: { pin: true, fingerprint: false, face: face } }; };
+        for (var on of [true, false]) compare(Methods.cell(row("session", on), "face"), "never", "a passkey takes no face");
+        compare(Methods.cell(row("sudo", false), "face"), "admin", "a person's own layer cannot turn it on");
+        compare(Methods.cell(row("sudo", true), "face"), "switch");
+        for (var place of ["login", "unlock"]) compare(Methods.cell(row(place, false), "face"), "switch", place);
+        for (var context of ["login", "unlock", "sudo", "session"]) for (var method of ["pin", "fingerprint"]) compare(Methods.cell(row(context, false), method), "switch");
+    }
+
     function test_what_waits_is_named() {
         compare(Methods.waitingText([]), "");
         compare(Methods.waitingText([{ context: "sudo", method: "fingerprint", on: false }, { context: "unlock", method: "face", on: true }]),
-            "Not applied yet: turn off the fingerprint for sudo; turn on the face for unlocking the screen.");
+            "Not applied yet: turn off the fingerprint for administrator tasks; turn on the face for unlocking the screen.");
     }
 
     function test_a_method_that_stays_off_after_a_save_is_said() {
         var face = { context: "sudo", method: "face", on: true };
-        compare(Methods.notInForce([face], policy), "This stays off: only the administrator of this computer can turn on the face for sudo.");
+        compare(Methods.notInForce([face], policy), "This stays off: only the administrator of this computer can turn on the face for administrator tasks.");
         compare(Methods.notInForce([{ context: "unlock", method: "face", on: true }], policy), "", "it is on");
         compare(Methods.notInForce([{ context: "sudo", method: "face", on: false }], policy), "", "it was turned off");
         compare(Methods.notInForce([], policy), "");
@@ -130,7 +139,7 @@ TestCase {
     function test_the_overview_never_says_that_a_passkey_takes_the_face() {
         var all = JSON.stringify({ toml: "context.session.methods = [\"pin\", \"face\"]\ncontext.sudo.methods = [\"pin\"]", managed: [] });
         compare(Methods.worksFor(all, "face"), "Not allowed anywhere.");
-        compare(Methods.worksFor(all, "pin"), "Allowed for: sudo, passkeys in apps.");
+        compare(Methods.worksFor(all, "pin"), "Allowed for: administrator tasks, passkeys in apps.");
         compare(Methods.worksFor("null", "pin"), "");
     }
 }

@@ -54,11 +54,14 @@ use linuxhello_agent::pinsocket::{PinSocket, PinTarget};
 use linuxhello_agent::policy::load;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::{prompt_hosts_from, Config};
+use linuxhello_agent::unlock::loginline::{
+    pin_needed_first, pin_paused, pin_refused, LoginLine, LOGIN_LINE,
+};
 use linuxhello_agent::unlock::open::{Opener, Openings};
 use linuxhello_agent::unlock::{Closer, UnlockEvent, UnlockState};
 use linuxhello_agent::vkey::{CtapHelper, HeldKeys, VirtualKeys};
 use linuxhello_dbus::notify::{watchdog_interval, Notifier};
-use linuxhello_dbus::CTAP_ACCOUNT;
+use linuxhello_dbus::{AuthMethod, CTAP_ACCOUNT};
 use linuxhello_kpxc_bridge::client::SOCKET_DIRECTORY;
 use linuxhello_tpm_provider::client::TpmClient;
 use zbus::connection::Builder;
@@ -244,6 +247,52 @@ fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
     });
 }
 
+/// How often the Agent looks whether the PIN is paused or locked while the login screen says that it is needed first.
+const PAUSE_POLL: Duration = Duration::from_secs(10);
+
+/// Writes `line` for the login screen on a thread of its own, once the TPM provider answers, when the PIN is
+/// needed first (ADR-0016, amendment of 2026-12-28): nobody typed it since the start, and somebody has a
+/// finger or a face that the policy from `policies` takes at the login screen. The line then follows the
+/// pause of the PIN and each account's own `lock` until the first right one ([`pin_paused`]).
+fn say_pin_first(
+    line: Arc<LoginLine>,
+    tpm: Arc<TpmVerifier>,
+    lock: Arc<PinLockService>,
+    policies: UserPolicyStore,
+) {
+    std::thread::spawn(move || {
+        wait_for_the_provider(PROVIDER_WAIT);
+        let holders = tpm.holders();
+        if !pin_needed_first(
+            &holders,
+            |uid| tpm.pin_typed_since_start(uid),
+            |uid| has_a_sensor_way_in(uid, &policies),
+        ) {
+            line.settle(None);
+            return;
+        }
+        line.follow(
+            || {
+                let now = wall_clock_seconds();
+                pin_paused(&holders, |uid| pin_refused(uid, &lock, &*tpm, now))
+            },
+            || std::thread::sleep(PAUSE_POLL),
+        );
+    });
+}
+
+/// Whether `uid` has a finger or a face enrolled that the policy takes at the login screen.
+fn has_a_sensor_way_in(uid: u32, policies: &UserPolicyStore) -> bool {
+    let Some(name) = account_name(uid) else {
+        return false;
+    };
+    let allowed = policies.policy_of(uid).methods_for("login").methods;
+    let allows = |kind: AuthMethod| allowed.iter().any(|method| method == kind.as_wire());
+    (allows(AuthMethod::Fingerprint) && FingerprintMethod::new(name.as_str()).available())
+        || (allows(AuthMethod::Face)
+            && futures_lite::future::block_on(FaceHelper::default().has(&name)).unwrap_or(false))
+}
+
 /// Starts the virtual key manager on a thread of its own (ADR-0025, decision 3; #533, #567): it
 /// keeps a user's virtual key only while that user's session is in front on its seat and unlocked.
 /// It creates no key before its first complete reading of logind (decision 4). When the system bus
@@ -411,7 +460,9 @@ async fn run() -> zbus::Result<()> {
     // A lock ends the open lists of passkeys too (ADR-0027, amendment of 2026-12-26).
     let locks = Arc::new(Locks::default());
     close_unlock_windows(Arc::clone(&tpm) as Arc<dyn Closer>, Arc::clone(&locks));
-    let openings = Openings::new(Arc::clone(&tpm) as Arc<dyn Opener>, Arc::clone(&locks));
+    let line = Arc::new(LoginLine::new(LOGIN_LINE));
+    let openings = Openings::new(Arc::clone(&tpm) as Arc<dyn Opener>, Arc::clone(&locks))
+        .with_login_line(Arc::clone(&line));
     let ctap_pending = Pending::default();
     // One index for the passkey requests and for `Reset`, so that both take turns writing it.
     let credential_index = Arc::new(CredentialIndex::new(
@@ -431,6 +482,7 @@ async fn run() -> zbus::Result<()> {
     let policies = store.clone();
     let policies_for_faces = store.clone();
     let policies_for_passkeys = store.clone();
+    say_pin_first(line, Arc::clone(&tpm), Arc::clone(&lock), store.clone());
     let passkey_keys = Arc::new(passkey_keys);
     // The websites routed to KeePassXC sign in with the passkeys in the person's file (#580).
     let portable = PasskeyFile::new(

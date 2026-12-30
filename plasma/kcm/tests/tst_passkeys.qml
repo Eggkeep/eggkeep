@@ -44,8 +44,10 @@ TestCase {
 
     function test_before_the_pin_the_websites_are_there_and_no_account() {
         var section = make();
-        verify(all(section, "locked")[0].visible);
-        verify(all(section, "locked-title")[0].text.indexOf("PIN") > 0, "it says what to do");
+        verify(all(section, "websites")[0].visible);
+        compare(all(section, "accounts-title")[0].text, "Your accounts are hidden");
+        verify(all(section, "accounts-words")[0].text.indexOf("Your PIN shows them") === 0, "it says what to do");
+        verify(all(section, "show-accounts")[0].visible && !all(section, "hide-accounts")[0].visible);
         compare(all(section, "website").map(function (w) { return w.text; }), ["bank.example", "mail.example"]);
         compare(all(section, "website")[0].textFormat, Text.PlainText);
         compare(all(section, "account").length, 0);
@@ -59,7 +61,8 @@ TestCase {
         var accounts = all(section, "account");
         compare(accounts.length, 2);
         verify(accounts[1].text.indexOf("<b>bob</b> (Bob)") === 0, "markup is shown as text");
-        verify(!all(section, "locked")[0].visible);
+        compare(all(section, "accounts-title")[0].text, "Your accounts are shown");
+        compare(all(section, "website").length, 0, "each website stands there once");
         compare(accounts[1].textFormat, Text.PlainText);
         verify(!all(section, "really-delete")[1].visible);
         all(section, "delete")[1].clicked();
@@ -91,7 +94,7 @@ TestCase {
         var section = make();
         for (var none of ["[]", "null"]) {
             section.settings.websitesJson = none;
-            verify(!all(section, "locked")[0].visible, none);
+            verify(!all(section, "websites")[0].visible, none);
             verify(all(section, "introduction")[0].visible && all(section, "introduction")[0].text !== "", none);
         }
     }
@@ -139,8 +142,7 @@ TestCase {
 
     function test_an_unknown_list_is_never_shown_as_an_empty_one() {
         verify(Passkeys.introduction("null").indexOf("cannot say") > 0);
-        verify(Passkeys.introduction("[]").indexOf("No website") === 0);
-        verify(Passkeys.introduction("[]").indexOf("There may be others") > 0);
+        compare(Passkeys.introduction("[]").indexOf("There may be others"), 0, "the box at the top says that there is none");
         compare(Passkeys.open("not json"), null);
         compare(Passkeys.open(""), null);
     }

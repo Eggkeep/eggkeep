@@ -81,6 +81,11 @@ fn shown_to(uid: u32, input: impl std::os::fd::AsFd) -> Option<String> {
 /// The policy context whose conditions hold for [`ADMIN_WINDOW`].
 const ADMIN_WINDOW_RULES: &str = "sudo";
 
+/// How many wrong PINs [`ADMIN_WINDOW`] takes before the attempt fails and the window starts anew. KDE shows only a
+/// module's last message, and that of a new attempt replaces "Wrong PIN." at once, so the module asks again itself
+/// (`a_wrong_pin_in_the_admin_window_is_said_with_the_next_question`).
+const ADMIN_WINDOW_PINS: u32 = 3;
+
 /// What the lock screen says after the word "password", which stays in its field.
 const CLEAR_FIELD_LINE: &str = "Now clear the field, type your account password and press Enter.";
 
@@ -97,6 +102,9 @@ const PASSWORD_NOW_LINE: &str = "Now type your account password and press Enter.
 /// the PIN still can: it was unplugged, or libfprint switched it off for a while to let it cool down
 /// (#767).
 const READER_GONE_LINE: &str = "The fingerprint sensor is not available now. Use your PIN.";
+
+/// Said when the PIN was wrong.
+const WRONG_PIN: &str = "Wrong PIN.";
 
 /// Said while the Agent and the security chip check a typed PIN for longer than `Limits::unsaid` (#889). Without a
 /// word a wait of some seconds, as after a longer pause of the computer, looks like a failure.
@@ -700,22 +708,32 @@ pub fn run(
     let mut prompt = prompt.to_string();
     let mut told = Vec::new();
     let mut answer = None;
+    let mut wrong = 0;
     // Every round after the first takes an answer of the person, at most one PIN and one empty
-    // answer, so this ends (`two_empty_answers_give_the_password_across_attempts`).
+    // answer, or follows one of at most `ADMIN_WINDOW_PINS` wrong PINs, so this ends
+    // (`two_empty_answers_give_the_password_across_attempts`, `a_wrong_pin_in_the_admin_window_is_refused`).
     loop {
         if agent
             .call("OpenPrompt", &[Arg::Str(&prompt), Arg::I64(i64::from(uid))])
             .is_err()
         {
             conversation.info(UNAVAILABLE_LINE);
-            return Code::Unavailable;
+            // As below: a wrong PIN never leads on to the password (P-32).
+            return if wrong > 0 {
+                Code::Denied
+            } else {
+                Code::Unavailable
+            };
         }
         let locked = tell(agent, conversation, &prompt, context, &mut told);
         if locked.is_some() && matches!(answer, Some(Answer::Pin(_))) {
             // Typed as a PIN for an earlier attempt: of no use now, and never tried as a password.
             answer = None;
         }
+        let mut to_password = false;
         let attempt = Attempt {
+            wrong_before: wrong > 0,
+            to_password: &mut to_password,
             agent: &mut *agent,
             pins: &mut *pins,
             conversation: &mut *conversation,
@@ -739,7 +757,19 @@ pub fn run(
         }
         let _ = agent.call("ClosePrompt", &[Arg::Str(&prompt)]);
         match ended {
+            // After a wrong PIN only the person's own choice or a lock leads on to the password (P-32).
+            Ended::With(Code::Unavailable) if wrong > 0 && !to_password => return Code::Denied,
             Ended::With(code) => return code,
+            Ended::WrongPin => {
+                wrong += 1;
+                if context != ADMIN_WINDOW || wrong == ADMIN_WINDOW_PINS {
+                    return Code::Denied;
+                }
+                prompt = PromptId::derive("another-pin", context, &prompt)
+                    .as_str()
+                    .to_string();
+                start = Instant::now();
+            }
             Ended::Late(late) => {
                 // An id of its own, so that a late signal of the old prompt is not taken for one of the
                 // new (`signals_of_the_old_prompt_do_not_reach_the_new_attempt`).
@@ -887,6 +917,8 @@ enum Answer {
 enum Ended {
     /// With this code.
     With(Code),
+    /// With a wrong PIN, which the person was told.
+    WrongPin,
     /// Before the person answered: the answer is for a new attempt.
     Late(Answer),
 }
@@ -906,6 +938,10 @@ enum Asked {
 
 /// One attempt: the steps between opening and closing a prompt.
 struct Attempt<'a> {
+    /// Whether the PIN before this attempt was wrong.
+    wrong_before: bool,
+    /// Set when the person chose the account password, or no PIN is of use.
+    to_password: &'a mut bool,
     /// The Agent.
     agent: &'a mut dyn Agent,
     /// Its PIN socket.
@@ -996,6 +1032,7 @@ impl Attempt<'_> {
         let Some(pin) = self.conversation.secret(asked) else {
             return Ok(Asked::Over(Ended::With(Code::Unavailable)));
         };
+        *self.to_password = pin.is_empty() || is_password_word(&pin) || self.locked.is_some();
         // Never sent and never counted as a PIN
         // (`the_word_password_switches_to_the_password_and_is_not_sent_as_a_pin`, #805).
         if is_password_word(&pin) {
@@ -1043,6 +1080,7 @@ impl Attempt<'_> {
     /// Says that the PIN is locked and what is left, and leaves the rest to the password.
     fn only_the_password(&mut self) -> Ended {
         if let Some(sentence) = &self.locked {
+            *self.to_password = true;
             self.conversation
                 .info(&format!("{sentence} {}", locked_line(&[])));
         }
@@ -1067,8 +1105,8 @@ impl Attempt<'_> {
 
     /// Tells the person that the PIN was wrong.
     fn refused(&mut self) -> Ended {
-        self.conversation.error("Wrong PIN.");
-        Ended::With(Code::Denied)
+        self.conversation.error(WRONG_PIN);
+        Ended::WrongPin
     }
 
     /// Runs the attempt, with the person's `answer` when an earlier attempt ended before it came.
@@ -1185,17 +1223,24 @@ impl Attempt<'_> {
                     return Ok(self.refused())
                 }
                 Signal::Result(result, reason, seconds) => {
-                    return Ok(Ended::With(outcome(
+                    *self.to_password |= result == "locked-out";
+                    let code = outcome(
                         &result,
                         &reason,
                         seconds,
                         pin_sent,
                         context,
                         self.conversation,
-                    )))
+                    );
+                    return Ok(if pin_sent && code == Code::Denied {
+                        Ended::WrongPin
+                    } else {
+                        Ended::With(code)
+                    });
                 }
                 Signal::PinEnded(how, _) if pin_sent && how == "matched" => pin_matched = true,
                 Signal::PinEnded(how, seconds) if pin_sent && how == "locked-out" => {
+                    *self.to_password = true;
                     return Ok(Ended::With(outcome(
                         "locked-out",
                         "",
@@ -1203,7 +1248,7 @@ impl Attempt<'_> {
                         true,
                         context,
                         self.conversation,
-                    )))
+                    )));
                 }
                 Signal::PinEnded(..) if pin_sent => return Ok(self.refused()),
                 Signal::PinEnded(..) => {}
@@ -1270,7 +1315,12 @@ impl Attempt<'_> {
                                     && empty == 0
                                     && self.locked.is_none()
                                 {
-                                    self.conversation.info(field_line(&methods));
+                                    let line = field_line(&methods);
+                                    if self.wrong_before {
+                                        self.conversation.info(&format!("{WRONG_PIN} {line}"));
+                                    } else {
+                                        self.conversation.info(line);
+                                    }
                                 }
                                 self.ask(&methods, empty)?
                             }
@@ -1360,7 +1410,7 @@ fn outcome(
         ("failure", "timeout") | ("cancelled", _) => Code::Unavailable,
         ("failure", _) => {
             conversation.error(if pin_sent {
-                "Wrong PIN."
+                WRONG_PIN
             } else {
                 "Not recognised."
             });

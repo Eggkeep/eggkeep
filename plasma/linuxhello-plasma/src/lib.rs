@@ -20,6 +20,7 @@ mod fold;
 mod greetd;
 mod greeter;
 mod link;
+mod pages;
 mod passkey;
 mod sessions;
 mod settings;
