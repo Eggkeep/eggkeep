@@ -326,9 +326,9 @@ Rectangle {
                     Words { objectName: "why-pin-address"; text: setup.settings.answerAddress ? "Your browser could not be opened. The page is " + setup.settings.answerAddress : ""; wrapMode: Text.WrapAnywhere }
                 }
                 Todo { visible: !setup.hasPin; number: 1; words: "Type a PIN. " + Pin.rulesSentence(setup.settings.rulesJson) }
-                Secret { id: newPin; objectName: "new-pin"; visible: !setup.hasPin; placeholderText: "PIN"; onAccepted: again.forceActiveFocus() }
+                Secret { id: newPin; objectName: "new-pin"; visible: !setup.hasPin; readOnly: setup.busy; placeholderText: "PIN"; onAccepted: again.forceActiveFocus() }
                 Todo { visible: !setup.hasPin; number: 2; words: "Type it again, so that a slip does not lock you out." }
-                Secret { id: again; objectName: "again"; visible: !setup.hasPin; placeholderText: "The same PIN again"; onAccepted: setup.savePin() }
+                Secret { id: again; objectName: "again"; visible: !setup.hasPin; readOnly: setup.busy; placeholderText: "The same PIN again"; onAccepted: setup.savePin() }
                 Todo { visible: !setup.hasPin; number: 3; words: "Press Set PIN and type your account password in the window that opens. It shows that it is you." }
                 Push {
                     objectName: "set-pin"; text: "Set PIN"; main: true; visible: !setup.hasPin
