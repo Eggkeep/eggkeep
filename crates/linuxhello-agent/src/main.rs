@@ -55,7 +55,7 @@ use linuxhello_agent::policy::load;
 use linuxhello_agent::policy::user_store::UserPolicyStore;
 use linuxhello_agent::state::{prompt_hosts_from, Config};
 use linuxhello_agent::unlock::loginline::{
-    pin_needed_first, pin_paused, pin_refused, LoginLine, LOGIN_LINE,
+    just_started, pin_paused, pin_refused, LoginLine, LOGIN_LINE,
 };
 use linuxhello_agent::unlock::open::{Opener, Openings};
 use linuxhello_agent::unlock::{Closer, UnlockEvent, UnlockState};
@@ -250,9 +250,10 @@ fn close_unlock_windows(closer: Arc<dyn Closer>, locks: Arc<Locks>) {
 /// How often the Agent looks whether the PIN is paused or locked while the login screen says that it is needed first.
 const PAUSE_POLL: Duration = Duration::from_secs(10);
 
-/// Writes `line` for the login screen on a thread of its own, once the TPM provider answers, when the PIN is
-/// needed first (ADR-0016, amendment of 2026-12-28): nobody typed it since the start, and somebody has a
-/// finger or a face that the policy from `policies` takes at the login screen. The line then follows the
+/// Writes `line` for the login screen on a thread of its own when the PIN is needed first (ADR-0016, amendment
+/// of 2026-12-28): nobody typed it since the start, and somebody has a finger or a face that the policy from
+/// `policies` takes at the login screen. Right after the start of the computer it does not wait for the TPM
+/// provider, which answers late where the chip is slow ([`LoginLine::begin`]). The line then follows the
 /// pause of the PIN and each account's own `lock` until the first right one ([`pin_paused`]).
 fn say_pin_first(
     line: Arc<LoginLine>,
@@ -261,14 +262,23 @@ fn say_pin_first(
     policies: UserPolicyStore,
 ) {
     std::thread::spawn(move || {
-        wait_for_the_provider(PROVIDER_WAIT);
         let holders = tpm.holders();
-        if !pin_needed_first(
-            &holders,
-            |uid| tpm.pin_typed_since_start(uid),
-            |uid| has_a_sensor_way_in(uid, &policies),
-        ) {
-            line.settle(None);
+        let needed = line.begin(
+            just_started(since_boot()),
+            || {
+                holders
+                    .iter()
+                    .any(|uid| has_a_sensor_way_in(*uid, &policies))
+            },
+            || {
+                pin_paused(&holders, |uid| {
+                    lock.check(uid, wall_clock_seconds()).is_err()
+                })
+            },
+            || wait_for_the_provider(PROVIDER_WAIT),
+            || holders.iter().any(|uid| tpm.pin_typed_since_start(*uid)),
+        );
+        if !needed {
             return;
         }
         line.follow(
@@ -279,6 +289,12 @@ fn say_pin_first(
             || std::thread::sleep(PAUSE_POLL),
         );
     });
+}
+
+/// How long ago the computer started, a sleep included.
+fn since_boot() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    Duration::from_secs(u64::try_from(now.tv_sec).unwrap_or(u64::MAX))
 }
 
 /// Whether `uid` has a finger or a face enrolled that the policy takes at the login screen.
