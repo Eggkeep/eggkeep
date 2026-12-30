@@ -10,7 +10,7 @@
 # (AGENTS.md invariant 3).
 [Unit]
 Description=Linux Hello prompt for user %i
-Documentation=https://github.com/LinuxHello/linux-hello
+Documentation=https://github.com/Eggkeep/eggkeep
 CollectMode=inactive-or-failed
 # The window belongs to the person's session: the unit does not start without one, and stops with
 # it. BindsTo= would instead create a runtime directory for a person who has no session (spike 0616).

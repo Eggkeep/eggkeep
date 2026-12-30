@@ -7,7 +7,7 @@
 # camera look for a face.
 [Unit]
 Description=Linux Hello face helper socket
-Documentation=https://github.com/LinuxHello/linux-hello
+Documentation=https://github.com/Eggkeep/eggkeep
 
 [Socket]
 ListenStream=/run/linuxhello-face/face.sock

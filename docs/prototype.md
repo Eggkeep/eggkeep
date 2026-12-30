@@ -6,7 +6,7 @@ status: draft
 owner: "@atterdag"
 concepts: [prototype, pam, pin, tpm, fingerprint, install]
 tags: [guide, prototype]
-sources: ["../scripts/prototype/install.sh", "../scripts/prototype/uninstall.sh", "https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0023-pam-module-and-login-failure.md"]
+sources: ["../scripts/prototype/install.sh", "../scripts/prototype/uninstall.sh", "https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0023-pam-module-and-login-failure.md"]
 date: 2026-12-23
 ---
 
@@ -176,8 +176,8 @@ A camera with an infrared light is what Howdy is made for. The policy setting `m
 ### 4. Install
 
 ```sh
-git clone --recurse-submodules https://github.com/LinuxHello/linux-hello
-cd linux-hello
+git clone --recurse-submodules https://github.com/Eggkeep/eggkeep
+cd eggkeep
 scripts/prototype/install.sh --lock-screen --console --face
 linuxhello-ctl pin set
 ```
@@ -223,7 +223,7 @@ The question names the methods that run. While it waits for your PIN, the finger
 
 For each place, try a finger that is enrolled, a finger that is not, your face, someone else's face or a covered camera, a wrong PIN, and an empty Enter. Note anything that feels wrong, even when it does what the list above says: this is the first time anyone uses these flows.
 
-**After you sign in to Plasma**, a desktop notification tells you when your PIN expires within 14 days, has expired, when so many wrong PINs were typed on this computer that every PIN is paused or soon will be, or when something severe is wrong, such as a TPM that no longer holds your key. It comes from `linuxhello-ctl notify`, which the desktop starts once at login (`/etc/xdg/autostart/linuxhello-notify.desktop`). With nothing to report, nothing appears. The program then stays open until you sign out (`notify --stay`) and looks again each time you unlock the screen, because somebody may have typed wrong PINs while you were away. At an unlock it says only that every PIN is paused or soon will be, and each of the two once, until the count is back to normal. If somebody typed three or more wrong PINs for your account, it says so once, after the sign-in or at an unlock, and the page Linux Hello in System Settings keeps the line with the times until you press **OK**. The message about a paused PIN also says how to use the PIN at once, with **Unlock the PIN now** on the settings page, if that page is installed and your account password may still end this pause. These two messages end with a link to [the answer about a paused PIN](https://linuxhello.github.io/questions.html#pin-paused) on the website, which your desktop opens in your browser. To see today's messages again, run `linuxhello-ctl notify`, which ends at once.
+**After you sign in to Plasma**, a desktop notification tells you when your PIN expires within 14 days, has expired, when so many wrong PINs were typed on this computer that every PIN is paused or soon will be, or when something severe is wrong, such as a TPM that no longer holds your key. It comes from `linuxhello-ctl notify`, which the desktop starts once at login (`/etc/xdg/autostart/linuxhello-notify.desktop`). With nothing to report, nothing appears. The program then stays open until you sign out (`notify --stay`) and looks again each time you unlock the screen, because somebody may have typed wrong PINs while you were away. At an unlock it says only that every PIN is paused or soon will be, and each of the two once, until the count is back to normal. If somebody typed three or more wrong PINs for your account, it says so once, after the sign-in or at an unlock, and the page Linux Hello in System Settings keeps the line with the times until you press **OK**. The message about a paused PIN also says how to use the PIN at once, with **Unlock the PIN now** on the settings page, if that page is installed and your account password may still end this pause. These two messages end with a link to [the answer about a paused PIN](https://eggkeep.github.io/questions.html#pin-paused) on the website, which your desktop opens in your browser. To see today's messages again, run `linuxhello-ctl notify`, which ends at once.
 
 One thing to watch on the lock screen: on Plasma 6 Plasma may say that a finger can be used, which is right; on Plasma 5 only Linux Hello's question should be there. If a finger is refused with "device busy", check that `/etc/pam.d/kde-fingerprint` holds the Linux Hello line, and write it down.
 
