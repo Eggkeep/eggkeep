@@ -14,9 +14,13 @@
 //! own size from the start of the message (strings and arrays to 4, 64-bit numbers and structures to
 //! 8), and the header ends on a multiple of 8.
 
-/// The largest message that is read, in bytes; a larger length in a header is refused. The Agent's
-/// messages are a few hundred bytes.
+/// The largest message that is read, in bytes. The Agent's messages are a few hundred bytes. A longer
+/// one is never kept in memory: [`frame_length`] says where it ends, so that it can be passed over.
 pub const MAX_MESSAGE: usize = 64 * 1024;
+
+/// The longest message D-Bus allows, in bytes (D-Bus specification, "Message Format"). A header with
+/// a larger length cannot come from a bus.
+pub const MAX_FRAME: usize = 128 * 1024 * 1024;
 
 /// The type of a message (D-Bus specification, "Message Types").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,14 +224,36 @@ pub fn method_call(
     Ok(out.0)
 }
 
-/// The length of the whole message whose first 16 bytes are `head`, or [`Malformed`] when the
-/// header is not one of ours to read (unknown byte order, a protocol version other than 1, a
-/// length above [`MAX_MESSAGE`]).
+/// Whether the message whose first 16 bytes are `head` answers a call: a reply or an error. The bus
+/// delivers an answer only from the connection that was called, while any user may send a signal.
+pub fn is_answer(head: &[u8; 16]) -> bool {
+    matches!(Kind::from_byte(head[1]), Some(Kind::Return | Kind::Error))
+}
+
+/// The length of the whole message whose first 16 bytes are `head`, if the module reads messages
+/// that long.
 ///
 /// # Errors
 ///
-/// [`Malformed`] as above.
+/// [`Malformed`] when [`frame_length`] refuses the header, and for a length above [`MAX_MESSAGE`].
 pub fn total_length(head: &[u8; 16]) -> Result<usize, Malformed> {
+    frame_length(head).and_then(|total| {
+        if total > MAX_MESSAGE {
+            Err(Malformed)
+        } else {
+            Ok(total)
+        }
+    })
+}
+
+/// The length of the whole message whose first 16 bytes are `head`, also when it is too long to be
+/// read: where the next message starts.
+///
+/// # Errors
+///
+/// [`Malformed`] when no bus sends such a header: an unknown byte order, a protocol version other
+/// than 1, or a length above [`MAX_FRAME`].
+pub fn frame_length(head: &[u8; 16]) -> Result<usize, Malformed> {
     let little = match head[0] {
         b'l' => true,
         b'B' => false,
@@ -251,7 +277,7 @@ pub fn total_length(head: &[u8; 16]) -> Result<usize, Malformed> {
         .checked_next_multiple_of(8)
         .ok_or(Malformed)?;
     let total = header.checked_add(body).ok_or(Malformed)?;
-    if total > MAX_MESSAGE {
+    if total > MAX_FRAME {
         return Err(Malformed);
     }
     Ok(total)

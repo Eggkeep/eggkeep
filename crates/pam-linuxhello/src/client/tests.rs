@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::bus::tests::{listen, signal, unreadable_signal, Peer};
+use super::bus::tests::{listen, oversized_signal, signal, unreadable_signal, Peer};
 use super::wire::Value;
 use super::*;
 
@@ -1109,7 +1109,7 @@ fn a_connection_fault_after_a_wrong_pin_stays_denied() {
 #[test]
 fn a_hostile_signal_cannot_switch_linux_hello_off() {
     // R-03 (#346) end to end on a fake bus: a connection that is not the Agent sends a signal the
-    // codec cannot read, and the Agent itself sends one with a type it does not know, in the middle
+    // codec cannot read and one longer than it reads, and the Agent itself sends one with a type it does not know, in the middle
     // of a sign-in. The sign-in still ends as the Agent says.
     let (dir, path, listener) = listen();
     let server = fake_agent(listener, |peer| {
@@ -1124,6 +1124,7 @@ fn a_hostile_signal_cannot_switch_linux_hello_off() {
         }
         let prompt = |id: &str| Value::Str(id.to_string());
         peer.send_raw(&unreadable_signal("Result", ":1.99"));
+        peer.send_raw(&oversized_signal("Result", ":1.99"));
         peer.send(&signal(
             "ActiveMethods",
             ":1.5",
@@ -1131,6 +1132,7 @@ fn a_hostile_signal_cannot_switch_linux_hello_off() {
         ));
         peer.send_raw(&unreadable_signal("Result", ":1.99"));
         peer.send_raw(&unreadable_signal("MethodEnded", ":1.5"));
+        peer.send_raw(&oversized_signal("Result", ":1.99"));
         peer.send(&signal(
             "Result",
             ":1.5",

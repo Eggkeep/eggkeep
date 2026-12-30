@@ -345,9 +345,16 @@ fn a_length_above_the_limit_is_refused_before_reading() {
     h[3] = 1;
     h[4..8].copy_from_slice(&(MAX_MESSAGE as u32).to_le_bytes());
     assert_eq!(total_length(&h), Err(Malformed));
+    // Where it ends is known all the same, up to the longest message D-Bus allows.
+    assert_eq!(frame_length(&h), Ok(16 + MAX_MESSAGE));
+    h[4..8].copy_from_slice(&((MAX_FRAME - 16) as u32).to_le_bytes());
+    assert_eq!(frame_length(&h), Ok(MAX_FRAME));
+    h[4..8].copy_from_slice(&((MAX_FRAME - 15) as u32).to_le_bytes());
+    assert_eq!(frame_length(&h), Err(Malformed));
     h[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
     h[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(total_length(&h), Err(Malformed));
+    assert_eq!(frame_length(&h), Err(Malformed));
 }
 
 #[test]

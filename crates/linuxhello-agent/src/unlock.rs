@@ -26,8 +26,8 @@
 pub mod loginline;
 pub mod open;
 
-use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::audit::{Audit, CloseCause, Event};
@@ -102,6 +102,11 @@ pub struct UnlockState {
     audit: Option<Arc<Audit>>,
     /// How long one event's closes may take.
     limit: Duration,
+    /// Held while the end of a session is handled, so that one is handled at a time.
+    logout: Mutex<()>,
+    /// Whether the end of a session waits to be handled. One that waits stands for all that come
+    /// until its turn, because logind is asked who is still logged in only then.
+    logout_waits: AtomicBool,
 }
 
 impl UnlockState {
@@ -112,6 +117,8 @@ impl UnlockState {
             sessions,
             audit: None,
             limit: CLOSE_LIMIT,
+            logout: Mutex::new(()),
+            logout_waits: AtomicBool::new(false),
         }
     }
 
@@ -184,13 +191,41 @@ impl UnlockState {
     /// is handled on a thread of its own: a desktop may say it twice, and the second must reach the
     /// provider, which works its requests off in turn, before the person opens the screen again. Otherwise
     /// it would close the window that this opened (`a_close_that_ends_late_does_not_undo_a_later_unlock`).
+    /// The end of a session is handled on a thread of its own too, one at a time: anybody can end many
+    /// sessions of their own, and that must not hold up the lock of another person
+    /// (`ending_sessions_do_not_hold_up_the_lock_of_another_user`, review finding R-38).
     pub fn hear(self: &Arc<Self>, event: UnlockEvent) {
-        if matches!(event, UnlockEvent::Locked { .. }) {
-            let state = Arc::clone(self);
-            std::thread::spawn(move || state.handle(event));
-        } else {
-            self.handle(event);
+        match event {
+            UnlockEvent::Locked { .. } => {
+                let state = Arc::clone(self);
+                std::thread::spawn(move || state.handle(event));
+            }
+            UnlockEvent::SessionRemoved => self.hear_logout(),
+            UnlockEvent::Started | UnlockEvent::PrepareForSleep => {
+                self.handle(event);
+            }
         }
+    }
+
+    /// Has the end of a session handled on a thread of its own, unless one that waits for its turn
+    /// covers it. Without a thread it is handled here: late is better than not at all.
+    fn hear_logout(self: &Arc<Self>) {
+        if self.logout_waits.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state = Arc::clone(self);
+        let started = std::thread::Builder::new().spawn(move || state.handle_logout());
+        if started.is_err() {
+            self.handle_logout();
+        }
+    }
+
+    /// Waits for its turn and handles the end of every session that ended until then. One that ends from
+    /// here on waits for a turn of its own (`a_session_that_ends_during_a_logout_is_handled_after_it`).
+    fn handle_logout(&self) {
+        let _turn = self.logout.lock().unwrap_or_else(PoisonError::into_inner);
+        self.logout_waits.store(false, Ordering::SeqCst);
+        self.handle(UnlockEvent::SessionRemoved);
     }
 
     /// Closes the windows of `users` one after another on a thread of its own, and waits for them at

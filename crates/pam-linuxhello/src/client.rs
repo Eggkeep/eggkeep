@@ -263,8 +263,8 @@ pub trait PinPost {
     fn send(&mut self, pin: &[u8]) -> Result<bool, Fault>;
 }
 
-/// How long a signal that has already come may take to be read. Not zero: a message that is cut off in
-/// the middle makes the connection unusable.
+/// How long a signal that has already come may take to be read. Not zero: a deadline that has passed
+/// reads nothing.
 const ALREADY_HERE: Duration = Duration::from_millis(20);
 
 /// The Agent on the system bus.

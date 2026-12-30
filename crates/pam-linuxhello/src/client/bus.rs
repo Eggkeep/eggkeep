@@ -13,8 +13,13 @@
 //! connection, and a message's body is not checked by the bus, so a body is decoded only when it is
 //! the reply to the module's own call, or a signal of the connection that owns the Agent's name
 //! ([`Bus::trust_signals_from`]); a signal of another sender is dropped by its header, and a signal
-//! whose body the codec cannot read is skipped. One hostile message therefore cannot end an
-//! attempt as "unavailable" (review finding R-03, #346, `a_signal_nobody_may_send_is_dropped_unread`).
+//! whose body the codec cannot read is skipped. A message that is longer than the module reads, or whose
+//! header it cannot read, is passed over to its end unless it answers a call
+//! (`a_signal_longer_than_the_limit_is_passed_over`). A message that is still arriving when a deadline
+//! passes is finished by the next read (`a_message_cut_off_by_a_deadline_is_finished_later`). One
+//! hostile message therefore cannot end an attempt as "unavailable" (review finding R-03, #346,
+//! `a_signal_nobody_may_send_is_dropped_unread`). Not covered: a connection that sends without a pause
+//! can still use up the time until a deadline.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -81,6 +86,12 @@ struct Raw {
     bytes: Vec<u8>,
 }
 
+/// The length of the fixed part of a message's header, which says how long the message is.
+const HEAD: usize = 16;
+
+/// How many bytes are read from the socket at a time.
+const CHUNK: usize = 4096;
+
 /// How long to wait between two tries to connect to a socket whose queue is full.
 const CONNECT_RETRY: Duration = Duration::from_millis(5);
 
@@ -141,6 +152,10 @@ pub struct Bus {
     trusted: Option<String>,
     /// Whether the bus's own `NameOwnerChanged` signal is read too, after [`Bus::watch_owner`].
     owner_changes: bool,
+    /// The bytes that have arrived of the message being read; empty between two messages.
+    begun: Vec<u8>,
+    /// How many bytes of a message that is passed over are still to come.
+    to_skip: usize,
 }
 
 impl Bus {
@@ -158,6 +173,8 @@ impl Bus {
             queue: VecDeque::new(),
             trusted: None,
             owner_changes: false,
+            begun: Vec::new(),
+            to_skip: 0,
         };
         bus.authenticate(deadline)?;
         bus.call(BUS_NAME, BUS_PATH, BUS_NAME, "Hello", &[], deadline)?;
@@ -262,36 +279,78 @@ impl Bus {
     fn fill(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), BusError> {
         let mut at = 0;
         while at < buffer.len() {
+            at += self.read_some(&mut buffer[at..], deadline)?;
+        }
+        Ok(())
+    }
+
+    /// Reads what has arrived into `buffer`, at least one byte, before `deadline`; how many bytes.
+    fn read_some(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<usize, BusError> {
+        loop {
             self.stream
                 .set_read_timeout(Some(left(deadline)?))
                 .map_err(|_| BusError::Unreachable)?;
-            match self.stream.read(&mut buffer[at..]) {
+            match self.stream.read(buffer) {
                 Ok(0) => return Err(BusError::Unreachable),
-                Ok(n) => at += n,
+                Ok(n) => return Ok(n),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(io_error(&e)),
             }
+        }
+    }
+
+    /// Reads until `total` bytes of the message being read have arrived, before `deadline`. What
+    /// arrived is kept when the deadline passes first.
+    fn gather(&mut self, total: usize, deadline: Instant) -> Result<(), BusError> {
+        let mut chunk = [0_u8; CHUNK];
+        while self.begun.len() < total {
+            let want = (total - self.begun.len()).min(CHUNK);
+            let n = self.read_some(&mut chunk[..want], deadline)?;
+            self.begun.extend_from_slice(&chunk[..n]);
         }
         Ok(())
     }
 
     /// Reads the next message from the socket, before `deadline`. With `idle`, a deadline that
-    /// passes before the first byte arrives is `Ok(None)`; once a message has begun, the rest of it
-    /// must follow before the same deadline.
+    /// passes first is `Ok(None)`. What has arrived of a message by then is kept, and the next read
+    /// goes on from there.
     fn read_message(&mut self, deadline: Instant, idle: bool) -> Result<Option<Raw>, BusError> {
-        let mut head = [0_u8; 16];
-        match self.fill(&mut head[..1], deadline) {
-            Ok(()) => {}
-            Err(BusError::Timeout) if idle => return Ok(None),
-            Err(other) => return Err(other),
+        match self.next_message(deadline) {
+            Ok(raw) => Ok(Some(raw)),
+            Err(BusError::Timeout) if idle => Ok(None),
+            Err(other) => Err(other),
         }
-        self.fill(&mut head[1..], deadline)?;
-        let total = wire::total_length(&head)?;
-        let mut bytes = vec![0_u8; total];
-        bytes[..16].copy_from_slice(&head);
-        self.fill(&mut bytes[16..], deadline)?;
-        let parts = wire::parse_header(&bytes)?;
-        Ok(Some(Raw { parts, bytes }))
+    }
+
+    /// The next message the module can read, before `deadline`. One that is too long or whose header
+    /// cannot be read is passed over, unless it answers a call: that call then fails at once.
+    fn next_message(&mut self, deadline: Instant) -> Result<Raw, BusError> {
+        loop {
+            let mut chunk = [0_u8; CHUNK];
+            while self.to_skip > 0 {
+                let want = self.to_skip.min(CHUNK);
+                self.to_skip -= self.read_some(&mut chunk[..want], deadline)?;
+            }
+            self.gather(HEAD, deadline)?;
+            let mut head = [0_u8; HEAD];
+            head.copy_from_slice(&self.begun[..HEAD]);
+            let total = wire::frame_length(&head)?;
+            if total > wire::MAX_MESSAGE {
+                if wire::is_answer(&head) {
+                    return Err(BusError::Malformed);
+                }
+                self.begun.clear();
+                self.to_skip = total - HEAD;
+                continue;
+            }
+            self.gather(total, deadline)?;
+            let bytes = std::mem::take(&mut self.begun);
+            match wire::parse_header(&bytes) {
+                Ok(parts) => return Ok(Raw { parts, bytes }),
+                Err(fault) if wire::is_answer(&head) => return Err(fault.into()),
+                Err(_) => {}
+            }
+        }
     }
 
     /// Calls `member` and returns the body of its reply, before `deadline`. Signals that arrive
@@ -344,8 +403,7 @@ impl Bus {
     ///
     /// # Errors
     ///
-    /// [`BusError`] when the bus fails or sends something unreadable, including a message cut off
-    /// by the deadline (the connection cannot be used after that).
+    /// [`BusError`] when the bus fails or sends something that no bus sends.
     pub fn next_signal(&mut self, deadline: Instant) -> Result<Option<Message>, BusError> {
         if let Some(message) = self.queue.pop_front() {
             return Ok(Some(message));
