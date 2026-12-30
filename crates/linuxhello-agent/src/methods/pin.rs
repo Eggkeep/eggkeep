@@ -75,8 +75,9 @@ pub trait PinVerifier: Send + Sync {
 
     /// What `pin` becomes when it is stretched for `uid`: the authorisation of that user's root key
     /// if the PIN is right. For a passkey request, whose key needs it (#640). **It says nothing about
-    /// whether the PIN is right**: only the TPM does, when the value is used (#690). It never opens
-    /// the unlock window (`a_passkey_pin_does_not_open_the_unlock_window`). A verifier that keeps no
+    /// whether the PIN is right**: only the TPM does, when the value is used (#690). It opens no
+    /// unlock window by itself; [`Openings::after_passkey_pin`](crate::unlock::open::Openings::after_passkey_pin)
+    /// does, once the PIN was right. A verifier that keeps no
     /// such value cannot do this.
     ///
     /// # Errors
