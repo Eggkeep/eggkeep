@@ -27,6 +27,8 @@ if [[ "${LH_CONFINEMENT_INSTALL:-}" != yes ]]; then
 fi
 
 bash scripts/prototype/install.sh --no-build || exit 2
+# Nobody is at a screen here to type the account password for a first PIN (P-104).
+bash scripts/ci/allow-first-pin.sh
 
 user=lhpam
 pin=246810

@@ -144,15 +144,34 @@ impl Setup {
 fn set_pin_makes_the_pin_work() {
     let s = setup();
     s.send(b"1234");
-    let outcome = run_set(&s.job(), &s.wait, &Cancel::default());
+    let outcome = run_set(&s.job(), &s.wait, &Cancel::default(), &|| Ok(()));
     assert_eq!(outcome, Outcome::new(PromptResult::Success));
     assert!(s.memory.has_pin(1000));
+}
+
+/// P-104 (R-34): see `docs/security/properties.md`.
+#[test]
+fn a_first_pin_is_not_set_without_the_account_password() {
+    for refused in [PromptResult::Failure, PromptResult::Cancelled] {
+        let s = setup();
+        s.send(b"1234");
+        let no = || Err(Outcome::new(refused));
+        let outcome = run_set(&s.job(), &s.wait, &Cancel::default(), &no);
+        assert_eq!(outcome.result, refused);
+        assert_eq!(*s.memory.calls.lock().unwrap(), 0);
+    }
+    // Nobody is asked for it when the PIN breaks the rules.
+    let s = setup();
+    s.send(b"123");
+    let never = || panic!("asked for nothing");
+    let outcome = run_set(&s.job(), &s.wait, &Cancel::default(), &never);
+    assert_eq!(outcome.result, PromptResult::Failure);
 }
 
 #[test]
 fn set_pin_without_a_pin_times_out_and_writes_nothing() {
     let s = setup();
-    let outcome = run_set(&s.job(), &s.wait, &Cancel::default());
+    let outcome = run_set(&s.job(), &s.wait, &Cancel::default(), &|| Ok(()));
     assert_eq!(outcome.result, PromptResult::Failure);
     assert_eq!(outcome.reason, PromptReason::Timeout);
     assert_eq!(*s.memory.calls.lock().unwrap(), 0);
@@ -163,7 +182,7 @@ fn a_pin_outside_the_policys_length_is_refused_before_the_tpm_is_asked() {
     for pin in [&b"123"[..], &b"123456789"[..]] {
         let s = setup();
         s.send(pin);
-        let outcome = run_set(&s.job(), &s.wait, &Cancel::default());
+        let outcome = run_set(&s.job(), &s.wait, &Cancel::default(), &|| Ok(()));
         assert_eq!(outcome.result, PromptResult::Failure);
         assert_eq!(*s.memory.calls.lock().unwrap(), 0);
     }
@@ -178,7 +197,7 @@ fn a_closed_prompt_stops_the_wait() {
     let mut job = s.job();
     job.wait = Duration::from_secs(30);
     assert_eq!(
-        run_set(&job, &s.wait, &cancel).result,
+        run_set(&job, &s.wait, &cancel, &|| Ok(())).result,
         PromptResult::Failure
     );
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -291,7 +310,7 @@ fn length_counts_characters_not_bytes() {
 fn a_pin_without_the_required_digit_is_refused_before_the_tpm_is_asked() {
     let s = setup();
     s.send(b"abcdef");
-    let outcome = run_set(&s.job(), &s.wait, &Cancel::default());
+    let outcome = run_set(&s.job(), &s.wait, &Cancel::default(), &|| Ok(()));
     assert_eq!(outcome.result, PromptResult::Failure);
     assert_eq!(*s.memory.calls.lock().unwrap(), 0);
 }
@@ -558,7 +577,7 @@ fn first_pin_on(software: Option<bool>, hardware_tpm: bool) -> (Outcome, bool) {
         hardware_tpm,
         ..s.job()
     };
-    let outcome = run_set(&job, &s.wait, &Cancel::default());
+    let outcome = run_set(&job, &s.wait, &Cancel::default(), &|| Ok(()));
     let set = s.memory.has_pin(1000);
     (outcome, set)
 }

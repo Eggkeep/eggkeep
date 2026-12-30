@@ -42,6 +42,9 @@ use zeroize::Zeroizing;
 /// TPM, for which the Agent waits up to 50 seconds (#753).
 const OUTCOME_WAIT: Duration = Duration::from_secs(60);
 
+/// How long to wait for the outcome of a first PIN: the person may take two minutes to type their account password.
+const FIRST_PIN_WAIT: Duration = Duration::from_secs(180);
+
 /// How long to wait for the outcome of `passkey-file`. The bridge opens the file twice when it makes it,
 /// which is slow on purpose, and the Agent gives it up to 40 seconds.
 const FILE_OUTCOME_WAIT: Duration = Duration::from_secs(60);
@@ -438,10 +441,24 @@ pub fn run(
     let mut secrets = Vec::new();
     secrets.extend(current);
     secrets.push(new);
-    let job = if change { CHANGE_PIN } else { SET_PIN };
+    let job = if change {
+        CHANGE_PIN
+    } else {
+        // polkit asks in a window of the desktop.
+        let _ = writeln!(
+            out,
+            "Type your account password in the window that opens. It shows that it is you who sets the PIN."
+        );
+        SET_PIN
+    };
     match futures_lite::future::block_on(flow(connection, socket, uid, &job, &secrets)) {
         Ok((result, reason, seconds)) => {
-            let (text, code) = describe(&result, &reason, seconds, facts.rules.is_some());
+            let (text, code) = match (result.as_str(), reason.as_str()) {
+                ("failure", "not-recognised") | ("cancelled", _) if !change => {
+                    (NO_PASSWORD.to_string(), 1)
+                }
+                _ => describe(&result, &reason, seconds, facts.rules.is_some()),
+            };
             let _ = writeln!(out, "{text}");
             code
         }
@@ -559,11 +576,16 @@ struct Job {
     wait: Duration,
 }
 
+/// Why there is no first PIN when polkit did not say yes. It says no at once where nobody can be asked.
+const NO_PASSWORD: &str =
+    "No PIN was set: your account password was not given, or it was not right. It can only be \
+     asked for on the screen of this computer, not over SSH.";
+
 /// Sets the first PIN.
 const SET_PIN: Job = Job {
     member: "SetPin",
     refused: HAS_A_PIN,
-    wait: OUTCOME_WAIT,
+    wait: FIRST_PIN_WAIT,
 };
 
 /// Changes the PIN.

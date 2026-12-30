@@ -40,7 +40,9 @@ use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
 use zbus::{connection, interface, Connection};
 
-use crate::api::{Api, ApiError, Caller, KeyAnswer, Notification, PeerName, PinStart, ResetStart};
+use crate::api::{
+    Api, ApiError, Caller, KeyAnswer, Notification, PasswordWaits, PeerName, PinStart, ResetStart,
+};
 use crate::audit::{Action, Audit, Event};
 use crate::credindex::{CredentialIndex, IndexError};
 use crate::methods::after_pin::{after_the_pin, PinTyped, QUICK_ANSWER};
@@ -74,7 +76,7 @@ pub mod systemd;
 
 use credentials::{CallerCache, Credentials};
 use logind::{needs_local_seat, Locality, SessionProbe};
-use polkit::{Answer, Polkit, END_PIN_LOCK_ACTION, RESET_ACTION};
+use polkit::{Answer, Polkit, END_PIN_LOCK_ACTION, RESET_ACTION, SET_FIRST_PIN_ACTION};
 
 /// How long an authentication may take before it fails with `timeout`.
 const AUTH_DEADLINE: Duration = Duration::from_secs(60);
@@ -748,7 +750,18 @@ impl AgentService {
             return Err(self.end_unwaited(&start.prompt, start.opener_uid));
         };
         let (prompt, opener) = (start.prompt.clone(), start.opener_uid);
+        let sender = header
+            .sender()
+            .map(|sender| sender.as_str().to_string())
+            .unwrap_or_default();
+        let polkit = self.polkit.clone();
         self.spawn_job(&prompt, opener, move || {
+            let question = Password {
+                needs_polkit: start.opener_uid != 0,
+                subject: start.subject,
+                waits: &start.waits,
+                stop: &start.stop,
+            };
             let job = Job {
                 subject: start.subject,
                 rules: &start.rules,
@@ -762,7 +775,9 @@ impl AgentService {
                 if change {
                     run_change(&job, &wait, &start.stop)
                 } else {
-                    run_set(&job, &wait, &start.stop)
+                    run_set(&job, &wait, &start.stop, &|| {
+                        confirmed(polkit.as_ref(), &question, &sender, SET_FIRST_PIN_ACTION)
+                    })
                 }
             }));
             // Before the end is told: whoever hears it may start the next change at once.
@@ -985,7 +1000,7 @@ pub async fn serve_with_extras(
 /// with the answer, and at once when the caller closes the prompt or leaves (`the_wait_ends_when_the_caller_leaves`).
 fn confirmed(
     polkit: Option<&Polkit>,
-    start: &ResetStart,
+    question: &Password<'_>,
     sender: &str,
     action: &str,
 ) -> Result<(), Outcome> {
@@ -993,12 +1008,12 @@ fn confirmed(
         reason,
         ..Outcome::new(PromptResult::Failure)
     };
-    if start.needs_polkit {
+    if question.needs_polkit {
         let answer = polkit.map_or(Answer::Unavailable, |polkit| {
-            let _waiting = start.waits.begin(start.subject);
+            let _waiting = question.waits.begin(question.subject);
             futures_lite::future::block_on(futures_lite::future::or(
                 polkit.check(sender, action),
-                stopped(&start.stop),
+                stopped(question.stop),
             ))
         });
         match answer {
@@ -1008,10 +1023,33 @@ fn confirmed(
             Answer::Unavailable => return Err(fail(PromptReason::None)),
         }
     }
-    if start.stop.is_cancelled() {
+    if question.stop.is_cancelled() {
         return Err(Outcome::new(PromptResult::Cancelled));
     }
     Ok(())
+}
+
+/// Whose account password polkit asks for, and until when.
+struct Password<'a> {
+    /// Whether it is asked for at all: for anyone but root.
+    needs_polkit: bool,
+    /// Whose.
+    subject: u32,
+    /// Where it is noted that the Agent waits for it.
+    waits: &'a PasswordWaits,
+    /// Set when nobody waits for the answer any more.
+    stop: &'a Cancel,
+}
+
+impl<'a> From<&'a ResetStart> for Password<'a> {
+    fn from(start: &'a ResetStart) -> Self {
+        Self {
+            needs_polkit: start.needs_polkit,
+            subject: start.subject,
+            waits: &start.waits,
+            stop: &start.stop,
+        }
+    }
 }
 
 /// How often a job that waits for polkit looks whether its prompt was closed.
@@ -1995,7 +2033,9 @@ impl AgentService {
         let index = self.credential_index.clone();
         std::thread::spawn(move || {
             let ran = catch_unwind(AssertUnwindSafe(|| {
-                if let Err(outcome) = confirmed(polkit.as_ref(), &start, &sender, RESET_ACTION) {
+                if let Err(outcome) =
+                    confirmed(polkit.as_ref(), &(&start).into(), &sender, RESET_ACTION)
+                {
                     return outcome;
                 }
                 // The passkeys first (ADR-0027, point 5, step 1): the index holds the only copy
@@ -2060,9 +2100,12 @@ impl AgentService {
         let polkit = self.polkit.clone();
         std::thread::spawn(move || {
             let ran = catch_unwind(AssertUnwindSafe(|| {
-                if let Err(outcome) =
-                    confirmed(polkit.as_ref(), &start, &sender, END_PIN_LOCK_ACTION)
-                {
+                if let Err(outcome) = confirmed(
+                    polkit.as_ref(),
+                    &(&start).into(),
+                    &sender,
+                    END_PIN_LOCK_ACTION,
+                ) {
                     return outcome;
                 }
                 // Asked again: another prompt may have used it up while this one waited for the password.

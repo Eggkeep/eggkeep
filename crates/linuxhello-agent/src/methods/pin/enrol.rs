@@ -215,7 +215,16 @@ pub fn rules_ok(pin: &[u8], rules: &PinRules) -> bool {
 /// Sets the first PIN of the subject: waits for one PIN and makes the key. Where the policy asks for a hardware
 /// TPM, none is set on a TPM emulated in software (`no_new_pin_on_a_software_tpm`), nor on one that does not say
 /// what it is (`a_tpm_that_does_not_say_what_it_is_gets_no_new_pin`).
-pub fn run_set(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
+///
+/// `allowed` asks for the account password, and comes last, so that nobody types it for a PIN that breaks the rules. A
+/// first PIN is what everything else asks for, and nothing else shows here that it is the person who sets it and not a
+/// program of theirs (review finding R-34, `a_first_pin_needs_the_account_password`).
+pub fn run_set(
+    job: &Job<'_>,
+    wait: &PinWait,
+    cancel: &Cancel,
+    allowed: &dyn Fn() -> Result<(), Outcome>,
+) -> Outcome {
     let Some(pin) = wait.next(cancel, job.wait) else {
         return failure(PromptReason::Timeout);
     };
@@ -228,6 +237,9 @@ pub fn run_set(job: &Job<'_>, wait: &PinWait, cancel: &Cancel) -> Outcome {
             Some(true) => return failure(PromptReason::SoftwareTpm),
             None => return failure(PromptReason::None),
         }
+    }
+    if let Err(outcome) = allowed() {
+        return outcome;
     }
     match job.enrolment.set(job.subject, &pin) {
         Ok(()) => Outcome::new(PromptResult::Success),

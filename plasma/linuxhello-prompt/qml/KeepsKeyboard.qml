@@ -13,6 +13,9 @@ Item {
 
     // Hidden for a moment, to open again.
     property bool away: false
+    // Set while this window has asked for another one, which then is to have the keyboard: KDE's window for the
+    // account password, or the window for the PIN.
+    property bool yields: false
     // Only for a short time and a few times, so that a person who goes to another window later may stay
     // there, and two windows never fight for the keyboard.
     property int comebacks: 0
@@ -22,7 +25,7 @@ Item {
 
     onLostChanged: {
         if (!lost) back.stop();
-        else if (opening.running && comebacks < most) back.start();
+        else if (opening.running && comebacks < most && !yields) back.start();
     }
 
     Timer { id: opening; interval: keeper.settle; running: keeper.open }
