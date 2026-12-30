@@ -1,7 +1,7 @@
 Package: linuxhello-qml
 Version: @VERSION@
 Architecture: amd64
-Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/linux-hello/issues>
+Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/eggkeep/issues>
 Section: libs
 Priority: optional
 Depends: @SHLIBS@, linuxhello (= @VERSION@)

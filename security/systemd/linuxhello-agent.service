@@ -3,7 +3,7 @@
 # unless its AppArmor profile is loaded in enforce mode (AGENTS.md invariant 3).
 [Unit]
 Description=Linux Hello Agent
-Documentation=https://github.com/Eggkeep/linux-hello
+Documentation=https://github.com/Eggkeep/eggkeep
 Requires=dbus.socket
 After=dbus.socket
 Before=display-manager.service

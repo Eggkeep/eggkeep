@@ -15,5 +15,5 @@ gates="$(git show "$sha:scripts/ci/quality-gates.txt" | grep -Ev '^\s*(#|$)')" |
   exit 1
 }
 
-jq -cnS --arg repo "Eggkeep/linux-hello" --arg sha "$sha" --arg gates "$gates" \
+jq -cnS --arg repo "Eggkeep/eggkeep" --arg sha "$sha" --arg gates "$gates" \
   '{type: "quality-gate/v1", repository: $repo, commit: $sha, gates: ($gates | split("\n"))}'

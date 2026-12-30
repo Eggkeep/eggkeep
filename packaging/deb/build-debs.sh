@@ -110,7 +110,7 @@ finish() {
   cat > "$dir/usr/share/doc/$pkg/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: linux-hello
-Source: https://github.com/Eggkeep/linux-hello
+Source: https://github.com/Eggkeep/eggkeep
 
 Files: *
 Copyright: The Linux Hello contributors

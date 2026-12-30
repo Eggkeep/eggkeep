@@ -1,7 +1,7 @@
 Package: linuxhello-desktop
 Version: @VERSION@
 Architecture: amd64
-Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/linux-hello/issues>
+Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/eggkeep/issues>
 Section: metapackages
 Priority: optional
 Depends: debconf (>= 0.5) | debconf-2.0, linuxhello (= @VERSION@), libpam-linuxhello (= @VERSION@), linuxhello-passkeys (= @VERSION@), linuxhello-setup (= @VERSION@), linuxhello-settings (= @VERSION@)

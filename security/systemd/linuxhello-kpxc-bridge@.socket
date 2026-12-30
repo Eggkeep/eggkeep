@@ -8,7 +8,7 @@
 # this place: the directory belongs to root. Only root and the Agent's group may connect.
 [Unit]
 Description=Linux Hello portable passkeys of user %i, socket
-Documentation=https://github.com/Eggkeep/linux-hello
+Documentation=https://github.com/Eggkeep/eggkeep
 
 [Socket]
 ListenStream=/run/linuxhello-kpxc/%i.sock

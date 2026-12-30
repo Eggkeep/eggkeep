@@ -20,9 +20,9 @@ set -euo pipefail
 
 sha="${1:?usage: verify-quality-gate.sh <commit-sha> [ref]}"
 ref="${2:-refs/heads/main}"
-repo="Eggkeep/linux-hello"
+repo="Eggkeep/eggkeep"
 # The predicate type is a name, not an address: it keeps the spelling it was given, from before the organisation
-# was renamed to Eggkeep on 2026-12-30.
+# and this repository were renamed on 2026-12-30.
 predicate="https://github.com/LinuxHello/linux-hello/blob/main/docs/adr/0006-attested-quality-gates-and-releases.md#quality-gate-v1"
 
 # The gates every attested commit must have passed, whatever its own list says.

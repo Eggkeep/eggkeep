@@ -2,15 +2,15 @@
 # Installs Linux Hello with apt from the project's own package repository, or removes it again. Meant to
 # be run with one line from the project's site. Nothing is published yet, so that line does not work today.
 #
-#   curl -fsSL https://eggkeep.github.io/linux-hello/install.sh | bash
-#   curl -fsSL https://eggkeep.github.io/linux-hello/install.sh | bash -s -- --remove
+#   curl -fsSL https://eggkeep.github.io/eggkeep/install.sh | bash
+#   curl -fsSL https://eggkeep.github.io/eggkeep/install.sh | bash -s -- --remove
 #
 #   --yes      do not ask; turns Linux Hello on everywhere it can be, and does not install Howdy
 #   --remove   take Linux Hello and its package source away; the PIN and the passkeys stay on the disk
 #
 # It holds no installation logic of its own. By hand it is the same as:
 #
-#   curl -fLO https://eggkeep.github.io/linux-hello/apt/linuxhello-archive-keyring_resolute.deb
+#   curl -fLO https://eggkeep.github.io/eggkeep/apt/linuxhello-archive-keyring_resolute.deb
 #   sudo apt install ./linuxhello-archive-keyring_resolute.deb
 #   sudo apt update
 #   sudo apt install linuxhello-desktop
@@ -22,7 +22,7 @@
 # middle, bash has nothing to run.
 set -euo pipefail
 
-SITE=https://eggkeep.github.io/linux-hello
+SITE=https://eggkeep.github.io/eggkeep
 KEYRING=linuxhello-archive-keyring
 # Only for the test: a directory in place of /.
 ROOT="${LH_INSTALL_ROOT:-}"

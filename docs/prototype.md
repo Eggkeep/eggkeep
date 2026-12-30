@@ -6,7 +6,7 @@ status: draft
 owner: "@atterdag"
 concepts: [prototype, pam, pin, tpm, fingerprint, install]
 tags: [guide, prototype]
-sources: ["../scripts/prototype/install.sh", "../scripts/prototype/uninstall.sh", "https://github.com/Eggkeep/linux-hello-architecture/blob/main/adr/0023-pam-module-and-login-failure.md"]
+sources: ["../scripts/prototype/install.sh", "../scripts/prototype/uninstall.sh", "https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0023-pam-module-and-login-failure.md"]
 date: 2026-12-23
 ---
 
@@ -176,8 +176,8 @@ A camera with an infrared light is what Howdy is made for. The policy setting `m
 ### 4. Install
 
 ```sh
-git clone --recurse-submodules https://github.com/Eggkeep/linux-hello
-cd linux-hello
+git clone --recurse-submodules https://github.com/Eggkeep/eggkeep
+cd eggkeep
 scripts/prototype/install.sh --lock-screen --console --face
 linuxhello-ctl pin set
 ```

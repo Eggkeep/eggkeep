@@ -1,7 +1,7 @@
 Package: linuxhello-setup
 Version: @VERSION@
 Architecture: amd64
-Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/linux-hello/issues>
+Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/eggkeep/issues>
 Section: utils
 Priority: optional
 Depends: @SHLIBS@, linuxhello-qml (= @VERSION@), qt6-wayland, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, qt6-svg-plugins | libqt6svg6
