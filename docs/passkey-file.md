@@ -30,7 +30,7 @@ You need a Linux Hello PIN first. If you have none, run `linuxhello-ctl pin set`
 linuxhello-ctl passkey-file
 ```
 
-You can do the same in System Settings, on the Linux Hello page, under "Passkeys you can copy", which also shows where the file is. The command asks for your PIN and then for the password of the file. If there is no file yet, it asks for the new password twice and makes the file. If there is one, for example because you copied it from another computer, the password has to be the one that opens it. The command leaves an existing file as it is.
+You can do the same in System Settings, on the Linux Hello page, under "Passkeys you can copy", which also shows where the file is. That part of the page is there once a rule sends a website to KeePassXC, or once the file exists. The command asks for your PIN and then for the password of the file. If there is no file yet, it asks for the new password twice and makes the file. If there is one, for example because you copied it from another computer, the password has to be the one that opens it. The command leaves an existing file as it is.
 
 Choose a long password and keep it somewhere safe, for example in the database that holds your other passwords. The file needs it on every other computer, and here after a reset. Your PIN cannot replace it. It may have up to 128 bytes, which is 128 plain letters and digits; an accented letter counts as two.
 

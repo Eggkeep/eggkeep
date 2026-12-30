@@ -2453,22 +2453,92 @@ fn the_admin_window_asks_for_the_password_after_the_word() {
     );
 }
 
-/// A wrong PIN is refused, so that the window asks again and never takes the next try for the account password (P-32);
-/// a locked PIN goes on to the password.
+/// The administrator window with these signals of the Agent and answers of the person.
+fn admin_window(
+    signals: impl Into<VecDeque<Option<Signal>>>,
+    answers: impl Into<VecDeque<Option<&'static str>>>,
+) -> (Code, Script, Person) {
+    let mut agent = Script {
+        signals: signals.into(),
+        ..Script::default()
+    };
+    let mut person = Person {
+        answers: answers.into(),
+        ..Person::default()
+    };
+    let (code, _) = go_with("admin-window", &mut agent, &mut person);
+    (code, agent, person)
+}
+
+/// KDE's window shows only the last message, and a new attempt of its own would replace "Wrong PIN." at once. So the
+/// module asks again itself and says both in one message.
+#[test]
+fn a_wrong_pin_in_the_admin_window_is_said_with_the_next_question() {
+    let methods = active(&["fingerprint", "pin"]);
+    let (code, agent, person) = admin_window(
+        [
+            methods.clone(),
+            pin_ended("failed", 0),
+            methods,
+            result("success", "", 0),
+        ],
+        [Some("1111"), Some("2468")],
+    );
+    assert_eq!(code, Code::Success);
+    assert_eq!(person.asked.len(), 2);
+    assert_eq!(
+        person.shown.last().map(String::as_str),
+        Some("info: Wrong PIN. Type your PIN, or touch the fingerprint sensor, and press Enter. To use your password instead, type: password")
+    );
+    let opened: Vec<_> = agent
+        .calls
+        .iter()
+        .filter(|c| c.starts_with("OpenPrompt"))
+        .collect();
+    assert_eq!(opened.len(), 2);
+    assert_ne!(opened[0], opened[1], "each PIN has a prompt of its own");
+    let closed = agent.calls.iter().filter(|c| c.starts_with("ClosePrompt"));
+    assert_eq!(closed.count(), 2);
+}
+
+/// A wrong PIN is refused and never leads on to the password by itself (P-32), whatever becomes of the next question; a
+/// locked PIN and the word do.
 #[test]
 fn a_wrong_pin_in_the_admin_window_is_refused() {
-    for (end, code) in [("failed", Code::Denied), ("locked-out", Code::Unavailable)] {
-        let mut agent = Script {
-            signals: [active(&["fingerprint", "pin"]), pin_ended(end, 180)].into(),
-            ..Script::default()
-        };
-        let mut person = Person {
-            answers: [Some("1111")].into(),
-            ..Person::default()
-        };
-        assert_eq!(go_with("admin-window", &mut agent, &mut person).0, code);
-        assert_eq!(person.asked.len(), 1, "{end}");
-    }
+    let methods = || active(&["fingerprint", "pin"]);
+    let wrong = || pin_ended("failed", 0);
+    // Three wrong ones: the window starts anew.
+    let (code, _, person) = admin_window(
+        [methods(), wrong(), methods(), wrong(), methods(), wrong()],
+        [Some("1111"), Some("2222"), Some("3333")],
+    );
+    assert_eq!((code, person.asked.len()), (Code::Denied, 3));
+    // The Agent says nothing more, before or after the second PIN.
+    let (code, ..) = admin_window([methods(), wrong()], [Some("1111")]);
+    assert_eq!(code, Code::Denied);
+    let (code, ..) = admin_window(
+        [methods(), wrong(), methods()],
+        [Some("1111"), Some("2222")],
+    );
+    assert_eq!(code, Code::Denied);
+    let (code, ..) = admin_window(
+        [methods(), wrong(), methods(), Some(Signal::AgentLeft)],
+        [Some("1111"), Some("2222")],
+    );
+    assert_eq!(code, Code::Denied);
+    // The person asks for the password, or no PIN is of use any more.
+    let (code, ..) = admin_window(
+        [methods(), wrong(), methods()],
+        [Some("1111"), Some("password")],
+    );
+    assert_eq!(code, Code::Unavailable);
+    let (code, _, person) = admin_window([methods(), pin_ended("locked-out", 180)], [Some("1111")]);
+    assert_eq!((code, person.asked.len()), (Code::Unavailable, 1));
+    let (code, ..) = admin_window(
+        [methods(), wrong(), methods(), pin_ended("locked-out", 180)],
+        [Some("1111"), Some("2222")],
+    );
+    assert_eq!(code, Code::Unavailable);
 }
 
 /// While the Agent waits for the account password it refuses the window (P-100): the module steps aside, without a
