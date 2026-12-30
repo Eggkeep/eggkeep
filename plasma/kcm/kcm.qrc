@@ -6,13 +6,14 @@
 <file alias="StateBox.qml">ui/StateBox.qml</file>
 <file alias="WayRow.qml">ui/WayRow.qml</file>
 <file alias="Frame.qml">ui/Frame.qml</file>
+<file alias="TaskRow.qml">ui/TaskRow.qml</file>
 <file alias="moods.js">ui/moods.js</file>
 <file alias="StatusSection.qml">ui/StatusSection.qml</file>
 <file alias="LockBanner.qml">ui/LockBanner.qml</file>
 <file alias="LockSection.qml">ui/LockSection.qml</file>
 <file alias="PinSection.qml">ui/PinSection.qml</file>
 <file alias="MethodsSection.qml">ui/MethodsSection.qml</file>
-<file alias="PolicySwitch.qml">ui/PolicySwitch.qml</file>
+<file alias="PolicyTick.qml">ui/PolicyTick.qml</file>
 <file alias="Countdown.qml">ui/Countdown.qml</file>
     <file alias="RoundBar.qml">ui/RoundBar.qml</file>
 <file alias="FaceSection.qml">ui/FaceSection.qml</file>

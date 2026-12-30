@@ -66,6 +66,11 @@ function state(mood, headline, detail, more) {
     return Object.assign({ mood: mood, headline: headline, detail: detail || "", action: "", page: "kcm_linuxhello_pin", code: "" }, more);
 }
 
+// `now` with a sentence below the headline, where all is well and it has none.
+function told(now, sentence) {
+    return now !== null && now.mood === "good" && now.detail === "" ? Object.assign({}, now, { detail: sentence }) : now;
+}
+
 function codes(statusJson) {
     try { return JSON.parse(statusJson).map(codeOf); } catch (e) { return []; }
 }

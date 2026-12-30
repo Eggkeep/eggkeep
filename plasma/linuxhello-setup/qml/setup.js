@@ -39,6 +39,21 @@ function isDone(step, current, hasPin, fingers, face) {
     }
 }
 
+// Whether the person has passed a step without doing what it is for: a finger or the face.
+function isSkipped(step, current, list, fingers, face) {
+    return (step === "finger" || step === "face") && list.indexOf(current) > list.indexOf(step) && !isDone(step, current, true, fingers, face);
+}
+
+// What the last page says of each step that this computer offers: [{ step, name, done, words }]. What the computer lacks is
+// not on it; System Settings says that on the page for it.
+function summary(list, fingers, face) {
+    return list.filter(function (step) { return step === "pin" || step === "finger" || step === "face"; }).map(function (step) {
+        var done = isDone(step, "done", true, fingers, face);
+        var words = step === "pin" ? "Works from now on" : !done ? "Skipped" : step === "face" ? "Recorded" : fingers.length === 1 ? "One finger" : fingers.length + " fingers";
+        return { step: step, name: { pin: "PIN", finger: "Fingerprint", face: "Face" }[step], done: done, words: words };
+    });
+}
+
 // Whether the person may go straight to a step: anywhere with a PIN, else only to the welcome and the PIN.
 function mayGoTo(step, hasPin, busy) {
     return !busy && (step === "welcome" || step === "pin" || hasPin === true);

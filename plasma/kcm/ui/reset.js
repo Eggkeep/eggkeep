@@ -8,7 +8,7 @@
 
 // What the person reads before the reset starts.
 function warning() {
-    return "Starting over deletes your PIN and every passkey kept in this computer's TPM: websites and apps that use them will no longer recognise this computer. Your fingers, your face and your settings stay, but they only work again once you set a new PIN. You will be asked for your account password.";
+    return "Starting over deletes your PIN and every passkey kept in this computer's TPM: websites and apps that use them will no longer recognise this computer. Your fingers, your face and your settings stay, but they only work again once you set a new PIN. You will be asked for your account password now, and once more when you set the new PIN.";
 }
 
 // The last sentence of every list: a passkey can exist that the Agent has no record of.

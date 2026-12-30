@@ -14,7 +14,10 @@ ColumnLayout {
     required property var settings
     // The list from before the reset: afterwards the Agent has none.
     property string lost: "null"
+    property bool asked: false // whether to start over
     readonly property bool pinSet: Pin.isSet(settings.pinJson) === true
+    onPinSetChanged: asked = false
+    onAskedChanged: { understood.checked = false; if (asked) keep.forceActiveFocus(); }
     spacing: Kirigami.Units.smallSpacing
 
     // The names come from websites, so they are plain text and never markup.
@@ -26,36 +29,60 @@ ColumnLayout {
         text: Reset.cleared(section.settings.statusJson, section.settings.websitesJson)
         visible: text !== ""
     }
-    QQC2.Button {
-        id: forgot
+    Frame {
         visible: section.pinSet
-        text: "I forgot my PIN"
-        checkable: true
-    }
-    QQC2.Label {
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        visible: forgot.checked && section.pinSet
-        text: Reset.warning()
-    }
-    MoreInformation { settings: section.settings; answer: "forgot-pin"; about: "a forgotten PIN"; visible: forgot.checked && section.pinSet }
-    QQC2.Label {
-        Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
-        visible: forgot.checked && section.pinSet && cleared.text === "" // one list is enough
-        text: Reset.before(section.settings.websitesJson)
-    }
-    QQC2.CheckBox {
-        id: understood
-        visible: forgot.checked && section.pinSet
-        text: "I understand that my PIN and the passkeys on this computer are deleted"
-    }
-    QQC2.Button {
-        visible: forgot.checked && section.pinSet
-        text: "Start over"
-        enabled: understood.checked && section.settings.resetResult !== "resetting"
-        onClicked: { section.lost = section.settings.websitesJson; section.settings.reset(); understood.checked = false; }
+        TaskRow {
+            objectName: "forgot"
+            visible: !section.asked
+            title: "I forgot my PIN"
+            words: "Starting over deletes your PIN and the passkeys on this computer."
+            action: "Start over…"
+            actionName: "forgot-my-pin"
+            ready: section.settings.resetResult !== "resetting"
+            onActed: section.asked = true
+        }
+        Rectangle {
+            objectName: "really-start-over"
+            visible: section.asked
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.largeSpacing
+            implicitHeight: question.implicitHeight + 2 * Kirigami.Units.largeSpacing
+            radius: 6
+            color: Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.negativeTextColor, 0.15))
+            border { width: 2; color: Kirigami.Theme.negativeTextColor }
+            ColumnLayout {
+                id: question
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Kirigami.Units.largeSpacing }
+                spacing: Kirigami.Units.largeSpacing
+                QQC2.Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; font.bold: true; text: "Start over with a new PIN?" }
+                QQC2.Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: Reset.warning() }
+                QQC2.Label {
+                    objectName: "will-be-lost"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    visible: cleared.text === "" // one list is enough
+                    text: Reset.before(section.settings.websitesJson)
+                }
+                MoreInformation { settings: section.settings; answer: "forgot-pin"; about: "a forgotten PIN" }
+                QQC2.CheckBox {
+                    id: understood
+                    objectName: "understood"
+                    Layout.fillWidth: true
+                    text: "I understand that my PIN and the passkeys on this computer are deleted"
+                }
+                RowLayout {
+                    QQC2.Button { id: keep; objectName: "keep-everything"; text: "Cancel"; Keys.onEscapePressed: clicked(); onClicked: section.asked = false }
+                    QQC2.Button {
+                        objectName: "start-over"
+                        text: "Start over"
+                        icon.name: "edit-delete"
+                        enabled: understood.checked && section.settings.resetResult !== "resetting"
+                        onClicked: { section.lost = section.settings.websitesJson; section.settings.reset(); section.asked = false; }
+                    }
+                }
+            }
+        }
     }
     Feedback {
         objectName: "reset-feedback"

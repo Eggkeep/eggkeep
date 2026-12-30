@@ -1,6 +1,6 @@
-// The finger section (#323, ADR-0027 point 2): the recorded fingers, each with Delete; recording
-// another once the PIN counts, with each touch shown as it happens, and one more touch that shows whether it works. One PIN is enough
-// for a round of changes (#827). Where the Agent cannot reach a
+// The finger section (#323, ADR-0027 point 2; #911): the picture of the hands is the list. A click on a recorded finger
+// offers to delete it, and one on another finger to record it, once the PIN counts. Each touch is shown as it happens, and one
+// more touch shows whether the finger works. One PIN is enough for a round of changes (#827). Where the Agent cannot reach a
 // fingerprint sensor it says what is missing instead (#776). The PIN is typed in Linux Hello's own window, never here (#879);
 // the page starts no program.
 import QtQuick
@@ -15,6 +15,12 @@ ColumnLayout {
     readonly property var enrolled: Fingers.enrolled(settings.fingersJson)
     readonly property bool unavailable: Fingers.unavailable(settings.fingersJson)
     readonly property bool busy: Fingers.busy(settings.fingerResult)
+    // The page offers the test in the box at its top, unless something here waits for the person.
+    readonly property bool canTest: enrolled !== null && enrolled.length > 0 && !showsPrint && asked === "" && !pinFirst.asking
+    function tryOut() { pinFirst.said = ""; fresh = false; another = false; test(); }
+    // With the first answer the next finger is suggested; later the choice is the person's.
+    property bool known: enrolled !== null
+    onKnownChanged: if (known) Qt.callLater(hands.suggest)
     spacing: Kirigami.Units.smallSpacing
 
     QQC2.Label {
@@ -23,32 +29,6 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         visible: section.unavailable
         text: Fingers.unavailableText()
-    }
-    QQC2.Label {
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        visible: section.enrolled !== null && section.enrolled.length === 0
-        text: "Choose a finger below and press Record; then touch the sensor until it is done."
-    }
-    QQC2.Label {
-        objectName: "pin-first"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        visible: section.enrolled !== null && section.enrolled.length > 0
-        text: Fingers.pinFirstText()
-    }
-    Repeater {
-        model: section.enrolled || []
-        delegate: RowLayout {
-            required property string modelData
-            QQC2.Label { text: Fingers.fingerWords(modelData); Layout.fillWidth: true }
-            QQC2.Button {
-                text: "Delete"
-                objectName: "delete-" + modelData
-                enabled: !section.busy && !pinFirst.asking && section.asked === ""
-                onClicked: section.asked = modelData
-            }
-        }
     }
     PinFirst { id: pinFirst; objectName: "pin-first-flow"; settings: section.settings }
     property string asked: "" // the finger that is deleted when the person says yes
@@ -83,13 +63,6 @@ ColumnLayout {
     }
     // While the print is shown, its own Done stands next to what the person looks at.
     RoundBar { objectName: "round"; Layout.fillWidth: true; visible: section.settings.roundOpen && !section.showsPrint; settings: section.settings; busy: section.busy }
-    AskFirst {
-        objectName: "ask-first"
-        question: section.asked === "" ? "" : "Delete your " + Fingers.fingerWords(section.asked).toLowerCase() + "?"
-        action: "Delete"
-        onConfirmed: section.begin(section.asked, true)
-        onCancelled: section.asked = ""
-    }
     PinAsked { Layout.fillWidth: true; asking: pinFirst.asking; late: pinFirst.late; said: pinFirst.said; onCancelled: section.settings.cancel() }
     // While a finger is recorded, and until the person goes on, the print takes the place of the form.
     property bool another: false
@@ -101,34 +74,54 @@ ColumnLayout {
     onProgressChanged: { quiet = false; if (recording) silence.restart(); }
     onRecordingChanged: { quiet = false; if (recording) silence.restart(); else silence.stop(); }
     Timer { id: silence; objectName: "silence"; interval: 10000; onTriggered: section.quiet = true }
-    ColumnLayout {
+    Frame {
         objectName: "form"
-        Layout.fillWidth: true
-        visible: section.enrolled !== null && !section.showsPrint && hands.addable.length > 0 && section.asked === "" && !pinFirst.asking
-        QQC2.Label { text: "Click the finger you want to add:" }
+        visible: section.enrolled !== null && !section.showsPrint && !pinFirst.asking
+        QQC2.Label {
+            objectName: "how"
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.largeSpacing
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: section.enrolled !== null && section.enrolled.length > 0 ? "Click a finger to record it, or a green one to delete it." : "Click the finger you want to record."
+        }
         Hands {
             id: hands
             objectName: "hands"
-            enabled: !section.busy
+            Layout.alignment: Qt.AlignHCenter
+            Layout.bottomMargin: Kirigami.Units.largeSpacing
+            zoom: Math.max(1, Math.min(1.5, (section.width - 2 * Kirigami.Units.gridUnit) / 400))
+            enabled: !section.busy && section.asked === ""
+            choosesRecorded: true
             recorded: section.enrolled || []
             addable: Fingers.addable(section.settings.fingersJson)
-            onAddableChanged: if (addable.indexOf(chosen) < 0) chosen = addable.indexOf("right-index-finger") >= 0 ? "right-index-finger" : (addable[0] || "")
+            // The finger most people use, or the next one that is not recorded.
+            function suggest() {
+                chosen = ["right-index-finger", "left-index-finger"].concat(addable, recorded).filter(function (name) { return choosable.indexOf(name) >= 0 && (addable.length === 0 || addable.indexOf(name) >= 0); })[0] || "";
+            }
+            onChoosableChanged: if (choosable.indexOf(chosen) < 0) suggest()
         }
-        QQC2.Label { text: Fingers.fingerWords(hands.chosen); font.bold: true; Layout.preferredWidth: hands.width; horizontalAlignment: Text.AlignHCenter }
-        RowLayout {
-            QQC2.Button {
-                objectName: "record"
-                text: "Record"
-                enabled: hands.chosen !== "" && !section.busy
-                onClicked: section.begin(hands.chosen, false)
-            }
-            QQC2.Button {
-                objectName: "test"
-                text: "Test a finger"
-                visible: section.enrolled !== null && section.enrolled.length > 0
-                enabled: !section.busy
-                onClicked: { pinFirst.said = ""; section.fresh = false; section.another = false; section.test(); }
-            }
+        TaskRow {
+            objectName: "chosen-finger"
+            readonly property bool has: hands.recorded.indexOf(hands.chosen) >= 0
+            visible: section.asked === "" && hands.chosen !== ""
+            line: true
+            title: Fingers.fingerWords(hands.chosen)
+            words: has ? "Recorded." : "Not recorded."
+            action: has ? "Delete…" : "Record"
+            actionName: has ? "delete" : "record"
+            main: !has
+            ready: !section.busy
+            onActed: if (has) section.asked = hands.chosen; else section.begin(hands.chosen, false)
+        }
+        AskFirst {
+            objectName: "ask-first"
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.gridUnit
+            question: section.asked === "" ? "" : "Delete your " + Fingers.fingerWords(section.asked).toLowerCase() + "?"
+            action: "Delete"
+            onConfirmed: section.begin(section.asked, true)
+            onCancelled: section.asked = ""
         }
     }
     RowLayout {
@@ -162,7 +155,7 @@ ColumnLayout {
             QQC2.Button { objectName: "test-again"; text: "Test again"; visible: section.testing && !section.busy && section.result !== "recognised"; onClicked: section.test() }
             RowLayout {
                 visible: !section.busy
-                QQC2.Button { text: "Add another finger"; objectName: "another"; visible: hands.addable.length > 0; onClicked: section.another = true }
+                QQC2.Button { text: "Add another finger"; objectName: "another"; visible: hands.addable.length > 0; onClicked: { hands.suggest(); section.another = true; } }
                 QQC2.Button { text: "Done"; objectName: "finish"; onClicked: section.finish() }
             }
         }

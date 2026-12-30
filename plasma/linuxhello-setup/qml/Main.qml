@@ -20,7 +20,7 @@ Window {
     visible: opened && !keeper.away
     title: "Set up Linux Hello"
     width: 780
-    height: 640
+    height: 690 // the last page fits
     minimumWidth: 660
     minimumHeight: 480
     color: setup.colours.window
