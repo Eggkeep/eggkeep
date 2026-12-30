@@ -6,7 +6,7 @@ status: draft
 owner: "@atterdag"
 concepts: [package, apt, install, pam, passkey]
 tags: [guide, packaging]
-sources: ["../packaging/deb/build-debs.sh", "../packaging/deb/build-apt-repo.sh", "../packaging/deb/linuxhello-pam", "../packaging/deb/linuxhello-chrome", "prototype.md", "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/policy/resources/templates/policy_definitions/PasswordManager/PasswordManagerPasskeysEnabled.yaml"]
+sources: ["../packaging/deb/build-debs.sh", "../packaging/deb/build-apt-repo.sh", "../packaging/deb/build-keyring-deb.sh", "../packaging/deb/linuxhello-pam", "../packaging/deb/linuxhello-chrome", "prototype.md", "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/policy/resources/templates/policy_definitions/PasswordManager/PasswordManagerPasskeysEnabled.yaml"]
 date: 2026-12-26
 ---
 
@@ -16,7 +16,7 @@ This guide is for someone who wants to try Linux Hello on Ubuntu 24.04 or 26.04 
 
 **There is nothing to download.** Linux Hello has no releases. You build the packages from the source, for your own machine. They are not signed, and their names can still change until the first release.
 
-**What is planned.** From the first release on, `apt` is to fetch the packages from a package repository, a folder on a website that also holds a list of the packages. The list is signed with a key, a number only the maintainer has, so that `apt` refuses a package that somebody changed on the way. This is decided, and there is no such address yet. What exists is the script that makes the folder, `packaging/deb/build-apt-repo.sh`, and its test: `apt` downloads a package from such a folder, signed with a key made for the test, and refuses the folder after something in it was changed ([issue 781](https://github.com/LinuxHello/linux-hello/issues/781) holds the rest). You do not need the script to try Linux Hello.
+**What is planned.** From the first release on, `apt` is to fetch the packages from a package repository, a folder on a website that also holds a list of the packages. The list is signed with a key, a number only the maintainer has, so that `apt` refuses a package that somebody changed on the way. This is decided, and there is no such address yet. Two scripts exist. `packaging/deb/build-apt-repo.sh` makes the folder. `packaging/deb/build-keyring-deb.sh` makes a small package, `linuxhello-archive-keyring`, that tells a computer the address of the folder and which key to accept for it. Their test uses keys made for the test: `apt` downloads a package from such a folder, and refuses the folder after something in it was changed or when another key signed it. The real key, the address and the publishing are still to come ([issue 781](https://github.com/LinuxHello/linux-hello/issues/781)). You do not need the scripts to try Linux Hello.
 
 | Package | What it holds |
 | :-- | :-- |

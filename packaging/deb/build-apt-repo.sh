@@ -12,7 +12,9 @@
 #
 # DIR gets pool/SUITE/ with the packages, and dists/SUITE/ with the index and the signed release file.
 # The index is also there under its checksum (by-hash): a cache can serve a new release file next to an
-# old index, and apt would then stop with "Hash Sum mismatch".
+# old index, and apt would then stop with "Hash Sum mismatch". If a suite has the package with the key
+# (build-keyring-deb.sh), DIR also gets a copy of it as linuxhello-archive-keyring_SUITE.deb: a computer
+# that does not know the repository yet needs an address for it that has no version in it.
 #
 # Fails closed: DIR must not exist yet, and it appears only when every suite is complete and every
 # signature has been checked. A package that was built for another Ubuntu release or processor stops it.
@@ -29,7 +31,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --key) key="${2:?--key needs a fingerprint}"; shift ;;
     --out) out="${2:?--out needs a directory}"; shift ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *=*)
       [[ -z "${debs[${1%%=*}]:-}" ]] || die "the suite ${1%%=*} is given twice"
@@ -84,6 +86,10 @@ take() {
     file="$repo/pool/$suite/${name}_${version//:/%3a}_$for_arch.deb"
     [[ ! -e "$file" ]] || die "$name $version is there twice for $suite"
     install -m644 "$deb" "$file"
+    if [[ "$name" == linuxhello-archive-keyring ]]; then
+      [[ ! -e "$repo/${name}_$suite.deb" ]] || die "$name is there in two versions for $suite"
+      install -m644 "$deb" "$repo/${name}_$suite.deb"
+    fi
   done
 }
 
