@@ -1,15 +1,19 @@
 //! Any bytes as a D-Bus message for the PAM module's codec: reading never panics, a length
-//! above the limit is refused before anything is read, and a message that reads has a length that
-//! matches its header.
+//! above the limit is refused before anything is read, a message that is too long to be read still says
+//! where it ends, and a message that reads has a length that matches its header.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pam_linuxhello::client::wire::{parse, total_length, MAX_MESSAGE};
+use pam_linuxhello::client::wire::{frame_length, parse, total_length, MAX_FRAME, MAX_MESSAGE};
 
 fuzz_target!(|data: &[u8]| {
     if let Some(head) = data.get(..16).and_then(|h| <&[u8; 16]>::try_from(h).ok()) {
         if let Ok(total) = total_length(head) {
             assert!(total <= MAX_MESSAGE);
+            assert_eq!(frame_length(head), Ok(total));
+        }
+        if let Ok(frame) = frame_length(head) {
+            assert!((16..=MAX_FRAME).contains(&frame));
         }
     }
     if parse(data).is_ok() {

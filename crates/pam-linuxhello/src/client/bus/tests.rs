@@ -118,6 +118,24 @@ pub(crate) fn unreadable_signal(member: &str, sender: &str) -> Vec<u8> {
     bytes
 }
 
+/// A well-formed signal that is longer than the module reads.
+pub(crate) fn oversized_signal(member: &str, sender: &str) -> Vec<u8> {
+    let text = "x".repeat(super::super::wire::MAX_MESSAGE + 1);
+    encode_for_tests(&signal(member, sender, vec![Value::Str(text)]))
+}
+
+/// A signal whose header the codec cannot read: the sender's field has the type `i`.
+fn signal_with_an_unreadable_header(member: &str, sender: &str) -> Vec<u8> {
+    let mut bytes = encode_for_tests(&signal(member, sender, vec![]));
+    let at = bytes
+        .windows(4)
+        .position(|w| w == [7, 1, b's', 0])
+        .expect("the sender field");
+    bytes[at + 2] = b'i';
+    assert!(super::super::wire::parse_header(&bytes).is_err());
+    bytes
+}
+
 #[test]
 fn a_missing_socket_is_unreachable_at_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -314,6 +332,115 @@ fn a_signal_whose_body_cannot_be_read_is_skipped_not_an_error() {
     server.join().unwrap();
 }
 
+/// Sends `hostile` while a call waits for its reply and again while a signal is awaited, and checks that
+/// both still arrive.
+fn is_passed_over(hostile: Vec<u8>) {
+    let (_dir, path, listener) = listen();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut peer = Peer::new(stream);
+        peer.accept_auth();
+        peer.hello();
+        let call = peer.read();
+        peer.send_raw(&hostile);
+        peer.reply(&call, vec![]);
+        peer.send_raw(&hostile);
+        peer.send_raw(&hostile);
+        peer.send(&signal("Closed", ":1.5", vec![Value::Str("p".into())]));
+        thread::sleep(Duration::from_millis(200));
+    });
+    let mut bus = Bus::connect(&path, Duration::from_millis(500)).unwrap();
+    bus.trust_signals_from(":1.5".into());
+    let soon = || Instant::now() + Duration::from_secs(2);
+    assert_eq!(
+        bus.call("d", "/p", "i", "Subscribe", &[], soon()),
+        Ok(vec![])
+    );
+    let heard = bus.next_signal(soon()).unwrap().unwrap();
+    assert_eq!(heard.member.as_deref(), Some("Closed"));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_signal_longer_than_the_limit_is_passed_over() {
+    // Any user may send one to any connection. Its length was checked before its sender, so it ended
+    // the attempt as "unavailable" (R-03).
+    is_passed_over(oversized_signal("Result", ":1.99"));
+}
+
+#[test]
+fn a_signal_whose_header_cannot_be_read_is_passed_over() {
+    is_passed_over(signal_with_an_unreadable_header("Result", ":1.99"));
+}
+
+#[test]
+fn an_answer_longer_than_the_limit_fails_the_call_at_once() {
+    // Only the called connection can answer. Passing its answer over would wait for the deadline.
+    let (_dir, path, listener) = listen();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut peer = Peer::new(stream);
+        peer.accept_auth();
+        peer.hello();
+        let call = peer.read();
+        let mut answer = oversized_signal("Result", ":1.5");
+        answer[1] = 2;
+        let _ = peer.writer.write_all(&answer);
+        drop(call);
+    });
+    let mut bus = Bus::connect(&path, Duration::from_millis(500)).unwrap();
+    let started = Instant::now();
+    assert_eq!(
+        bus.call("d", "/p", "i", "Get", &[], started + Duration::from_secs(5)),
+        Err(BusError::Malformed)
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    drop(bus);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_message_cut_off_by_a_deadline_is_finished_later() {
+    // The module looks for signals for 20 ms at a time. A message that is still arriving when that time
+    // is over, somebody else's long one or the Agent's own, must not end the attempt (R-03).
+    let (_dir, path, listener) = listen();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut peer = Peer::new(stream);
+        peer.accept_auth();
+        peer.hello();
+        let long = oversized_signal("Result", ":1.99");
+        let own = encode_for_tests(&signal("Closed", ":1.5", vec![Value::Str("p".into())]));
+        for part in [
+            &long[..7],
+            &long[7..5000],
+            &[&long[5000..], &own[..9]].concat(),
+            &own[9..40],
+            &own[40..],
+        ] {
+            peer.send_raw(part);
+            wait.recv().unwrap();
+        }
+    });
+    let mut bus = Bus::connect(&path, Duration::from_millis(500)).unwrap();
+    bus.trust_signals_from(":1.5".into());
+    for _ in 0..4 {
+        assert_eq!(
+            bus.next_signal(Instant::now() + Duration::from_millis(50)),
+            Ok(None)
+        );
+        go.send(()).unwrap();
+    }
+    let heard = bus
+        .next_signal(Instant::now() + Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert_eq!(heard.member.as_deref(), Some("Closed"));
+    go.send(()).unwrap();
+    server.join().unwrap();
+}
+
 #[test]
 fn a_flood_of_signals_while_a_call_waits_is_bounded() {
     let (_dir, path, listener) = listen();
@@ -460,56 +587,112 @@ fn connect_within_says_unreachable_for_a_path_nobody_listens_on() {
     assert!(matches!(stream, Err(BusError::Unreachable)));
 }
 
+/// A real dbus-daemon on a socket in a fresh directory, stopped when dropped.
+struct RealBus {
+    socket: std::path::PathBuf,
+    daemon: std::process::Child,
+    _dir: tempfile::TempDir,
+}
+
+impl RealBus {
+    /// Starts it; `None` where dbus-daemon or dbus-send is not installed.
+    fn start() -> Option<Self> {
+        if !Path::new("/usr/bin/dbus-daemon").exists() || !Path::new("/usr/bin/dbus-send").exists()
+        {
+            eprintln!("dbus-daemon or dbus-send is not installed; skipped");
+            return None;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("bus");
+        let config = dir.path().join("bus.conf");
+        std::fs::write(
+            &config,
+            format!(
+                "<busconfig><type>session</type><listen>unix:path={}</listen>\
+                 <auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+                 <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+                socket.display()
+            ),
+        )
+        .unwrap();
+        let daemon = std::process::Command::new("/usr/bin/dbus-daemon")
+            .arg(format!("--config-file={}", config.display()))
+            .arg("--nofork")
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        Some(Self {
+            socket,
+            daemon,
+            _dir: dir,
+        })
+    }
+
+    /// Runs dbus-send on this bus with `args`.
+    fn send(&self, args: &[&str]) {
+        let sent = std::process::Command::new("dbus-send")
+            .arg(format!("--bus=unix:path={}", self.socket.display()))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(sent.status.success(), "{sent:?}");
+    }
+}
+
+impl Drop for RealBus {
+    fn drop(&mut self) {
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
+}
+
+#[test]
+fn a_long_signal_over_a_real_bus_is_passed_over() {
+    // The real dbus-daemon does deliver another connection's long signal, and what comes after it is
+    // still heard (R-03). The first connection to a bus is called `:1.0`.
+    let Some(real) = RealBus::start() else { return };
+    let limit = Duration::from_secs(2);
+    let mut bus = Bus::connect(&real.socket, limit).unwrap();
+    bus.watch_owner("io.example.Watched", Instant::now() + limit)
+        .unwrap();
+    bus.trust_signals_from(":1.999".into());
+    let long = format!("string:{}", "x".repeat(super::super::wire::MAX_MESSAGE));
+    real.send(&["--type=signal", "--dest=:1.0", "/a", "a.b.Result", &long]);
+    real.send(&[
+        "--print-reply",
+        "--dest=org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus.RequestName",
+        "string:io.example.Watched",
+        "uint32:0",
+    ]);
+    let heard = bus.next_signal(Instant::now() + limit).unwrap().unwrap();
+    assert_eq!(heard.member.as_deref(), Some("NameOwnerChanged"));
+}
+
 #[test]
 fn a_real_bus_reports_that_the_watched_name_lost_its_owner() {
     // Against the real dbus-daemon, when it is installed: the match rule is accepted, and the bus's
     // own NameOwnerChanged reaches the module although the module trusts only one other sender.
-    if !Path::new("/usr/bin/dbus-daemon").exists() || !Path::new("/usr/bin/dbus-send").exists() {
-        eprintln!("dbus-daemon or dbus-send is not installed; skipped");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("bus");
-    let config = dir.path().join("bus.conf");
-    std::fs::write(
-        &config,
-        format!(
-            "<busconfig><type>session</type><listen>unix:path={}</listen>\
-             <auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
-             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
-            socket.display()
-        ),
-    )
-    .unwrap();
-    let mut daemon = std::process::Command::new("/usr/bin/dbus-daemon")
-        .arg(format!("--config-file={}", config.display()))
-        .arg("--nofork")
-        .spawn()
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
-    while !socket.exists() && Instant::now() < until {
-        thread::sleep(Duration::from_millis(10));
-    }
+    let Some(real) = RealBus::start() else { return };
     let limit = Duration::from_secs(2);
-    let mut watcher = Bus::connect(&socket, limit).unwrap();
+    let mut watcher = Bus::connect(&real.socket, limit).unwrap();
     watcher
         .watch_owner("io.example.Watched", Instant::now() + limit)
         .unwrap();
     watcher.trust_signals_from(":1.999".into());
     // dbus-send takes the name and leaves the bus at once, which gives it up again.
-    let sent = std::process::Command::new("dbus-send")
-        .arg(format!("--bus=unix:path={}", socket.display()))
-        .args([
-            "--print-reply",
-            "--dest=org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus.RequestName",
-            "string:io.example.Watched",
-            "uint32:0",
-        ])
-        .output()
-        .unwrap();
-    assert!(sent.status.success(), "{sent:?}");
+    real.send(&[
+        "--print-reply",
+        "--dest=org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus.RequestName",
+        "string:io.example.Watched",
+        "uint32:0",
+    ]);
     let mut seen = Vec::new();
     while let Some(message) = watcher.next_signal(Instant::now() + limit).unwrap() {
         if let [Value::Str(name), Value::Str(old), Value::Str(new)] = message.body.as_slice() {
@@ -519,8 +702,6 @@ fn a_real_bus_reports_that_the_watched_name_lost_its_owner() {
             }
         }
     }
-    let _ = daemon.kill();
-    let _ = daemon.wait();
     assert_eq!(
         seen,
         [
