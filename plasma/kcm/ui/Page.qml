@@ -20,6 +20,7 @@ KCM.SimpleKCM {
     property string picture: ""       // a kind of MethodPicture; empty for none
     // How things stand, for the box at the top: { mood, headline, detail } of status.js, or null for no box.
     property var state: null
+    property string statePicture: "" // a kind of MethodPicture inside that box; empty for none
     // What the pages say it with; the sections read the same.
     readonly property var facts: ({
         hasPin: Pin.isSet(agentSettings.pinJson), locked: Pin.lockedSentence(agentSettings.statusJson), codes: Status.codes(agentSettings.statusJson),
@@ -31,6 +32,10 @@ KCM.SimpleKCM {
     readonly property alias settings: agentSettings
     readonly property alias link: agentLink
     default property alias own: ownPart.data
+
+    // The pages by the names of their descriptions, for the person who has to open one by hand.
+    readonly property var names: ({ kcm_linuxhello_pin: "PIN", kcm_linuxhello_fingerprint: "Fingerprint", kcm_linuxhello_face: "Face", kcm_linuxhello_passkeys: "Passkeys" })
+    function go(name) { agentSettings.openPage(name); }
 
     AgentLink {
         id: agentLink
@@ -68,6 +73,16 @@ KCM.SimpleKCM {
             mood: shown ? shown.mood : "todo"
             headline: shown ? shown.headline : ""
             detail: shown ? shown.detail : ""
+            picture: shown && agentLink.reachable ? page.statePicture : ""
+            action: shown && shown.action ? shown.action : ""
+            onActed: page.go(shown.page)
+        }
+        Kirigami.InlineMessage {
+            objectName: "not-opened"
+            Layout.fillWidth: true
+            visible: agentSettings.pageNotOpened !== ""
+            type: Kirigami.MessageType.Information
+            text: "The page could not be opened from here. Choose " + (page.names[agentSettings.pageNotOpened] || "it") + " in System Settings, under Linux Hello."
         }
         Kirigami.InlineMessage {
             objectName: "refused"

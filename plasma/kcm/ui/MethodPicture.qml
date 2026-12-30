@@ -1,11 +1,11 @@
-// A picture for each way to sign in: a fingerprint, the number keys, or the outline of a face (#774). It tells the
+// A picture for each way to sign in: a fingerprint, the number keys, or the outline of a face, and a key for passkeys (#774). It tells the
 // person at a glance what is asked for, before they read a word. Drawn here and not kept as an image file, so that the
 // confined passkey window needs to read nothing more. For that window and the settings page.
 import QtQuick
 
 Canvas {
     id: root
-    property string kind: "fingerprint"   // "fingerprint", "pin" or "face"
+    property string kind: "fingerprint"   // "fingerprint", "pin", "face" or "passkey"
     property color ink: "#f8982a"
     implicitWidth: 100
     implicitHeight: 100
@@ -31,6 +31,7 @@ Canvas {
         c.lineJoin = "round";
         if (kind === "pin") drawKeys(c);
         else if (kind === "face") drawFace(c);
+        else if (kind === "passkey") drawKey(c);
         else drawPrint(c);
     }
 
@@ -55,6 +56,13 @@ Canvas {
             c.beginPath(); c.roundedRect(x, y, 20, 19, 5, 5); c.stroke();
             c.fillText(i === 9 ? "0" : String(i + 1), x + 10, y + 10);
         }
+    }
+
+    // A key: its ring on the left, two teeth on the right.
+    function drawKey(c) {
+        c.beginPath(); c.arc(28, 50, 20, 0, 2 * Math.PI); c.stroke();
+        c.beginPath(); c.moveTo(48, 50); c.lineTo(94, 50); c.lineTo(94, 66); c.moveTo(78, 50); c.lineTo(78, 62); c.stroke();
+        c.beginPath(); c.arc(22, 50, 4, 0, 2 * Math.PI); c.fill();
     }
 
     // A head with ears, eyes, nose and mouth, in the corners of a camera's frame.
