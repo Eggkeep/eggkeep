@@ -601,6 +601,10 @@ fn the_window_learns_whether_the_reader_runs() {
         async_io::Timer::after(Duration::from_millis(50)).await;
         methods_become(&window, request, &["fingerprint-starting", "pin"]).await;
         tpm_says.send(true).unwrap();
+        // Nor is one asked for before the window has read which request it shows (R-36).
+        async_io::Timer::after(Duration::from_millis(100)).await;
+        methods_become(&window, request, &["fingerprint-starting", "pin"]).await;
+        assert_eq!(shown(&window).await.expect("its request").0, request);
         methods_become(&window, request, &["fingerprint", "pin"]).await;
         for _ in 0..3 {
             touch

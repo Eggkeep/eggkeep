@@ -2474,7 +2474,7 @@ impl AgentService {
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(u64, String), AgentError> {
         // One look at the caller and the desk: `Some(None)` is the window with a page's question.
-        let read = |desk: &Desk, uid| match desk.waiting(uid) {
+        let read = |desk: &Desk, uid| match desk.read(uid) {
             Some(waiting) => Some(Some(waiting)),
             None => desk.question(uid).map(|_| None),
         };
