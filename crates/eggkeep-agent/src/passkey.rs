@@ -1124,7 +1124,7 @@ impl PasskeyBackend {
                     return (status(ctap_status::KEEPALIVE_CANCEL), Some(true));
                 }
                 let id = if request.rk {
-                    match self.keep(uid, request, rp_hash, &made) {
+                    match self.keep(uid, request, rp_hash, &made, cancel) {
                         Ok(id) => id,
                         Err(code) => return (status(code), Some(true)),
                     }
@@ -1174,13 +1174,16 @@ impl PasskeyBackend {
 
 impl PasskeyBackend {
     /// Keeps a resident passkey just made: a record with a new handle. Returns its credential ID,
-    /// or the CTAP2 status of the refusal.
+    /// or the CTAP2 status of the refusal. `cancel` gets the way back: a browser that gives up from now
+    /// on, until the helper has the answer, leaves the list as it was
+    /// (`a_creation_cancelled_just_after_it_was_saved_brings_the_earlier_passkey_back`, #952).
     fn keep(
         &self,
         uid: u32,
         request: &Request,
         rp_hash: [u8; 32],
         made: &MadeCredential,
+        cancel: &Cancel,
     ) -> Result<Vec<u8>, u8> {
         let index = self.index.as_ref().ok_or(UNSUPPORTED_OPTION)?;
         let handle = credindex::new_handle().map_err(|_| ERR_OTHER)?;
@@ -1196,10 +1199,21 @@ impl PasskeyBackend {
             site_key: made.site_key.clone(),
             key: made.key.clone(),
         };
-        match index.put(uid, record) {
-            Ok(()) => Ok(credindex::resident_id(&handle)),
-            Err(IndexError::Full) => Err(KEY_STORE_FULL),
-            Err(_) => Err(ERR_OTHER),
+        let earlier = match index.put(uid, record) {
+            Ok(earlier) => earlier,
+            Err(IndexError::Full) => return Err(KEY_STORE_FULL),
+            Err(_) => return Err(ERR_OTHER),
+        };
+        let index = Arc::clone(index);
+        let kept = cancel.take_back_with(move || {
+            if index.take_back(uid, &handle, earlier).is_err() {
+                eprintln!("eggkeep-agent: a cancelled passkey is still in the list");
+            }
+        });
+        if kept {
+            Ok(credindex::resident_id(&handle))
+        } else {
+            Err(ctap_status::KEEPALIVE_CANCEL)
         }
     }
 }

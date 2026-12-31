@@ -12,6 +12,11 @@
 //! answers, when the helper cancels it (`0x2D`, `a_cancelled_ctap_request_ends_its_prompt`) or
 //! after [`CTAP_LIMIT`] (`0x2F`).
 //!
+//! A cancel can also come just after the back end answered, while the answer is on its way to the
+//! helper. The helper then tells the browser "cancelled", so what the request changed is taken back:
+//! the last finished request of each user can still be cancelled until the next one starts
+//! (`a_cancel_after_the_end_takes_back_only_the_last_request`, #952).
+//!
 //! The back end decides what to answer. [`NoProvider`] is the one until the provider and prompt
 //! issues: no `uv`, no `rk`, no passkey, and creating one is `Unavailable`.
 
@@ -220,31 +225,74 @@ pub fn check_params(command: Command, params: &Fields) -> Result<(), ApiError> {
 /// The token a back end watches while it waits for the user: fired when the helper cancels the
 /// request or its time is up.
 #[derive(Clone, Debug, Default)]
-pub struct Cancel(Arc<(Mutex<bool>, Condvar)>);
+pub struct Cancel(Arc<(Mutex<Token>, Condvar)>);
+
+/// What a [`Cancel`] holds.
+#[derive(Default)]
+struct Token {
+    /// Whether it was fired.
+    fired: bool,
+    /// Takes back what the request changed; run once, when the token is fired.
+    take_back: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Token")
+            .field("fired", &self.fired)
+            .finish_non_exhaustive()
+    }
+}
 
 impl Cancel {
-    /// Fires the token and wakes every waiter.
+    /// Fires the token, wakes every waiter and takes back what the request changed.
     pub fn fire(&self) {
-        let (fired, woken) = &*self.0;
-        *fired.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        let (token, woken) = &*self.0;
+        let take_back = {
+            let mut token = token.lock().unwrap_or_else(PoisonError::into_inner);
+            token.fired = true;
+            token.take_back.take()
+        };
         woken.notify_all();
+        if let Some(take_back) = take_back {
+            take_back();
+        }
+    }
+
+    /// The request changed something that a cancel from now on must take back with `take_back`. When
+    /// the token was fired already, runs it at once and returns `false`: the request is cancelled
+    /// (`a_step_given_to_a_fired_token_runs_at_once`).
+    #[must_use]
+    pub fn take_back_with(&self, take_back: impl FnOnce() + Send + 'static) -> bool {
+        let mut token = self.0 .0.lock().unwrap_or_else(PoisonError::into_inner);
+        if token.fired {
+            drop(token);
+            take_back();
+            return false;
+        }
+        token.take_back = Some(Box::new(take_back));
+        true
     }
 
     /// Whether the token was fired.
     #[must_use]
     pub fn is_fired(&self) -> bool {
-        *self.0 .0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0
+             .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fired
     }
 
     /// Waits until the token is fired or `limit` has passed; `true` when it was fired.
     #[must_use]
     pub fn wait(&self, limit: Duration) -> bool {
-        let (fired, woken) = &*self.0;
-        let guard = fired.lock().unwrap_or_else(PoisonError::into_inner);
+        let (token, woken) = &*self.0;
+        let guard = token.lock().unwrap_or_else(PoisonError::into_inner);
         let (guard, _) = woken
-            .wait_timeout_while(guard, limit, |fired| !*fired)
+            .wait_timeout_while(guard, limit, |token| !token.fired)
             .unwrap_or_else(PoisonError::into_inner);
-        *guard
+        guard.fired
     }
 }
 
@@ -301,10 +349,19 @@ impl CtapBackend for NoProvider {
 /// number the helper gave it and its cancel token.
 #[derive(Clone, Default)]
 pub struct Pending {
-    /// The request of each uid that has one.
-    requests: Arc<Mutex<HashMap<u32, (u32, Cancel)>>>,
+    /// The requests of every user.
+    requests: Arc<Mutex<Requests>>,
     /// How long a request may wait; [`CTAP_LIMIT`] unless a test shortens it.
     limit: Option<Duration>,
+}
+
+/// The requests of every user, each with the number the helper gave it and its cancel token.
+#[derive(Default)]
+struct Requests {
+    /// The request of each uid that has one in flight.
+    in_flight: HashMap<u32, (u32, Cancel)>,
+    /// The last request of each uid that was answered, until its next one starts.
+    finished: HashMap<u32, (u32, Cancel)>,
 }
 
 /// Forgets a request when its call ends, however it ends.
@@ -320,8 +377,8 @@ struct Registered<'a> {
 impl Drop for Registered<'_> {
     fn drop(&mut self) {
         let mut requests = self.pending.lock();
-        if requests.get(&self.uid).map(|(number, _)| *number) == Some(self.request) {
-            requests.remove(&self.uid);
+        if requests.in_flight.get(&self.uid).map(|(number, _)| *number) == Some(self.request) {
+            requests.in_flight.remove(&self.uid);
         }
     }
 }
@@ -336,8 +393,8 @@ impl Pending {
         }
     }
 
-    /// The map of requests.
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u32, (u32, Cancel)>> {
+    /// The requests.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Requests> {
         self.requests.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -357,10 +414,12 @@ impl Pending {
         let cancel = Cancel::default();
         {
             let mut requests = self.lock();
-            if requests.contains_key(&uid) {
+            if requests.in_flight.contains_key(&uid) {
                 return Err(ApiError::Unavailable);
             }
-            requests.insert(uid, (request, cancel.clone()));
+            // The key takes a new request only once the helper has answered the one before: it is final.
+            requests.finished.remove(&uid);
+            requests.in_flight.insert(uid, (request, cancel.clone()));
         }
         let _registered = Registered {
             pending: self,
@@ -386,11 +445,17 @@ impl Pending {
                 return Ok((ctap_status::USER_ACTION_TIMEOUT, Fields::new()));
             }
             match receiver.recv_timeout(left.min(CANCEL_POLL)) {
-                Ok(answer) if cancel.is_fired() => {
-                    drop(answer);
-                    return Ok((ctap_status::KEEPALIVE_CANCEL, Fields::new()));
+                Ok(answer) => {
+                    // One step under the lock that every cancel takes: a request is cancelled in flight, or
+                    // finished with this answer, never both.
+                    let mut requests = self.lock();
+                    if cancel.is_fired() {
+                        return Ok((ctap_status::KEEPALIVE_CANCEL, Fields::new()));
+                    }
+                    requests.in_flight.remove(&uid);
+                    requests.finished.insert(uid, (request, cancel));
+                    return answer;
                 }
-                Ok(answer) => return answer,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ApiError::Unavailable),
             }
@@ -399,18 +464,24 @@ impl Pending {
 
     /// Ends whatever request the key of `uid` has in flight: its call answers `0x2D`. The virtual
     /// key manager calls it before it removes the key (ADR-0033, decision 6); a key without a
-    /// request changes nothing.
+    /// request changes nothing, and a finished one stays as it ended: the browser may have its answer
+    /// (`removing_the_key_takes_back_no_finished_request`).
     pub fn end_key(&self, uid: u32) {
-        if let Some((_, cancel)) = self.lock().get(&uid) {
+        if let Some((_, cancel)) = self.lock().in_flight.get(&uid) {
             cancel.fire();
         }
     }
 
-    /// Cancels request `request` of `uid`; a request that is not in flight changes nothing.
+    /// Cancels request `request` of `uid`. When it is the last one that finished, what it changed is
+    /// taken back: the helper cancels only a request whose answer it has not written, and then never
+    /// writes a success (#951). Any other request changes nothing.
     pub fn cancel(&self, uid: u32, request: u32) {
-        if let Some((number, cancel)) = self.lock().get(&uid) {
-            if *number == request {
-                cancel.fire();
+        let requests = self.lock();
+        for known in [&requests.in_flight, &requests.finished] {
+            if let Some((number, cancel)) = known.get(&uid) {
+                if *number == request {
+                    cancel.fire();
+                }
             }
         }
     }
@@ -868,5 +939,58 @@ mod tests {
             Some(Ok(ctap_status::OK)),
             "another user's request runs on"
         );
+    }
+
+    /// Runs request `request` of `uid` to a success that `undone` counts when it is taken back.
+    fn finished(pending: &Pending, uid: u32, request: u32, undone: &Arc<Mutex<Vec<u32>>>) {
+        let undone = Arc::clone(undone);
+        let answer = pending.run(uid, request, move |cancel| {
+            assert!(cancel.take_back_with(move || undone.lock().unwrap().push(request)));
+            Ok((ctap_status::OK, Fields::new()))
+        });
+        assert_eq!(answer.map(|(status, _)| status), Ok(ctap_status::OK));
+    }
+
+    #[test]
+    fn a_cancel_after_the_end_takes_back_only_the_last_request() {
+        let pending = Pending::default();
+        let undone = Arc::new(Mutex::new(Vec::new()));
+        finished(&pending, 1000, 1, &undone);
+        pending.cancel(1000, 2);
+        pending.cancel(1001, 1);
+        assert!(
+            undone.lock().unwrap().is_empty(),
+            "another number, another user"
+        );
+        pending.cancel(1000, 1);
+        pending.cancel(1000, 1);
+        assert_eq!(*undone.lock().unwrap(), [1], "once");
+        // A new request makes the one before it final.
+        finished(&pending, 1000, 3, &undone);
+        finished(&pending, 1000, 4, &undone);
+        pending.cancel(1000, 3);
+        assert_eq!(*undone.lock().unwrap(), [1]);
+        pending.cancel(1000, 4);
+        assert_eq!(*undone.lock().unwrap(), [1, 4]);
+    }
+
+    #[test]
+    fn removing_the_key_takes_back_no_finished_request() {
+        let pending = Pending::default();
+        let undone = Arc::new(Mutex::new(Vec::new()));
+        finished(&pending, 1000, 1, &undone);
+        pending.end_key(1000);
+        assert!(undone.lock().unwrap().is_empty(), "the browser has it");
+    }
+
+    #[test]
+    fn a_step_given_to_a_fired_token_runs_at_once() {
+        let cancel = Cancel::default();
+        cancel.fire();
+        let undone = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&undone);
+        assert!(!cancel.take_back_with(move || *count.lock().unwrap() += 1));
+        cancel.fire();
+        assert_eq!(*undone.lock().unwrap(), 1);
     }
 }

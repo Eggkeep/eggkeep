@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::audit::{AuditSink, Event};
-use crate::bus::ctap::{Cancel, Command, Fields};
+use crate::bus::ctap::{Cancel, Command, Fields, Pending};
 use crate::pinlock::service::Limits;
 use crate::pinlock::store::PinLockFile;
 use crate::webauthn::{encode_credential_id, rp_id_hash, FLAG_AT, FLAG_UP, FLAG_UV};
@@ -1169,6 +1169,31 @@ fn a_creation_cancelled_while_the_key_is_made_keeps_the_earlier_passkey() {
         kept[0].handle, [7; 16],
         "the earlier passkey is still there"
     );
+}
+
+/// The same, a moment later: the passkey is saved and the request over when the cancel comes (#952).
+#[test]
+fn a_creation_cancelled_just_after_it_was_saved_brings_the_earlier_passkey_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, index) = setup_with_index(FakePresence::new(Ok(())), FakeKeys::default(), &dir);
+    let earlier = IndexRecord {
+        user_id: vec![9; 16],
+        ..stored("github.com", 9, 7, 1)
+    };
+    index.put(1000, earlier.clone()).unwrap();
+    let kept = || index.for_rp(1000, &rp_id_hash("github.com")).unwrap();
+    let pending = Pending::default();
+    let backend = Arc::new(s.backend);
+    let mine = Arc::clone(&backend);
+    let answer = pending.run(1000, 1, move |cancel| {
+        let params = resident_creation(true);
+        mine.answer(Command::MakeCredential, 1000, &params, cancel, &|| {})
+    });
+    assert_eq!(answer.map(|(status, _)| status), Ok(ctap_status::OK));
+    assert_eq!(kept().len(), 1);
+    assert_ne!(kept()[0].handle, earlier.handle, "it was replaced");
+    pending.cancel(1000, 1);
+    assert_eq!(kept(), [earlier]);
 }
 
 #[test]
