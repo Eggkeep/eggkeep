@@ -166,7 +166,7 @@ sudo eggkeep-pam enable login
 sudo eggkeep-greetd switch
 ```
 
-Nothing changes until you restart the computer. The login screen uses the keyboard layout of the computer, the one in `/etc/default/keyboard`, which Ubuntu asked for when it was installed. A layout that you chose only in your desktop's own settings does not count here.
+Nothing changes until you restart the computer. The login screen uses the keyboard layout of the computer, the one in `/etc/default/keyboard`, which Ubuntu asked for when it was installed. A layout that you chose only in your desktop's own settings does not count here. The screen says at the bottom left which layout is in use. If the file names several, the keys that it sets change between them, or Alt+Shift if it sets none.
 
 On Ubuntu 26.04 you can do the same without a terminal: System Settings, *Eggkeep*, **Login page**. There you also choose a wallpaper for the login screen and your own picture. Everybody who uses the computer sees the login screen, so an administrator has to agree to a change; your own picture is yours alone. The wallpaper is a PNG or JPEG picture of at most 20 MB.
 
