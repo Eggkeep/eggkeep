@@ -219,6 +219,18 @@ pub enum Error {
     Write(io::Error),
 }
 
+impl Error {
+    /// Whether the kernel has no `uhid` module, so that no key can exist on this computer:
+    /// `/dev/uhid` is not there, or nothing in the kernel answers behind it (`ENXIO`, `ENODEV`).
+    #[must_use]
+    pub fn is_missing_module(&self) -> bool {
+        /// "No such device or address" and "No such device" in `errno(3)`.
+        const NOTHING_BEHIND_IT: [i32; 2] = [6, 19];
+        matches!(self, Self::Open(e) if e.kind() == io::ErrorKind::NotFound
+            || e.raw_os_error().is_some_and(|n| NOTHING_BEHIND_IT.contains(&n)))
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

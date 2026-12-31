@@ -30,6 +30,7 @@ An *alpha* is an early version for people who expect faults.
 | **System** | Ubuntu 26.04 or 24.04 with KDE Plasma, such as Kubuntu, on a 64-bit Intel or AMD processor |
 | **Security chip** | A TPM 2.0. `ls /dev/tpmrm0` must show it. Without it nothing can be set up. Many computers have one that is turned off in the firmware settings |
 | **For a finger** | A fingerprint reader that Ubuntu knows. `fprintd-list "$USER"` names it once the package `fprintd` is installed |
+| **In a virtual machine** | For passkeys, the kernel module `uhid`, with which Eggkeep makes a security key in software. Ubuntu 24.04's small kernel for virtual machines comes without it, and then no website finds a passkey. `modinfo uhid` says whether you have it. If not: `sudo apt install "linux-modules-extra-$(uname -r)"`, then restart. A later kernel update needs the same again |
 | **For your face** | An infrared camera, as laptops made for Windows Hello have, and the program Howdy. [How to install it](packages.md#use-your-face) |
 
 Ubuntu 24.04 gets less: no pages in System Settings, because they need Plasma 6, and KDE's window for administrator tasks takes the account password only.

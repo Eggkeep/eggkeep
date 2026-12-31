@@ -92,10 +92,43 @@ fn lock(keys: &Shared) -> MutexGuard<'_, Box<dyn KeySet>> {
     keys.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What the log says about keys that cannot be created. The Agent asks again at every change of
+/// the sessions, so a failure is told once, and again only after a key was created or when the
+/// reason changes.
+#[derive(Default)]
+struct Complaint(Option<String>);
+
+impl Complaint {
+    /// The line to write after a creation that ended with `result`, if there is something new to
+    /// say. It names no user.
+    fn after(&mut self, result: &Result<Created, Error>) -> Option<String> {
+        let Err(error) = result else {
+            self.0 = None;
+            return None;
+        };
+        let line = if error.is_missing_module() {
+            format!(
+                "passkeys cannot work, because this kernel has no uhid module ({error}). On \
+                 Ubuntu it is in the package linux-modules-extra of the running kernel; restart \
+                 the computer after installing it."
+            )
+        } else {
+            format!("passkeys cannot work now: {error}")
+        };
+        if self.0.as_ref() == Some(&line) {
+            return None;
+        }
+        self.0 = Some(line.clone());
+        Some(line)
+    }
+}
+
 /// The object served at [`CTAP_OBJECT_PATH`].
 struct Ctap {
     /// The keys that exist now.
     keys: Shared,
+    /// What the log was told about keys that could not be created.
+    complaint: Mutex<Complaint>,
     /// Reads the text of `/etc/passwd` on each call; a stand-in in tests.
     passwd: Box<dyn Fn() -> String + Send + Sync>,
 }
@@ -114,8 +147,16 @@ impl Ctap {
         if !names_a_user(uid, &(self.passwd)()) {
             return Err(CtapError::InvalidArgument("no such user".to_string()));
         }
-        self.keys()
-            .create(uid)
+        let result = self.keys().create(uid);
+        let line = self
+            .complaint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .after(&result);
+        if let Some(line) = line {
+            eprintln!("eggkeep-ctap: {line}");
+        }
+        result
             .map(|_| ())
             .map_err(|_| CtapError::Unavailable("cannot create the security key".to_string()))
     }
@@ -143,6 +184,7 @@ where
 {
     let ctap = Ctap {
         keys: Arc::new(Mutex::new(Box::new(keys))),
+        complaint: Mutex::default(),
         passwd: Box::new(passwd),
     };
     builder
@@ -189,6 +231,7 @@ where
             CTAP_OBJECT_PATH,
             Ctap {
                 keys: Arc::clone(&keys),
+                complaint: Mutex::default(),
                 passwd: Box::new(passwd),
             },
         )
@@ -254,6 +297,42 @@ mod tests {
         assert!(!names_a_user(1001, passwd));
         assert!(!names_a_user(7, passwd));
         assert!(!names_a_user(1000, ""));
+    }
+
+    /// A failed opening of `/dev/uhid` with the error number `errno`.
+    fn cannot_open(errno: i32) -> Result<Created, Error> {
+        Err(Error::Open(std::io::Error::from_raw_os_error(errno)))
+    }
+
+    #[test]
+    fn a_missing_uhid_module_is_named_with_what_to_do() {
+        // ENOENT, ENXIO, ENODEV: no file, or nothing behind it.
+        for errno in [2, 6, 19] {
+            let line = Complaint::default().after(&cannot_open(errno)).unwrap();
+            assert!(line.contains("no uhid module"), "{errno}: {line}");
+            assert!(line.contains("linux-modules-extra"), "{errno}: {line}");
+        }
+    }
+
+    #[test]
+    fn another_error_does_not_blame_the_module() {
+        let write = Err(Error::Write(std::io::Error::from_raw_os_error(19)));
+        // EACCES: the file is there, and the helper may not open it.
+        for result in [cannot_open(13), write] {
+            let line = Complaint::default().after(&result).unwrap();
+            assert!(!line.contains("module"), "{line}");
+            assert!(line.contains("passkeys cannot work now"), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_same_failure_is_logged_once_until_a_key_was_created() {
+        let mut complaint = Complaint::default();
+        assert!(complaint.after(&cannot_open(2)).is_some());
+        assert!(complaint.after(&cannot_open(2)).is_none());
+        assert!(complaint.after(&cannot_open(13)).is_some(), "a new reason");
+        assert!(complaint.after(&Ok(Created::New)).is_none());
+        assert!(complaint.after(&cannot_open(13)).is_some(), "after a key");
     }
 
     #[test]
