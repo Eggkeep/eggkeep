@@ -17,7 +17,7 @@ TestCase {
     visible: true
 
     Component { id: fakeGreetd; FakeGreetd {} }
-    Component { id: greeterScreen; Greeter { quitWhenStarted: false } }
+    Component { id: greeterScreen; Greeter { quitWhenStarted: false; pictureFolder: ""; stillMoving: 50 } }
 
     // The view of state `index` of the board, as the screen builds it.
     function view(index) {
@@ -44,7 +44,7 @@ TestCase {
         verify(G.asking(view(0)));
         compare(G.placeholder(view(0)), "PIN");
         var screen = screenIn(0);
-        compare(findChild(screen, "question").text, States.QUESTION);
+        compare(findChild(screen, "question").text, "Type your PIN, touch the fingerprint reader or look at the camera.");
         verify(findChild(screen, "question").visible);
         verify(findChild(screen, "field").visible);
     }
@@ -192,6 +192,142 @@ TestCase {
         findChild(typing, "field").text = "12";
         wait(300);
         verify(!findChild(typing, "lookAgain").visible);
+    }
+
+    // The tones of the three pictures, in their order.
+    function tones(s) {
+        return G.pictures(s).map(function (p) { return p.method + ":" + p.tone; }).join(" ");
+    }
+    // What the Agent says when `method` recognised the person.
+    function matched(method) {
+        var o = {}; o[method] = "matched";
+        return JSON.stringify({ available: ["pin", "fingerprint", "face"], active: [], result: "success", outcomes: o });
+    }
+
+    function test_a_method_that_cannot_be_used_is_grey() {
+        compare(tones({ phase: "asking", question: States.QUESTION, attempt: { available: ["pin", "fingerprint", "face"] } }),
+                "pin:ready fingerprint:ready face:ready");
+        var restarted = view(9);
+        compare(tones(restarted), "pin:ready fingerprint:off face:off");
+        compare(G.pictures(restarted)[1].detail, "After your PIN");
+        var screen = screenIn(9);
+        screen.attemptJson = JSON.stringify(States.STATES[9].attempt);
+        verify(findChild(screen, "methods").visible);
+        compare(findChild(screen, "question").text, "Type your PIN.");
+    }
+
+    function test_the_pictures_follow_the_question_where_the_agent_says_nothing() {
+        compare(tones({ phase: "asking", question: States.QUESTION, attempt: {} }), "pin:ready fingerprint:ready face:ready");
+        compare(tones({ phase: "asking", question: "PIN (or touch the fingerprint sensor and press Enter):" }), "pin:ready fingerprint:ready face:off");
+        compare(tones({ phase: "asking", question: "Account password (or touch the fingerprint sensor and press Enter): " }), "pin:off fingerprint:ready face:off");
+        compare(tones({ phase: "asking", question: "Password:" }), "pin:off fingerprint:off face:off");
+    }
+
+    function test_while_nothing_is_known_no_method_is_called_unavailable() {
+        compare(tones(view(1)), "pin:ready fingerprint:ready face:ready");
+        compare(G.pictures(view(1))[1].detail, "");
+    }
+
+    function test_how_a_method_ended_is_shown_on_its_picture() {
+        compare(tones({ phase: "asking", question: States.QUESTION,
+                        attempt: { available: ["pin", "fingerprint", "face"], outcomes: { pin: "wrong-pin", fingerprint: "matched", face: "unavailable" } } }),
+                "pin:failed fingerprint:done face:off");
+    }
+
+    function test_a_recognised_finger_signs_in_without_enter() {
+        var screen = screenIn(0);
+        screen.begin();
+        screen.attemptJson = matched("fingerprint");
+        compare(screen.greetd.calls, ["begin alex", "answer "]);
+        // Once only, whatever the Agent says next.
+        screen.attemptJson = JSON.stringify({ available: ["pin"], result: "success", outcomes: { fingerprint: "matched" } });
+        compare(screen.greetd.calls.length, 2);
+    }
+
+    function test_a_finger_before_the_question_signs_in_when_it_comes() {
+        var fake = createTemporaryObject(fakeGreetd, test, { state: { phase: "waiting" } });
+        var screen = createTemporaryObject(greeterScreen, test, { greetd: fake });
+        screen.attemptJson = matched("fingerprint");
+        compare(fake.calls, []);
+        fake.state = States.STATES[0];
+        compare(fake.calls, ["answer "]);
+    }
+
+    function test_a_face_counts_only_after_a_sign_of_the_person() {
+        var screen = screenIn(0);
+        screen.begin();
+        screen.attemptJson = matched("face");
+        compare(screen.greetd.calls, ["begin alex"]);
+        compare(G.cards(screen.view)[0].text, G.FACE_SEEN);
+        findChild(screen, "field").forceActiveFocus();
+        keyClick(Qt.Key_Shift);
+        compare(screen.greetd.calls, ["begin alex", "answer "]);
+    }
+
+    function test_a_movement_of_the_mouse_is_a_sign_but_not_just_after_the_opening() {
+        var screen = screenIn(0);
+        screen.begin();
+        screen.attemptJson = matched("face");
+        mouseMove(screen, 30, 300);
+        mouseMove(screen, 40, 310);
+        verify(!screen.present);
+        tryCompare(screen, "movementCounts", true);
+        mouseMove(screen, 60, 330);
+        compare(screen.greetd.calls, ["begin alex", "answer "]);
+    }
+
+    function test_a_match_that_is_not_enough_sends_nothing() {
+        var screen = screenIn(0);
+        screen.begin();
+        screen.attemptJson = JSON.stringify({ available: ["pin", "fingerprint"], result: "", outcomes: { fingerprint: "matched" } });
+        compare(screen.greetd.calls, ["begin alex"]);
+    }
+
+    function test_the_button_asks_for_the_password_and_warns() {
+        var screen = screenIn(0);
+        screen.begin();
+        var button = findChild(screen, "password");
+        verify(button.visible);
+        compare(button.text, "Sign in with password");
+        button.clicked();
+        compare(screen.greetd.calls, ["begin alex", "answer password"]);
+        screen.greetd.state = { phase: "asking", question: "Password:", lines: [] };
+        compare(G.cards(screen.view)[0], { severity: "warning", text: G.PASSWORD_WARNING });
+        compare(tones(screen.view), "pin:off fingerprint:off face:off");
+        verify(button.visible);
+        button.clicked();
+        verify(!screen.password);
+        compare(screen.greetd.calls, ["begin alex", "answer password", "cancel", "begin alex"]);
+    }
+
+    function test_after_a_wrong_password_the_password_is_asked_for_again() {
+        var screen = screenIn(0);
+        screen.begin();
+        screen.usePassword();
+        screen.greetd.state = { phase: "waiting" };
+        screen.greetd.state = { phase: "refused", lines: [] };
+        screen.greetd.state = { phase: "waiting" };
+        screen.greetd.state = States.STATES[0];
+        compare(screen.greetd.calls, ["begin alex", "answer password", "begin alex", "answer password"]);
+    }
+
+    function test_typing_the_word_does_the_same_as_the_button() {
+        var screen = screenIn(0);
+        findChild(screen, "field").text = " Password ";
+        screen.submit();
+        verify(screen.password);
+    }
+
+    function test_the_button_is_not_there_where_the_password_is_asked_anyway() {
+        verify(!findChild(screenIn(6), "password").visible);
+        verify(!G.offerPassword({ phase: "asking", question: "Password:" }));
+    }
+
+    function test_the_persons_own_picture_takes_the_place_of_the_letter() {
+        var screen = screenIn(0);
+        compare(findChild(screen, "picture").status, Image.Null);
+        screen.pictureFolder = Qt.resolvedUrl("pictures/");
+        tryCompare(findChild(screen, "picture"), "status", Image.Ready);
     }
 
     function test_signed_in_starts_the_chosen_desktop() {

@@ -11,6 +11,9 @@
 // and what the window knows besides greetd:
 //   reachable  whether the Eggkeep Agent answered Ping; false shows the warning of square 7
 //   desktop    the name of the chosen desktop, for "Starting Plasma (Wayland)…"
+//   attempt    what the Agent says about the sign-in that runs: `available` and `active` methods, `outcomes`
+//              per method and `result` (the state of the Auth Prompt, see prompt.js); {} when it says nothing
+//   password   whether the person chose to sign in with the account password
 .pragma library
 
 var UNAVAILABLE = "Eggkeep is not running. Sign in with your account password. "
@@ -35,6 +38,12 @@ function cards(s) {
     (s.lines || []).forEach(function (l) {
         out.push({ severity: l.kind === "error" ? "severe" : "info", text: l.text });
     });
+    if (s.password && !signedIn(s)) {
+        out.push({ severity: "warning", text: PASSWORD_WARNING });
+    }
+    if (faceWaits(s)) {
+        out.push({ severity: "success", text: FACE_SEEN });
+    }
     if (s.phase === "refused" && !hasError(s)) {
         out.push({ severity: "severe", text: "Not signed in." });
     }
@@ -110,6 +119,124 @@ var FACE_WINDOW_MS = 6000;
 // a new attempt, in which the camera looks again (#424).
 function offerLookAgain(s, faceOver, typed) {
     return s.phase === "asking" && (s.question || "").indexOf("camera") >= 0 && faceOver && !typed;
+}
+
+// Said while the person signs in with the account password: it opens no unlock window (ADR-0029), so a website
+// that asks for a passkey asks for the PIN then.
+var PASSWORD_WARNING = "With your password your passkeys stay locked. A website that wants one then asks for your PIN.";
+
+// Said when the camera knew the person before anybody touched the computer (faceWaits).
+var FACE_SEEN = "Your face is recognised. Press a key or move the mouse to sign in.";
+
+// The word that pam_eggkeep takes for "I want to use my account password" (PASSWORD_WORD in crates/eggkeep-dbus).
+var PASSWORD_WORD = "password";
+
+function isPasswordWord(text) {
+    return (text || "").trim().toLowerCase() === PASSWORD_WORD;
+}
+
+// Whether PAM's question is one of Eggkeep's that also takes a finger or a face: the PIN, or while the PIN is locked
+// the account password.
+function eggkeepWaits(s) {
+    var q = s.question || "";
+    return s.phase === "asking" && (q.indexOf("PIN") === 0 || q.indexOf("Account password (or") === 0);
+}
+
+var METHODS = ["pin", "fingerprint", "face"];
+var TITLES = { pin: "PIN", fingerprint: "Finger", face: "Face" };
+
+// The methods this sign-in takes: as the Agent says, and from PAM's question where the Agent says nothing to this
+// screen, for example because it started a moment ago.
+function usable(s) {
+    if (s.reachable === false || s.password) return [];
+    var known = (s.attempt || {}).available || [];
+    if (known.length > 0) return known;
+    if (!eggkeepWaits(s)) return [];
+    var q = s.question;
+    var out = q.indexOf("PIN") === 0 ? ["pin"] : [];
+    if (q.indexOf("fingerprint") >= 0) out.push("fingerprint");
+    if (q.indexOf("camera") >= 0) out.push("face");
+    return out;
+}
+
+// The pictures of the three methods, always all three and in the same order, so that a person sees what this
+// computer could take: {method, title, detail, tone}. tone is ready (lit), done (green), failed (red) or off (grey).
+function pictures(s) {
+    var can = usable(s);
+    // Between two questions nothing is known yet: then no picture claims that its method cannot be used.
+    var unknown = can.length === 0 && s.phase !== "asking" && s.phase !== "refused" && !s.password;
+    var outcomes = (s.attempt || {}).outcomes || {};
+    var after_pin = (s.lines || []).some(function (l) { return PIN_FIRST.test(l.text); });
+    return METHODS.map(function (m) {
+        var p = { method: m, title: TITLES[m], detail: "", tone: "ready" };
+        var ended = outcomes[m];
+        if (ended === "matched" && !s.password) {
+            p.tone = "done";
+            p.detail = "Recognised";
+        } else if (unknown) {
+            p.detail = "";
+        } else if (can.indexOf(m) < 0 || ended === "unavailable" || ended === "locked") {
+            p.tone = "off";
+            p.detail = s.password ? "Not used"
+                : ended === "locked" ? "Locked"
+                : after_pin && m !== "pin" ? "After your PIN"
+                : "Not available";
+        } else if (ended === "wrong-pin" || ended === "not-recognised") {
+            p.tone = "failed";
+            p.detail = m === "pin" ? "Wrong PIN" : "Not recognised";
+        } else {
+            p.detail = m === "pin" ? "Type it" : m === "fingerprint" ? "Touch the reader" : "Look at the camera";
+        }
+        return p;
+    });
+}
+
+// A line of pam_eggkeep that says that a finger and a face count only after the PIN.
+var PIN_FIRST = /PIN (first|once)|started again/i;
+
+// What stands above the field. The pictures say which methods there are, and nobody has to press Enter after a finger
+// or a face, so the greeter has a shorter sentence than PAM's question for Eggkeep's own questions.
+function prompt(s) {
+    if (!eggkeepWaits(s)) return s.question || "";
+    var can = usable(s);
+    var ways = [];
+    if ((s.question || "").indexOf("PIN") === 0) ways.push("type your PIN");
+    else ways.push("type your account password");
+    if (can.indexOf("fingerprint") >= 0) ways.push("touch the fingerprint reader");
+    if (can.indexOf("face") >= 0) ways.push("look at the camera");
+    var text = ways.length === 1 ? ways[0] : ways.slice(0, -1).join(", ") + " or " + ways[ways.length - 1];
+    return text.charAt(0).toUpperCase() + text.slice(1) + ".";
+}
+
+// Which sensor recognised the person in the sign-in that runs: "fingerprint", "face" or "".
+function recognised(s) {
+    var a = s.attempt || {};
+    if (a.result !== "success" || !eggkeepWaits(s) || s.password) return "";
+    var o = a.outcomes || {};
+    return o.fingerprint === "matched" ? "fingerprint" : o.face === "matched" ? "face" : "";
+}
+
+// Whether to send the empty answer now, as if the person had pressed Enter: a finger or a face was recognised. The PAM
+// module asks the Agent itself whether that is so, so this decides nothing. A finger is always meant. A face is not:
+// whoever has just signed out still sits in front of the camera, so it counts once somebody touched the computer
+// (`present`).
+function enterByItself(s, present) {
+    var by = recognised(s);
+    return by === "fingerprint" || (by === "face" && present);
+}
+
+// Whether a recognised face waits for a sign of the person (enterByItself).
+function faceWaits(s) {
+    return recognised(s) === "face" && s.present === false;
+}
+
+// How long after the login screen opened a movement of the mouse counts for nothing, in milliseconds: the hand that
+// has just clicked "Log Out" is still moving.
+var STILL_MOVING_MS = 3000;
+
+// Whether the button for the account password is there: Eggkeep asks for the PIN, so the word would be taken.
+function offerPassword(s) {
+    return !s.password && eggkeepAsks(s);
 }
 
 // The initial of a name, for the picture.

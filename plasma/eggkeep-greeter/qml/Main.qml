@@ -21,6 +21,9 @@ Window {
 
     Greetd { id: greetd }
     AgentLink { id: agent }
+    // Follows the sign-in that runs. The Agent tells this account because eggkeep-greetd names it as a prompt host
+    // (ADR-0016, amendment of 2026-11-29). An object of its own: where the Agent refuses, `agent` still says that it runs.
+    AgentLink { id: attempt }
 
     // Asks again now and then, so the warning goes once the Agent runs.
     Timer {
@@ -34,9 +37,11 @@ Window {
         anchors.fill: parent
         greetd: greetd
         reachable: agent.reachable
+        attemptJson: attempt.stateJson
         Component.onCompleted: {
             greetd.load();
             agent.ping();
+            attempt.watch();
             begin();
         }
     }
