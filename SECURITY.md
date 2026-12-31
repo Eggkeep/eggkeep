@@ -45,7 +45,7 @@ gh attestation verify <file> --repo Eggkeep/eggkeep \
   --signer-workflow Eggkeep/eggkeep/.github/workflows/release.yml \
   --source-ref refs/tags/<tag> --deny-self-hosted-runners
 
-# SBOM: the attested dependency list for a binary or the source archive
+# SBOM: the attested dependency list for a file of packages or the source archive
 gh attestation verify <file> --repo Eggkeep/eggkeep \
   --signer-workflow Eggkeep/eggkeep/.github/workflows/release.yml \
   --predicate-type https://cyclonedx.org/bom
@@ -61,16 +61,17 @@ scripts/ci/verify-quality-gate.sh "$(git rev-parse '<tag>^{commit}')"
 
 It fails for a commit that is not on `main` or has no attestation, and for one whose own list of gates (`scripts/ci/quality-gates.txt`) leaves out a gate the verifier requires.
 
-`<tag>.cdx.json` in the release is the CycloneDX SBOM, and `SHA256SUMS` lists every file's digest. A file that fails verification did not come from this project: do not use it, and report it as a vulnerability.
+`eggkeep-<version>.cdx.json` in the release is the CycloneDX SBOM, and `SHA256SUMS` lists every file's digest. A file that fails verification did not come from this project: do not use it, and report it as a vulnerability.
 
 ## Supported versions
 
 | Version | Supported |
 | :-- | :-- |
 | `main` | Yes, best effort |
-| Tagged releases | None exist yet |
+| The newest pre-release (alpha, beta) | Yes, best effort: the fix comes with the next one |
+| Older pre-releases | No |
 
-Once releases exist, the latest minor release of each crate receives security fixes.
+The first release is `0.1.0-alpha.1`; [the releases page](https://github.com/Eggkeep/eggkeep/releases) shows whether it is out. From version 1.0 on, the latest minor release receives security fixes.
 
 ## Security model
 

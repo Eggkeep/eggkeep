@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Builds Eggkeep's Debian packages for the Ubuntu release this runs on, and writes them to a
-# directory (default dist/deb). For trying Eggkeep on your own machine: nothing is signed or
-# published, and the names can still change until the first release.
+# directory (default dist/deb). It signs and publishes nothing.
 #
 #   eggkeep-desktop    all a Plasma desktop needs, turned on for sudo and the lock screen
 #   eggkeep            the Agent, the TPM provider, the face helper, the KeePassXC bridge,
@@ -16,13 +15,15 @@
 #
 # Building needs Qt 6, and for the settings page KDE's KCMUtils.
 #
-#   packaging/deb/build-debs.sh [--out DIR] [--no-build]
+#   packaging/deb/build-debs.sh [--release] [--out DIR] [--no-build]
 #
 # Run it on the release the packages are for: the TPM provider, the PAM module and the window link
 # that release's libraries, and dpkg-shlibdeps reads the versions from it. The version is the crate
 # version, the commit's time (UTC) and hash and the release, for example
-# 0.0.0+git20261224093015.897bd01-1~ubuntu26.04, so a newer commit is a newer package. The date alone is
+# 0.1.0~alpha.1+git20270102093015.897bd01-1~ubuntu26.04, so a newer commit is a newer package. The date alone is
 # not enough: apt then compares the hashes of two builds of one day and can take the newer for the older.
+# With --release the version is the crate version alone, 0.1.0~alpha.1-1~ubuntu26.04. The ~ makes an alpha older
+# than 0.1.0, and a build of a later commit is newer than the release before it. Only release-build.sh uses it.
 #
 # Fails closed: a missing tool or build output stops it. Files get the time of the last commit
 # (SOURCE_DATE_EPOCH), owner root and fixed modes.
@@ -35,11 +36,13 @@ here="$root/packaging/deb"
 
 out="$root/dist/deb"
 build=yes
+release=no
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="${2:?--out needs a directory}"; shift ;;
     --no-build) build=no ;;
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --release) release=yes ;;
+    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -56,7 +59,11 @@ done
 version="$(cargo metadata --format-version 1 --no-deps --locked |
   jq -r '.packages[] | select(.name == "eggkeep-agent") | .version')"
 [[ -n "$version" ]] || die "no version for eggkeep-agent"
-debversion="$version+git$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git rev-parse --short=7 HEAD)-1~ubuntu$VERSION_ID"
+debversion="${version/-/\~}"
+if [[ $release == no ]]; then
+  debversion="$debversion+git$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git rev-parse --short=7 HEAD)"
+fi
+debversion="$debversion-1~ubuntu$VERSION_ID"
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 export SOURCE_DATE_EPOCH
 
