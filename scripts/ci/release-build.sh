@@ -73,22 +73,30 @@ git archive --format=tar.gz --prefix="eggkeep-$version/" -o "dist/eggkeep-$versi
 
 # SBOM: every dependency of every program at the exact version in the two lock files. cargo-cyclonedx writes one
 # file per crate; they are put together, and what several use is listed once. Our own crates are named by their folder
-# on the computer that built this; that folder says nothing to a reader, so it is left out.
+# on the computer that built this; that folder says nothing to a reader, so it is left out. cargo-cyclonedx gives every
+# file a random serial number. Ours comes from the version and the commit, so that the same source gives the same file.
+id="$(printf 'eggkeep %s %s' "$version" "$(git rev-parse HEAD)" | sha256sum)"
+serial="urn:uuid:${id:0:8}-${id:8:4}-8${id:13:3}-8${id:17:3}-${id:20:12}" # RFC 9562, version 8: a UUID of one's own making
 parts=()
 for tree in . plasma; do
   (cd "$tree" && cargo cyclonedx --format json --spec-version 1.5 --all --override-filename "release-sbom")
   while IFS= read -r -d '' f; do parts+=("$f"); done < <(find "$tree" -name release-sbom.json -not -path './plasma/*' -not -path '*/target/*' -print0)
 done
 [[ ${#parts[@]} -gt 1 ]] || die "no SBOM was made"
-jq -s --arg version "$version" --arg root "$root" '
+jq -s --arg version "$version" --arg root "$root" --arg serial "$serial" '
   .[0] * {
+    serialNumber: $serial,
     metadata: (.[0].metadata * {component: {type: "application", "bom-ref": "eggkeep", name: "eggkeep", version: $version, purl: "pkg:github/Eggkeep/eggkeep@\($version)"}}),
     components: ([.[] | .metadata.component, (.components // [])[]] | unique_by(."bom-ref")),
     dependencies: ([.[].dependencies // [] | .[]] | group_by(.ref) | map({ref: .[0].ref, dependsOn: ([.[].dependsOn // [] | .[]] | unique)}))
-  } | del(.metadata.component.components, .serialNumber)
+  } | del(.metadata.component.components)
   | walk(if type == "string" then split($root) | join("/eggkeep") else . end)' "${parts[@]}" > "dist/eggkeep-$version.cdx.json"
 rm -f "${parts[@]}"
 [[ "$(jq '.components | length' "dist/eggkeep-$version.cdx.json")" -gt 50 ]] || die "the SBOM lists too few parts"
+# actions/attest signs an SBOM only with these three (its src/sbom.ts). Said here, a rehearsal finds it too: the signing
+# itself runs for a real tag only, and the tag of 0.1.0-alpha.1 failed there.
+jq -e '(.bomFormat == "CycloneDX") and (.specVersion | type == "string") and (.serialNumber | test("^urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))' \
+  "dist/eggkeep-$version.cdx.json" >/dev/null || die "the SBOM lacks what the signing step asks for"
 
 (cd dist && sha256sum -- * > SHA256SUMS)
 echo "Built $tag:"
