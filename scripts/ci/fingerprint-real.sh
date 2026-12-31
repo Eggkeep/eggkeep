@@ -8,32 +8,32 @@
 #   scripts/ci/fingerprint-real.sh     run in a throwaway VM (make vm-test-fingerprint in the workstation
 #                                      repository)
 #
-# It changes the machine it runs on: it installs fprintd (apt), creates the users linuxhello and lh,
+# It changes the machine it runs on: it installs fprintd (apt), creates the users eggkeep and lh,
 # installs files under /usr, /etc and /var, loads an AppArmor profile, adds a systemd drop-in that gives
 # fprintd the virtual device, and starts units. It therefore refuses to run anywhere but a throwaway VM
-# (LH_CONFINEMENT_INSTALL=yes).
+# (EK_CONFINEMENT_INSTALL=yes).
 #
 # The virtual device is libfprint's `virtual_device` driver: fprintd listens for it on a socket named
 # by FP_VIRTUAL_DEVICE, and a client sends one command per connection, `SCAN <name>`, which stands for a
 # finger. Enrolling takes five scans of one name; a verify matches when the scan has the enrolled name.
 #
-# Needs: the static Agent (cargo build --release --target x86_64-unknown-linux-musl -p linuxhello-agent),
+# Needs: the static Agent (cargo build --release --target x86_64-unknown-linux-musl -p eggkeep-agent),
 # sudo, systemd, AppArmor, and network access for apt in the VM.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-if [[ "${LH_CONFINEMENT_INSTALL:-}" != yes ]]; then
+if [[ "${EK_CONFINEMENT_INSTALL:-}" != yes ]]; then
   echo "refusing to install the Agent and fprintd on this machine: this script is for a throwaway VM." >&2
-  echo "Set LH_CONFINEMENT_INSTALL=yes only in a VM you can delete." >&2
+  echo "Set EK_CONFINEMENT_INSTALL=yes only in a VM you can delete." >&2
   exit 2
 fi
 
 root=$PWD
 sec=$root/security
-agent=$root/target/x86_64-unknown-linux-musl/release/linuxhello-agent
-for f in "$agent" "$sec/dbus/io.github.LinuxHello.Agent1.conf" "$sec/dbus/io.github.LinuxHello.Agent1.service" \
-         "$sec/systemd/linuxhello-agent.service" "$sec/systemd/linuxhello.sysusers" \
-         "$sec/apparmor/linuxhello-agent" "$sec/polkit/50-linuxhello-agent.rules"; do
+agent=$root/target/x86_64-unknown-linux-musl/release/eggkeep-agent
+for f in "$agent" "$sec/dbus/io.github.Eggkeep.Agent1.conf" "$sec/dbus/io.github.Eggkeep.Agent1.service" \
+         "$sec/systemd/eggkeep-agent.service" "$sec/systemd/eggkeep.sysusers" \
+         "$sec/apparmor/eggkeep-agent" "$sec/polkit/50-eggkeep-agent.rules"; do
   [[ -f "$f" ]] || { echo "$f not found" >&2; exit 2; }
 done
 
@@ -49,21 +49,21 @@ check() { # name, command that succeeds when the property holds; a failure shows
 }
 
 # The Agent, as a package installs it.
-sudo systemd-sysusers "$sec/systemd/linuxhello.sysusers"
-sudo install -D -m755 "$agent" /usr/libexec/linuxhello/linuxhello-agent
-sudo install -D -m644 "$sec/dbus/io.github.LinuxHello.Agent1.conf" /usr/share/dbus-1/system.d/io.github.LinuxHello.Agent1.conf
-sudo install -D -m644 "$sec/dbus/io.github.LinuxHello.Agent1.service" /usr/share/dbus-1/system-services/io.github.LinuxHello.Agent1.service
-sudo install -m644 "$sec/apparmor/linuxhello-agent" /etc/apparmor.d/linuxhello-agent
+sudo systemd-sysusers "$sec/systemd/eggkeep.sysusers"
+sudo install -D -m755 "$agent" /usr/libexec/eggkeep/eggkeep-agent
+sudo install -D -m644 "$sec/dbus/io.github.Eggkeep.Agent1.conf" /usr/share/dbus-1/system.d/io.github.Eggkeep.Agent1.conf
+sudo install -D -m644 "$sec/dbus/io.github.Eggkeep.Agent1.service" /usr/share/dbus-1/system-services/io.github.Eggkeep.Agent1.service
+sudo install -m644 "$sec/apparmor/eggkeep-agent" /etc/apparmor.d/eggkeep-agent
 # Ubuntu 24.04 has polkit 124, which cannot name the caller's unit: it has rules of its own (#666).
 rules=$sec/polkit
 if [[ "$(. /etc/os-release && echo "$ID $VERSION_ID")" == "ubuntu 24.04" ]]; then rules=$rules/ubuntu-24.04; fi
-sudo install -D -m644 "$rules/50-linuxhello-agent.rules" /etc/polkit-1/rules.d/50-linuxhello-agent.rules
-sudo install -D -m644 "$sec/polkit/io.github.LinuxHello.policy" /usr/share/polkit-1/actions/io.github.LinuxHello.policy
+sudo install -D -m644 "$rules/50-eggkeep-agent.rules" /etc/polkit-1/rules.d/50-eggkeep-agent.rules
+sudo install -D -m644 "$sec/polkit/io.github.Eggkeep.policy" /usr/share/polkit-1/actions/io.github.Eggkeep.policy
 sudo systemctl restart polkit; sleep 1
-sudo install -m644 "$sec/systemd/linuxhello-agent.service" /usr/lib/systemd/system/linuxhello-agent.service
-sudo apparmor_parser -r /etc/apparmor.d/linuxhello-agent
+sudo install -m644 "$sec/systemd/eggkeep-agent.service" /usr/lib/systemd/system/eggkeep-agent.service
+sudo apparmor_parser -r /etc/apparmor.d/eggkeep-agent
 sudo systemctl reload dbus; sudo systemctl daemon-reload
-sudo rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml
+sudo rm -rf /var/lib/eggkeep/users /var/lib/eggkeep/pinlock.toml
 
 # fprintd with the virtual device. It runs as root with a read-only file system, so the socket goes in a
 # runtime directory of its own.
@@ -96,8 +96,8 @@ chmod 644 /tmp/vscan.py
 # The optional second argument closes the prompt after that many seconds (a cancel).
 cat > /tmp/auth_flow.py <<'PY'
 import hashlib, sys, time, dbus
-N, P = "io.github.LinuxHello.Agent1", "/io/github/LinuxHello/Agent1"
-d = hashlib.sha256(); d.update(b"io.github.LinuxHello.PromptId1")
+N, P = "io.github.Eggkeep.Agent1", "/io/github/Eggkeep/Agent1"
+d = hashlib.sha256(); d.update(b"io.github.Eggkeep.PromptId1")
 for a in ["vmtest", "tty5", sys.argv[3] if len(sys.argv) > 3 else "fp%f" % time.time()]:
     d.update(len(a).to_bytes(8, "big")); d.update(a.encode())
 prompt = d.hexdigest()
@@ -127,27 +127,27 @@ else:
 PY
 chmod 644 /tmp/auth_flow.py
 
-sudo systemctl stop linuxhello-agent 2>/dev/null; sudo systemctl reset-failed linuxhello-agent 2>/dev/null
+sudo systemctl stop eggkeep-agent 2>/dev/null; sudo systemctl reset-failed eggkeep-agent 2>/dev/null
 T0=$(date +%s)
-sudo systemctl start linuxhello-agent
-N=io.github.LinuxHello.Agent1
+sudo systemctl start eggkeep-agent
+N=io.github.Eggkeep.Agent1
 for _ in 1 2 3 4 5 6 7 8 9 10; do busctl --system list --no-pager 2>/dev/null | grep -q "^$N " && break; sleep 1; done
 LHUID=$(id -u lh)
-check "the_agent_runs_confined_and_fprintd_has_the_virtual_device" '[ "$(systemctl is-active linuxhello-agent)" = active ] && sudo grep -qx "linuxhello-agent (enforce)" /sys/kernel/security/apparmor/profiles && busctl --system call net.reactivated.Fprint /net/reactivated/Fprint/Manager net.reactivated.Fprint.Manager GetDevices | grep -q "^ao 1"'
+check "the_agent_runs_confined_and_fprintd_has_the_virtual_device" '[ "$(systemctl is-active eggkeep-agent)" = active ] && sudo grep -qx "eggkeep-agent (enforce)" /sys/kernel/security/apparmor/profiles && busctl --system call net.reactivated.Fprint /net/reactivated/Fprint/Manager net.reactivated.Fprint.Manager GetDevices | grep -q "^ao 1"'
 
 # Enrol a virtual finger of user lh: five scans of one name.
 sudo fprintd-delete lh >/dev/null 2>&1
 (sudo fprintd-enroll lh > /tmp/enroll.out 2>&1 &)
-for _ in 1 2 3 4 5 6; do sudo python3 /tmp/vscan.py lh-finger 0.5; done
+for _ in 1 2 3 4 5 6; do sudo python3 /tmp/vscan.py ek-finger 0.5; done
 sleep 1
 check "a_virtual_finger_is_enrolled" 'sudo fprintd-list lh | grep -q "right-index-finger"'
 
 # The user's layer: take away what an earlier run may have left, so that fingerprint is allowed.
 # A change over the bus needs the user's PIN (ADR-0018, amendment of 2026-12-06), so the layers are
-# removed as root removes them (`linuxhello-ctl policy reset` does the same).
-sudo rm -f /var/lib/linuxhello/users/0/policy.toml "/var/lib/linuxhello/users/$LHUID/policy.toml"
+# removed as root removes them (`eggkeep-ctl policy reset` does the same).
+sudo rm -f /var/lib/eggkeep/users/0/policy.toml "/var/lib/eggkeep/users/$LHUID/policy.toml"
 
-check "a_matching_finger_signs_in" '(sudo python3 /tmp/vscan.py lh-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
+check "a_matching_finger_signs_in" '(sudo python3 /tmp/vscan.py ek-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
 sleep 1
 
 # Budget (#208, arc42 section 10.2): a matching finger is answered within one second of the touch. The
@@ -155,7 +155,7 @@ sleep 1
 # Agent's success. What PAM adds after that is not in this figure.
 budget_touch_to_success() {
   sudo rm -f /tmp/vscan.at
-  (sudo python3 /tmp/vscan.py lh-finger 2.5 &)
+  (sudo python3 /tmp/vscan.py ek-finger 2.5 &)
   local out at touched
   out=$(sudo -u lh python3 /tmp/auth_flow.py "$LHUID" -)
   grep -q "^RESULT success" <<<"$out" || { echo "no success: $out"; return 1; }
@@ -167,7 +167,7 @@ sed 's/^/     /' /tmp/budget.figure 2>/dev/null
 sleep 1
 check "a_finger_that_does_not_match_is_a_failure_with_a_reason" '(sudo python3 /tmp/vscan.py somebody-else 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "RESULT failure .not-recognised"'
 sleep 1
-check "a_cancel_ends_the_wait_and_frees_the_reader" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID 2 | grep -q "^CANCELLED"; sleep 1; (sudo python3 /tmp/vscan.py lh-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
+check "a_cancel_ends_the_wait_and_frees_the_reader" 'sudo -u lh python3 /tmp/auth_flow.py $LHUID 2 | grep -q "^CANCELLED"; sleep 1; (sudo python3 /tmp/vscan.py ek-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
 
 sleep 1
 
@@ -182,7 +182,7 @@ dying_fprintd_ends_the_scan() {
 }
 check "an_fprintd_that_dies_ends_the_scan_at_once" 'dying_fprintd_ends_the_scan'
 sleep 1
-check "a_matching_finger_signs_in_after_fprintd_came_back" '(sudo python3 /tmp/vscan.py lh-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
+check "a_matching_finger_signs_in_after_fprintd_came_back" '(sudo python3 /tmp/vscan.py ek-finger 2.5 &) ; sudo -u lh python3 /tmp/auth_flow.py $LHUID - | grep -q "^RESULT success"'
 
 # What polkit says about the real actions, for the Agent and for other programs. fprintd asks polkit about
 # its caller by bus name, and only then does polkit fill in the caller's systemd unit and its
@@ -205,7 +205,7 @@ check "polkit_does_not_let_another_user_pick_whose_finger_is_checked" '! sudo -u
 # The Agent's user outside the Agent's unit, as a helper of its own would be (R-30, #372). On Ubuntu
 # 24.04 polkit cannot tell the two apart, and the account alone is enough by decision (#666).
 [[ "$rules" == */ubuntu-24.04 ]] ||
-  check "polkit_does_not_let_the_agents_user_outside_its_unit_pick_a_finger" "! sudo -u linuxhello sh -c 'pkcheck --action-id net.reactivated.fprint.device.setusername --process \$\$'"
+  check "polkit_does_not_let_the_agents_user_outside_its_unit_pick_a_finger" "! sudo -u eggkeep sh -c 'pkcheck --action-id net.reactivated.fprint.device.setusername --process \$\$'"
 
 # Budget (#211, arc42 section 10.2): with fprintd and the face helper absent neither the fingerprint nor
 # the face is offered, and the attempt does not wait for them. fprintd is stopped and masked, so that D-Bus
@@ -214,8 +214,8 @@ check "polkit_does_not_let_another_user_pick_whose_finger_is_checked" '! sudo -u
 # as on a machine installed without the face method. No PIN is set here, so with both gone no method can
 # run and the Agent ends the attempt; the figure is how long it took.
 sudo systemctl mask --runtime --now fprintd >/dev/null 2>&1
-sudo systemctl stop linuxhello-face.socket >/dev/null 2>&1
-sudo rm -f /run/linuxhello-face/face.sock
+sudo systemctl stop eggkeep-face.socket >/dev/null 2>&1
+sudo rm -f /run/eggkeep-face/face.sock
 budget_without_daemons() {
   local out elapsed
   out=$(sudo -u lh python3 /tmp/auth_flow.py "$LHUID" -)
@@ -229,7 +229,7 @@ check "without_fprintd_and_the_face_helper_neither_is_offered_and_nothing_waits"
 sed 's/^/     /' /tmp/budget.figure 2>/dev/null
 sudo systemctl unmask --runtime fprintd >/dev/null 2>&1
 
-check "the_profile_denied_nothing_the_real_service_needed" '! sudo journalctl -k --no-pager --since "@$T0" 2>/dev/null | grep -E "apparmor=\"DENIED\".*linuxhello-agent" | head -3 | grep .'
+check "the_profile_denied_nothing_the_real_service_needed" '! sudo journalctl -k --no-pager --since "@$T0" 2>/dev/null | grep -E "apparmor=\"DENIED\".*eggkeep-agent" | head -3 | grep .'
 
 echo
 if [[ $fail -eq 0 ]]; then echo "All checks passed."; else echo "$fail check(s) failed."; exit 1; fi

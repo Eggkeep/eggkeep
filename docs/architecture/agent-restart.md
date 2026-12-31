@@ -1,10 +1,10 @@
 # What a client does when the Agent restarts
 
-The Agent keeps its prompts and subscriptions in memory, so a restart (a crash, an update, `systemctl restart`) loses all of them. The state API does not try to hide that ([ADR-0014](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0014-agent-bus.md)); every client follows the same rule, and `linuxhello_dbus::restart` applies it.
+The Agent keeps its prompts and subscriptions in memory, so a restart (a crash, an update, `systemctl restart`) loses all of them. The state API does not try to hide that ([ADR-0014](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0014-agent-bus.md)); every client follows the same rule, and `eggkeep_dbus::restart` applies it.
 
 ## The rule
 
-A client watches `NameOwnerChanged` for `io.github.LinuxHello.Agent1`.
+A client watches `NameOwnerChanged` for `io.github.Eggkeep.Agent1`.
 
 | Signal | What it means | What the client does |
 | :-- | :-- | :-- |
@@ -24,4 +24,4 @@ Nothing of the state: the methods, the active method and the result of the promp
 
 ## Where this is tested
 
-`a_restart_of_the_agent_is_followed_by_a_reopen`, `a_subscriber_only_resubscribes`, `the_first_appearance_of_the_agent_is_not_a_restart`, `another_name_is_ignored`, `a_prompt_that_ended_is_not_reopened` and `retry_delay_grows_and_stops_at_five_seconds`, in `crates/linuxhello-dbus/src/restart.rs`. The rule is a state machine with no bus connection of its own; a client wires `NameOwnerChanged` and the calls to it.
+`a_restart_of_the_agent_is_followed_by_a_reopen`, `a_subscriber_only_resubscribes`, `the_first_appearance_of_the_agent_is_not_a_restart`, `another_name_is_ignored`, `a_prompt_that_ended_is_not_reopened` and `retry_delay_grows_and_stops_at_five_seconds`, in `crates/eggkeep-dbus/src/restart.rs`. The rule is a state machine with no bus connection of its own; a client wires `NameOwnerChanged` and the calls to it.

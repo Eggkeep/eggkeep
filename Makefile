@@ -11,7 +11,7 @@ help:
 	@echo
 	@echo "make fix          format and apply clippy's machine-applicable fixes"
 	@echo "make gates        run every CI gate locally (fuzz: FUZZ_SECONDS=$(FUZZ_SECONDS) per target)"
-	@echo "make bench        time the Agent's method calls (budget L1, not a gate; LH_ENFORCE_BUDGET=1 fails above 5 ms)"
+	@echo "make bench        time the Agent's method calls (budget L1, not a gate; EK_ENFORCE_BUDGET=1 fails above 5 ms)"
 	@echo "make docs         build every item's documentation and check the C4 tags (ADR-0008)"
 	@echo "make docs-site    rustdoc plus generated code diagrams in target/docs-site (needs cargo-modules, Graphviz)"
 	@echo "make hooks        install the pre-commit hook (cargo fmt --check)"
@@ -54,11 +54,11 @@ hygiene:
 	bash scripts/ci/test-prototype-lock-screen.sh
 	bash scripts/ci/test-verify-quality-gate.sh
 	bash scripts/ci/test-unsafe-policy.sh
-	bash packaging/deb/test-linuxhello-pam.sh
-	bash packaging/deb/test-linuxhello-greetd.sh
-	bash packaging/deb/test-linuxhello-face.sh
-	bash packaging/deb/test-linuxhello-chrome.sh
-	bash packaging/deb/test-linuxhello-desktop.sh
+	bash packaging/deb/test-eggkeep-pam.sh
+	bash packaging/deb/test-eggkeep-greetd.sh
+	bash packaging/deb/test-eggkeep-face.sh
+	bash packaging/deb/test-eggkeep-chrome.sh
+	bash packaging/deb/test-eggkeep-desktop.sh
 	bash packaging/deb/test-build-apt-repo.sh
 	bash packaging/test-install.sh
 	bash scripts/ci/test-dco-check.sh
@@ -76,7 +76,7 @@ debs:
 	bash packaging/deb/test-debs.sh dist/deb
 
 bench:
-	cargo bench -p linuxhello-agent --bench latency
+	cargo bench -p eggkeep-agent --bench latency
 
 docs:
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items

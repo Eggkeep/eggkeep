@@ -6,31 +6,31 @@
 #
 #   scripts/ci/confinement.sh        run by the `confinement` job of ci.yml on a GitHub-hosted runner
 #
-# It changes the machine it runs on: it creates the users linuxhello and lh, installs files under
+# It changes the machine it runs on: it creates the users eggkeep and lh, installs files under
 # /usr, /etc and /var, loads an AppArmor profile and starts a unit. It therefore refuses to run
-# anywhere but a CI runner (GITHUB_ACTIONS=true) or a throwaway VM (LH_CONFINEMENT_INSTALL=yes).
+# anywhere but a CI runner (GITHUB_ACTIONS=true) or a throwaway VM (EK_CONFINEMENT_INSTALL=yes).
 # The maintainer's VM run of the same checks (make vm-test-agent in the workstation repository)
 # stays for Ubuntu 26.04 and other releases.
 #
 # Needs: the static binaries of the Agent and the face helper (cargo build --release --target
-# x86_64-unknown-linux-musl -p linuxhello-agent -p linuxhello-face-helper), sudo, systemd, AppArmor, python3-dbus and python3-gi.
+# x86_64-unknown-linux-musl -p eggkeep-agent -p eggkeep-face-helper), sudo, systemd, AppArmor, python3-dbus and python3-gi.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-if [[ "${GITHUB_ACTIONS:-}" != true && "${LH_CONFINEMENT_INSTALL:-}" != yes ]]; then
+if [[ "${GITHUB_ACTIONS:-}" != true && "${EK_CONFINEMENT_INSTALL:-}" != yes ]]; then
   echo "refusing to install the Agent on this machine: this script is for a CI runner or a throwaway VM." >&2
-  echo "Set LH_CONFINEMENT_INSTALL=yes only in a VM you can delete." >&2
+  echo "Set EK_CONFINEMENT_INSTALL=yes only in a VM you can delete." >&2
   exit 2
 fi
 
 root=$PWD
 sec=$root/security
-bin=$root/target/x86_64-unknown-linux-musl/release/linuxhello-agent
-face_bin=$root/target/x86_64-unknown-linux-musl/release/linuxhello-face-helper
-for f in "$bin" "$face_bin" "$sec/systemd/linuxhello-face.socket" "$sec/systemd/linuxhello-face@.service" \
-         "$sec/systemd/linuxhello-face-enrol.socket" "$sec/systemd/linuxhello-face-enrol@.service" \
-         "$sec/apparmor/linuxhello-face-helper" "$sec/apparmor/linuxhello-face-enrol" "$sec/dbus/io.github.LinuxHello.Agent1.conf" "$sec/dbus/io.github.LinuxHello.Agent1.service" "$sec/systemd/linuxhello-agent.service" \
-         "$sec/systemd/linuxhello.sysusers" "$sec/apparmor/linuxhello-agent"; do
+bin=$root/target/x86_64-unknown-linux-musl/release/eggkeep-agent
+face_bin=$root/target/x86_64-unknown-linux-musl/release/eggkeep-face-helper
+for f in "$bin" "$face_bin" "$sec/systemd/eggkeep-face.socket" "$sec/systemd/eggkeep-face@.service" \
+         "$sec/systemd/eggkeep-face-enrol.socket" "$sec/systemd/eggkeep-face-enrol@.service" \
+         "$sec/apparmor/eggkeep-face-helper" "$sec/apparmor/eggkeep-face-enrol" "$sec/dbus/io.github.Eggkeep.Agent1.conf" "$sec/dbus/io.github.Eggkeep.Agent1.service" "$sec/systemd/eggkeep-agent.service" \
+         "$sec/systemd/eggkeep.sysusers" "$sec/apparmor/eggkeep-agent"; do
   [[ -f "$f" ]] || { echo "$f not found" >&2; exit 2; }
 done
 
@@ -40,62 +40,62 @@ id lh >/dev/null 2>&1 || sudo useradd --create-home --shell /usr/sbin/nologin lh
 # The checks pipe an answer into `grep -q`, which quits at the first match: with pipefail the
 # writer would then fail with SIGPIPE and the check with it.
 set +e +o pipefail
-N=io.github.LinuxHello.Agent1; P=/io/github/LinuxHello/Agent1; fail=0
+N=io.github.Eggkeep.Agent1; P=/io/github/Eggkeep/Agent1; fail=0
 check() { # name, command that succeeds when the property holds; a failure shows what the command said
   local out
   if out=$(eval "$2" 2>&1); then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); printf '     %s\n' "$(printf '%s' "$out" | head -3)"; fi
 }
 call() { sudo -u "$1" busctl --system call "${@:2}" 2>&1; }
 
-sudo systemd-sysusers $sec/systemd/linuxhello.sysusers
-sudo install -D -m755 $bin /usr/libexec/linuxhello/linuxhello-agent
-sudo install -D -m644 $sec/dbus/io.github.LinuxHello.Agent1.conf /usr/share/dbus-1/system.d/io.github.LinuxHello.Agent1.conf
-sudo install -D -m644 $sec/dbus/io.github.LinuxHello.Agent1.service /usr/share/dbus-1/system-services/io.github.LinuxHello.Agent1.service
-sudo install -m644 $sec/apparmor/linuxhello-agent /etc/apparmor.d/linuxhello-agent
+sudo systemd-sysusers $sec/systemd/eggkeep.sysusers
+sudo install -D -m755 $bin /usr/libexec/eggkeep/eggkeep-agent
+sudo install -D -m644 $sec/dbus/io.github.Eggkeep.Agent1.conf /usr/share/dbus-1/system.d/io.github.Eggkeep.Agent1.conf
+sudo install -D -m644 $sec/dbus/io.github.Eggkeep.Agent1.service /usr/share/dbus-1/system-services/io.github.Eggkeep.Agent1.service
+sudo install -m644 $sec/apparmor/eggkeep-agent /etc/apparmor.d/eggkeep-agent
 # Ubuntu 24.04 has polkit 124, which cannot name the caller's unit: it has rules of its own (#666).
 rules=$sec/polkit
 if [[ "$(. /etc/os-release && echo "$ID $VERSION_ID")" == "ubuntu 24.04" ]]; then rules=$rules/ubuntu-24.04; fi
-sudo install -D -m644 "$rules/50-linuxhello-agent.rules" /etc/polkit-1/rules.d/50-linuxhello-agent.rules
-sudo install -D -m644 $sec/polkit/io.github.LinuxHello.policy /usr/share/polkit-1/actions/io.github.LinuxHello.policy
+sudo install -D -m644 "$rules/50-eggkeep-agent.rules" /etc/polkit-1/rules.d/50-eggkeep-agent.rules
+sudo install -D -m644 $sec/polkit/io.github.Eggkeep.policy /usr/share/polkit-1/actions/io.github.Eggkeep.policy
 sudo systemctl restart polkit; sleep 1
-sudo install -m644 $sec/systemd/linuxhello-agent.service /usr/lib/systemd/system/linuxhello-agent.service
-sudo apparmor_parser -r /etc/apparmor.d/linuxhello-agent
+sudo install -m644 $sec/systemd/eggkeep-agent.service /usr/lib/systemd/system/eggkeep-agent.service
+sudo apparmor_parser -r /etc/apparmor.d/eggkeep-agent
 # The face helper (ADR-0023, amendments of 2026-12-01 and 2026-12-02; #272, #315): its binary, and
 # for each of its two roles a profile, a socket and a unit.
-sudo install -D -m755 $face_bin /usr/libexec/linuxhello/linuxhello-face-helper
-for p in linuxhello-face-helper linuxhello-face-enrol; do sudo install -m644 $sec/apparmor/$p /etc/apparmor.d/$p; done
-for u in linuxhello-face.socket linuxhello-face@.service linuxhello-face-enrol.socket linuxhello-face-enrol@.service; do
+sudo install -D -m755 $face_bin /usr/libexec/eggkeep/eggkeep-face-helper
+for p in eggkeep-face-helper eggkeep-face-enrol; do sudo install -m644 $sec/apparmor/$p /etc/apparmor.d/$p; done
+for u in eggkeep-face.socket eggkeep-face@.service eggkeep-face-enrol.socket eggkeep-face-enrol@.service; do
   sudo install -m644 "$sec/systemd/$u" "/usr/lib/systemd/system/$u"
 done
-sudo apparmor_parser -r /etc/apparmor.d/linuxhello-face-helper /etc/apparmor.d/linuxhello-face-enrol
+sudo apparmor_parser -r /etc/apparmor.d/eggkeep-face-helper /etc/apparmor.d/eggkeep-face-enrol
 # The runner has no camera, so the face checks below, which play Howdy with a stand-in, could not
 # pass the infrared check (#141): an administrator's layer turns face_requires_ir off for them. The
 # check face_is_not_tried_without_an_infrared_camera asks the helper for an infrared camera directly.
-sudo install -d -m755 /etc/linuxhello /etc/linuxhello/policy.d
-printf '[methods]\nface_requires_ir = false\n' | sudo tee /etc/linuxhello/policy.d/50-no-camera.toml >/dev/null
-sudo chmod 644 /etc/linuxhello/policy.d/50-no-camera.toml
+sudo install -d -m755 /etc/eggkeep /etc/eggkeep/policy.d
+printf '[methods]\nface_requires_ir = false\n' | sudo tee /etc/eggkeep/policy.d/50-no-camera.toml >/dev/null
+sudo chmod 644 /etc/eggkeep/policy.d/50-no-camera.toml
 sudo systemctl reload dbus; sudo systemctl daemon-reload
 sudo apt-get install -y --no-install-recommends python3-dbus python3-gi >/dev/null 2>&1
-sudo systemctl stop linuxhello-agent 2>/dev/null; sudo systemctl reset-failed linuxhello-agent 2>/dev/null
+sudo systemctl stop eggkeep-agent 2>/dev/null; sudo systemctl reset-failed eggkeep-agent 2>/dev/null
 # An earlier run in this machine left the test user's policy layer; the checks below expect none (#728).
-sudo rm -f "/var/lib/linuxhello/users/$(id -u lh)/policy.toml"
+sudo rm -f "/var/lib/eggkeep/users/$(id -u lh)/policy.toml"
 T0=$(date +%s)
-sudo systemctl restart linuxhello-face.socket linuxhello-face-enrol.socket
-sudo systemctl start linuxhello-agent
+sudo systemctl restart eggkeep-face.socket eggkeep-face-enrol.socket
+sudo systemctl start eggkeep-agent
 for _ in 1 2 3 4 5 6 7 8 9 10; do busctl --system list --no-pager 2>/dev/null | grep -q "^$N " && break; sleep 1; done
 
-PID=$(systemctl show -p MainPID --value linuxhello-agent)
-check "unit_starts_with_the_profile_enforcing" '[ "$(systemctl is-active linuxhello-agent)" = active ] && sudo grep -qx "linuxhello-agent (enforce)" /sys/kernel/security/apparmor/profiles'
+PID=$(systemctl show -p MainPID --value eggkeep-agent)
+check "unit_starts_with_the_profile_enforcing" '[ "$(systemctl is-active eggkeep-agent)" = active ] && sudo grep -qx "eggkeep-agent (enforce)" /sys/kernel/security/apparmor/profiles'
 # Ubuntu 26.04 (systemd 259, kernel 7.0) stacks the profile with "unconfined": the label is
-# "linuxhello-agent//&unconfined (enforce)", which is the profile's restrictions and no more.
-check "agent_process_runs_confined_in_enforce_mode" 'sudo cat /proc/$PID/attr/current | grep -Eq "^linuxhello-agent(//&[a-z]+)? \(enforce\)$"'
-check "name_is_owned_by_the_agents_user" 'busctl --system list --no-pager | grep -q "$N .*linuxhello .*linuxhello-agent.service"'
+# "eggkeep-agent//&unconfined (enforce)", which is the profile's restrictions and no more.
+check "agent_process_runs_confined_in_enforce_mode" 'sudo cat /proc/$PID/attr/current | grep -Eq "^eggkeep-agent(//&[a-z]+)? \(enforce\)$"'
+check "name_is_owned_by_the_agents_user" 'busctl --system list --no-pager | grep -q "$N .*eggkeep .*eggkeep-agent.service"'
 for u in lh nobody; do
   check "any_user_reaches_the_agents_methods_($u)" 'call $u $N $P $N GetState s bad | grep -q "invalid argument"'
   check "properties_are_denied_($u)" 'call $u $N $P org.freedesktop.DBus.Properties GetAll s $N | grep -q "Access denied"'
 done
 
-ID=$(python3 -c 'import hashlib;d=hashlib.sha256();d.update(b"io.github.LinuxHello.PromptId1")
+ID=$(python3 -c 'import hashlib;d=hashlib.sha256();d.update(b"io.github.Eggkeep.PromptId1")
 for a in ["vmtest","tty2","s9"]:
     d.update(len(a).to_bytes(8,"big"));d.update(a.encode())
 print(d.hexdigest())')
@@ -104,7 +104,7 @@ LHUID=$(id -u lh)
 # leaves the bus), so the opener is a process that keeps its connection while the checks run.
 cat > /tmp/opener.py <<'PY'
 import sys, time, dbus
-N, P = "io.github.LinuxHello.Agent1", "/io/github/LinuxHello/Agent1"
+N, P = "io.github.Eggkeep.Agent1", "/io/github/Eggkeep/Agent1"
 import os
 agent = dbus.Interface(dbus.SystemBus().get_object(N, P), N)
 agent.OpenPrompt(sys.argv[1], dbus.Int64(int(sys.argv[2])))
@@ -133,7 +133,7 @@ check "another_user_cannot_take_the_name" 'call nobody org.freedesktop.DBus /org
 # bus needs the user's PIN on a prompt of the caller's own connection (amendment of 2026-12-06,
 # P-56); lh has no PIN here and busctl opens a new connection per call, so every change over the
 # bus is refused, and the checks store the layers they need as the Agent's own user instead.
-store_layer() { printf '%s\n' "$1" | sudo -u linuxhello sh -c 'umask 077; d=/var/lib/linuxhello/users/'"$LHUID"'; mkdir -p "$d" && cat > "$d/policy.toml.new" && mv "$d/policy.toml.new" "$d/policy.toml"'; }
+store_layer() { printf '%s\n' "$1" | sudo -u eggkeep sh -c 'umask 077; d=/var/lib/eggkeep/users/'"$LHUID"'; mkdir -p "$d" && cat > "$d/policy.toml.new" && mv "$d/policy.toml.new" "$d/policy.toml"'; }
 POLICY='[methods]
 biometrics_allowed = false'
 check "a_user_cannot_set_its_policy_layer_over_the_bus_without_its_pin" 'call lh $N $P $N SetUserPolicy ss $ID "$POLICY" | grep -q "not allowed"'
@@ -157,28 +157,28 @@ check "status_details_are_given_to_root" 'sudo busctl --system call $N $P $N Get
 # The Agent may refuse and close before the client has sent anything. Sending then fails, but the
 # answer is already there to read (#728); without an answer the client fails.
 pin_client() { sudo -u "$1" python3 -c 'import socket
-s = socket.socket(socket.AF_UNIX); s.connect("/run/linuxhello/pin.sock")
+s = socket.socket(socket.AF_UNIX); s.connect("/run/eggkeep/pin.sock")
 try: s.sendall(b"\x00\x040000"); s.shutdown(socket.SHUT_WR)
 except (BrokenPipeError, ConnectionResetError): pass
 print(s.recv(1)[0])'; }
-check "the_pin_socket_is_owned_by_the_agent" '[ "$(stat -c "%U %a" /run/linuxhello)" = "linuxhello 755" ] && [ "$(stat -c "%U" /run/linuxhello/pin.sock)" = linuxhello ]'
+check "the_pin_socket_is_owned_by_the_agent" '[ "$(stat -c "%U %a" /run/eggkeep)" = "eggkeep 755" ] && [ "$(stat -c "%U" /run/eggkeep/pin.sock)" = eggkeep ]'
 for u in lh nobody; do
   check "another_user_cannot_use_the_pin_socket_($u)" '[ "$(pin_client '$u')" = 1 ]'
 done
-check "another_user_cannot_replace_the_pin_socket" '! sudo -u lh rm /run/linuxhello/pin.sock 2>/dev/null && ! sudo -u lh mv /run/linuxhello/pin.sock /run/linuxhello/x 2>/dev/null && [ -S /run/linuxhello/pin.sock ]'
+check "another_user_cannot_replace_the_pin_socket" '! sudo -u lh rm /run/eggkeep/pin.sock 2>/dev/null && ! sudo -u lh mv /run/eggkeep/pin.sock /run/eggkeep/x 2>/dev/null && [ -S /run/eggkeep/pin.sock ]'
 
 # ExpectPin (ADR-0021 amendment 2026-11-18): one process, so that the process id the bus reports
 # and the one the socket reports are the same. It opens a prompt for itself and sends a PIN before
 # the call (refused), after it (accepted) and again (refused: the call is used up).
 cat > /tmp/pin_flow.py <<'PY'
 import hashlib, socket, sys, dbus
-N, P = "io.github.LinuxHello.Agent1", "/io/github/LinuxHello/Agent1"
-d = hashlib.sha256(); d.update(b"io.github.LinuxHello.PromptId1")
+N, P = "io.github.Eggkeep.Agent1", "/io/github/Eggkeep/Agent1"
+d = hashlib.sha256(); d.update(b"io.github.Eggkeep.PromptId1")
 for a in ["vmtest", "tty3", "pinflow"]:
     d.update(len(a).to_bytes(8, "big")); d.update(a.encode())
 prompt = d.hexdigest()
 def send_pin():
-    s = socket.socket(socket.AF_UNIX); s.connect("/run/linuxhello/pin.sock")
+    s = socket.socket(socket.AF_UNIX); s.connect("/run/eggkeep/pin.sock")
     s.sendall(b"\x00\x041234"); s.shutdown(socket.SHUT_WR)
     return s.recv(1)[0]
 agent = dbus.Interface(dbus.SystemBus().get_object(N, P), N)
@@ -198,8 +198,8 @@ check "another_user_cannot_expect_a_pin_for_a_prompt_that_is_not_theirs" 'call n
 # who may call it and that the result arrives. One process opens, authenticates and reads the state.
 cat > /tmp/auth_flow.py <<'PY'
 import hashlib, sys, time, dbus
-N, P = "io.github.LinuxHello.Agent1", "/io/github/LinuxHello/Agent1"
-d = hashlib.sha256(); d.update(b"io.github.LinuxHello.PromptId1")
+N, P = "io.github.Eggkeep.Agent1", "/io/github/Eggkeep/Agent1"
+d = hashlib.sha256(); d.update(b"io.github.Eggkeep.PromptId1")
 for a in ["vmtest", "tty4", "authflow"]:
     d.update(len(a).to_bytes(8, "big")); d.update(a.encode())
 prompt = d.hexdigest()
@@ -232,8 +232,8 @@ check "polkit_loads_the_agents_rule_without_an_error" 'systemctl is-active polki
 # result, and where it runs.
 stub() { sudo install -d -m755 /lib/security/howdy; printf '#!/usr/bin/python3\nimport sys\nsys.exit(%s)\n' "$1" | sudo tee /lib/security/howdy/compare.py >/dev/null; sudo chmod 644 /lib/security/howdy/compare.py; }
 stub_py() { sudo install -d -m755 /lib/security/howdy; printf '%s\n' '#!/usr/bin/python3' "$@" | sudo tee /lib/security/howdy/compare.py >/dev/null; sudo chmod 644 /lib/security/howdy/compare.py; }
-check "the_face_socket_belongs_to_root_and_the_agents_group" '[ "$(sudo stat -c "%U %G %a" /run/linuxhello-face/face.sock)" = "root linuxhello 660" ]'
-check "another_user_cannot_ask_for_a_face_check" '! sudo -u lh python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/linuxhello-face/face.sock\")" 2>/dev/null'
+check "the_face_socket_belongs_to_root_and_the_agents_group" '[ "$(sudo stat -c "%U %G %a" /run/eggkeep-face/face.sock)" = "root eggkeep 660" ]'
+check "another_user_cannot_ask_for_a_face_check" '! sudo -u lh python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/eggkeep-face/face.sock\")" 2>/dev/null'
 # Login by face alone, so that these checks give the same result whether or not fprintd is
 # installed in the machine (a real fprintd would wait for a finger, and a stand-in for a face would
 # then not end the sign-in); that is a stricter layer than the default and is accepted.
@@ -249,7 +249,7 @@ check "a_face_that_howdy_accepts_is_a_success" 'sudo -u lh python3 /tmp/face_flo
 # Asked for an infrared camera, as the Agent asks when the policy requires one, the helper finds no
 # camera in Howdy's settings (there are none here) and answers 255 without starting the stand-in,
 # which would have answered 0: the face fails closed (P-52).
-face_ir() { sudo python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("/run/linuxhello-face/face.sock"); s.sendall(b"check lh ir\n"); print(s.recv(1)[0])'; }
+face_ir() { sudo python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("/run/eggkeep-face/face.sock"); s.sendall(b"check lh ir\n"); print(s.recv(1)[0])'; }
 check "face_is_not_tried_without_an_infrared_camera" '[ "$(face_ir)" = 255 ]'
 stub 11
 check "a_face_that_howdy_rejects_is_a_failure_with_a_reason" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "RESULT failure .not-recognised"'
@@ -260,7 +260,7 @@ check "a_face_that_howdy_rejects_is_a_failure_with_a_reason" 'sudo -u lh python3
 # Meanwhile the check reads its control group from outside, because the helper's profile does not
 # let Howdy read /proc/self/cgroup, which Howdy does not need.
 stub_py 'import sys, time' 'import sibling' 'label = open("/proc/self/attr/current").read()' \
-  'ok = label.startswith("linuxhello-face-helper") and sys.argv[1] == "lh" and sys.flags.ignore_environment and sys.flags.no_user_site' \
+  'ok = label.startswith("eggkeep-face-helper") and sys.argv[1] == "lh" and sys.flags.ignore_environment and sys.flags.no_user_site' \
   'time.sleep(3)' 'sys.exit(0 if ok else 11)'
 printf 'SIBLING = True\n' | sudo tee /lib/security/howdy/sibling.py >/dev/null
 face_unit_check() {
@@ -270,7 +270,7 @@ face_unit_check() {
   [[ -n $pid ]] || { echo "the stand-in never ran"; wait $flow; return 1; }
   cgroup=$(sudo cat /proc/$pid/cgroup)
   wait $flow
-  case $cgroup in *linuxhello-agent*) echo "Howdy runs in the Agent's unit: $cgroup"; return 1 ;; *linuxhello-face@*) ;; *) echo "Howdy runs outside the face unit: $cgroup"; return 1 ;; esac
+  case $cgroup in *eggkeep-agent*) echo "Howdy runs in the Agent's unit: $cgroup"; return 1 ;; *eggkeep-face@*) ;; *) echo "Howdy runs outside the face unit: $cgroup"; return 1 ;; esac
   grep -q "^RESULT success" /tmp/face_unit.out || { cat /tmp/face_unit.out; return 1; }
 }
 check "howdy_runs_in_the_face_unit_under_the_helpers_profile" face_unit_check
@@ -278,8 +278,8 @@ check "howdy_runs_in_the_face_unit_under_the_helpers_profile" face_unit_check
 # system bus and the network. The stand-in accepts only if every one of them is refused.
 stub_py 'import os, socket, sys' 'def refused(attempt):' '    try:' '        attempt()' '        return False' '    except OSError:' '        return True' \
   'def connect(path):' '    s = socket.socket(socket.AF_UNIX); s.connect(path)' \
-  'checks = [lambda: os.listdir("/var/lib/linuxhello"), lambda: connect("/run/linuxhello-tpm/tpm.sock"),' \
-  '          lambda: connect("/run/dbus/system_bus_socket"), lambda: connect("/run/linuxhello/pin.sock"),' \
+  'checks = [lambda: os.listdir("/var/lib/eggkeep"), lambda: connect("/run/eggkeep-tpm/tpm.sock"),' \
+  '          lambda: connect("/run/dbus/system_bus_socket"), lambda: connect("/run/eggkeep/pin.sock"),' \
   '          lambda: socket.create_connection(("1.1.1.1", 53), timeout=2), lambda: open("/etc/shadow").read()]' \
   'sys.exit(0 if all(refused(c) for c in checks) else 11)'
 check "howdy_cannot_reach_the_agents_state_its_sockets_the_bus_or_the_network" 'sudo -u lh python3 /tmp/face_flow.py $LHUID | grep -q "^RESULT success"'
@@ -287,10 +287,10 @@ check "howdy_cannot_reach_the_agents_state_its_sockets_the_bus_or_the_network" '
 # so file permissions refuse what the profile might let through (threat T23). Two files in a folder
 # the profile lets Howdy read: a world-readable one, which shows the path is allowed, and a root-only
 # one, which must then be refused by its mode alone. The stand-in accepts only if it is not root, is
-# linuxhello-face, reads the first and is refused the second (#528).
+# eggkeep-face, reads the first and is refused the second (#528).
 sudo install -m644 /dev/null /lib/security/howdy/readable.txt
 printf 'root only\n' | sudo install -m600 -o root -g root /dev/stdin /lib/security/howdy/root-only.txt
-stub_py 'import os, pwd, sys' 'ok = os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == "linuxhello-face"' \
+stub_py 'import os, pwd, sys' 'ok = os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == "eggkeep-face"' \
   'open("/lib/security/howdy/readable.txt").read()' \
   'try:' '    open("/lib/security/howdy/root-only.txt").read()' '    ok = False' 'except PermissionError:' '    pass' \
   'sys.exit(0 if ok else 11)'
@@ -327,23 +327,23 @@ stub 0
 printf '%s\n' '#!/usr/bin/python3' 'import json, os, socket, sys' 'def refused(attempt):' '    try:' '        attempt()' '        return False' '    except OSError:' '        return True' \
   'def connect(path):' '    s = socket.socket(socket.AF_UNIX); s.connect(path)' \
   'label = open("/proc/self/attr/current").read()' 'name = sys.argv[-1]' \
-  'ok = label.startswith("linuxhello-face-enrol") and sys.argv[1:4] == ["add", "-y", "-U"] and os.environ.get("SUDO_USER") == name' \
-  'ok = ok and all(refused(c) for c in [lambda: os.listdir("/var/lib/linuxhello"), lambda: connect("/run/linuxhello-tpm/tpm.sock"),' \
+  'ok = label.startswith("eggkeep-face-enrol") and sys.argv[1:4] == ["add", "-y", "-U"] and os.environ.get("SUDO_USER") == name' \
+  'ok = ok and all(refused(c) for c in [lambda: os.listdir("/var/lib/eggkeep"), lambda: connect("/run/eggkeep-tpm/tpm.sock"),' \
   '    lambda: connect("/run/dbus/system_bus_socket"), lambda: socket.create_connection(("1.1.1.1", 53), timeout=2), lambda: open("/etc/shadow").read()])' \
   'if not ok: print("No face detected, aborting"); sys.exit(1)' \
   'json.dump([{"id": 0}], open("'"$models"'/" + name + ".dat", "w")); print("Scan complete")' \
   | sudo tee /lib/security/howdy/cli.py >/dev/null
-check "the_recording_socket_belongs_to_root_and_the_agents_group" '[ "$(sudo stat -c "%U %G %a" /run/linuxhello-face/enrol.sock)" = "root linuxhello 660" ]'
-check "another_user_cannot_ask_for_a_recording" '! sudo -u lh python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/linuxhello-face/enrol.sock\")" 2>/dev/null'
-check "the_check_socket_refuses_to_record" '[ "$(ask /run/linuxhello-face/face.sock "add lh")" = none ] && ! sudo test -e $models/lh.dat'
-check "a_recording_runs_in_the_recording_unit_and_writes_the_users_model" '[ "$(ask /run/linuxhello-face/enrol.sock "add lh")" = 0 ] && sudo test -s $models/lh.dat'
-check "has_says_the_user_has_a_face_model" '[ "$(ask /run/linuxhello-face/face.sock "has lh")" = 0 ]'
-check "the_recording_socket_refuses_to_check" '[ "$(ask /run/linuxhello-face/enrol.sock "check lh")" = none ]'
+check "the_recording_socket_belongs_to_root_and_the_agents_group" '[ "$(sudo stat -c "%U %G %a" /run/eggkeep-face/enrol.sock)" = "root eggkeep 660" ]'
+check "another_user_cannot_ask_for_a_recording" '! sudo -u lh python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/eggkeep-face/enrol.sock\")" 2>/dev/null'
+check "the_check_socket_refuses_to_record" '[ "$(ask /run/eggkeep-face/face.sock "add lh")" = none ] && ! sudo test -e $models/lh.dat'
+check "a_recording_runs_in_the_recording_unit_and_writes_the_users_model" '[ "$(ask /run/eggkeep-face/enrol.sock "add lh")" = 0 ] && sudo test -s $models/lh.dat'
+check "has_says_the_user_has_a_face_model" '[ "$(ask /run/eggkeep-face/face.sock "has lh")" = 0 ]'
+check "the_recording_socket_refuses_to_check" '[ "$(ask /run/eggkeep-face/enrol.sock "check lh")" = none ]'
 # Without a model the helper answers 1; where a real Howdy is installed and the machine has no camera,
 # it answers 255, because no face can be recorded there.
 no_model=1
 if sudo test -f /etc/howdy/config.ini && ! compgen -G "/dev/video*" >/dev/null; then no_model=255; fi
-check "clearing_deletes_the_users_model" '[ "$(ask /run/linuxhello-face/enrol.sock "clear lh")" = 0 ] && ! sudo test -e $models/lh.dat && [ "$(ask /run/linuxhello-face/face.sock "has lh")" = $no_model ]'
+check "clearing_deletes_the_users_model" '[ "$(ask /run/eggkeep-face/enrol.sock "clear lh")" = 0 ] && ! sudo test -e $models/lh.dat && [ "$(ask /run/eggkeep-face/face.sock "has lh")" = $no_model ]'
 # A check or a recording that is cancelled ends Howdy at once, so that the camera goes dark (P-92, #806).
 # The stand-in runs for 30 seconds; the connection is closed as soon as it runs. Without the signal
 # rule of the profiles the helper could not end it where the kernel stacks the profile onto the
@@ -386,16 +386,16 @@ ends_at_once() { # socket, request, the stand-in's script
   since=$(date '+%Y-%m-%d %H:%M:%S')
   out=$(sudo python3 /tmp/cancelled.py "$@" 2>&1) || { echo "$out"; return 1; }
   echo "$out" >> /tmp/cancelled.label
-  ! sudo journalctl -k --no-pager --since "$since" | grep 'apparmor="DENIED"' | grep 'operation="signal"' | grep linuxhello-face
+  ! sudo journalctl -k --no-pager --since "$since" | grep 'apparmor="DENIED"' | grep 'operation="signal"' | grep eggkeep-face
 }
 stub_py 'import time' 'time.sleep(30)'
 printf '%s\n' '#!/usr/bin/python3' 'import time' 'time.sleep(30)' | sudo tee /lib/security/howdy/cli.py >/dev/null
-check "a_cancelled_face_check_ends_howdy_at_once" 'ends_at_once /run/linuxhello-face/face.sock "check lh" howdy/compare.py'
-check "a_cancelled_recording_ends_howdy_at_once" 'ends_at_once /run/linuxhello-face/enrol.sock "add lh" howdy/cli.py'
+check "a_cancelled_face_check_ends_howdy_at_once" 'ends_at_once /run/eggkeep-face/face.sock "check lh" howdy/compare.py'
+check "a_cancelled_recording_ends_howdy_at_once" 'ends_at_once /run/eggkeep-face/enrol.sock "add lh" howdy/cli.py'
 sort -u /tmp/cancelled.label 2>/dev/null | sed "s/^/     /"; rm -f /tmp/cancelled.label
 sudo rm -rf /lib/security/howdy
 store_layer "$POLICY"
-check "the_user_can_neither_read_nor_write_its_layer_file_past_the_agent" '! sudo -u lh cat /var/lib/linuxhello/users/$LHUID/policy.toml >/dev/null 2>&1 && ! sudo -u lh sh -c "echo x >> /var/lib/linuxhello/users/$LHUID/policy.toml" 2>/dev/null'
+check "the_user_can_neither_read_nor_write_its_layer_file_past_the_agent" '! sudo -u lh cat /var/lib/eggkeep/users/$LHUID/policy.toml >/dev/null 2>&1 && ! sudo -u lh sh -c "echo x >> /var/lib/eggkeep/users/$LHUID/policy.toml" 2>/dev/null'
 
 # A subscriber hears the Agent's real signal; a bystander and two forgers cause nothing.
 cat > /tmp/flow.py <<'PY'
@@ -403,7 +403,7 @@ import sys, dbus, dbus.mainloop.glib
 from gi.repository import GLib
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 role, prompt = sys.argv[1], sys.argv[2]
-N, P = "io.github.LinuxHello.Agent1", "/io/github/LinuxHello/Agent1"
+N, P = "io.github.Eggkeep.Agent1", "/io/github/Eggkeep/Agent1"
 bus = dbus.SystemBus()
 bus.add_signal_receiver(lambda *a, member=None, **k: print(role, "HEARD", member, [str(x) for x in a], flush=True),
                         dbus_interface=N, member_keyword="member")
@@ -424,16 +424,16 @@ check "a_subscriber_hears_the_agents_signal" 'grep -c "HEARD State .*scanning" /
 check "forged_signals_reach_nobody" '! grep -q forged /tmp/sub.out /tmp/by.out'
 check "a_bystander_hears_nothing" '! grep -q HEARD /tmp/by.out'
 
-# The watchdog (linux-hello#191): the unit has one, and the Agent has fed it since it started.
-check "the_unit_has_a_watchdog" '[[ "$(systemctl show linuxhello-agent -p WatchdogUSec --value)" == 30s ]]'
-check "the_agent_has_pinged_the_watchdog" '[[ "$(systemctl show linuxhello-agent -p WatchdogTimestampMonotonic --value)" != 0 ]]'
+# The watchdog (eggkeep#191): the unit has one, and the Agent has fed it since it started.
+check "the_unit_has_a_watchdog" '[[ "$(systemctl show eggkeep-agent -p WatchdogUSec --value)" == 30s ]]'
+check "the_agent_has_pinged_the_watchdog" '[[ "$(systemctl show eggkeep-agent -p WatchdogTimestampMonotonic --value)" != 0 ]]'
 
-# The prompt goes with the connection that opened it (linux-hello#201).
+# The prompt goes with the connection that opened it (eggkeep#201).
 sudo pkill -f "/tmp/opener.py" ; wait $OPENER 2>/dev/null
 sleep 2
 check "a_prompt_is_removed_when_its_opener_leaves_the_bus" 'call lh $N $P $N GetState s $ID | grep -q "not allowed"'
 
-# Availability (linux-hello#194): a call to a stopped Agent starts it, a killed Agent is back within
+# Availability (eggkeep#194): a call to a stopped Agent starts it, a killed Agent is back within
 # two seconds, and a call to an Agent that cannot start fails at once instead of holding the caller.
 name_is_up() { busctl --system list --no-pager 2>/dev/null | grep -q "^$N "; }
 wait_for_name() { # seconds to wait at most; prints the seconds it took
@@ -441,61 +441,61 @@ wait_for_name() { # seconds to wait at most; prints the seconds it took
   for ((i = 0; i < $1 * 10; i++)); do name_is_up && break; sleep 0.1; done
   awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }'
 }
-sudo systemctl stop linuxhello-agent; sleep 1
+sudo systemctl stop eggkeep-agent; sleep 1
 call lh $N $P $N GetState s none >/dev/null
-check "a_call_to_a_stopped_agent_starts_it" '[ "$(systemctl is-active linuxhello-agent)" = active ] && name_is_up'
-sudo systemctl kill -s KILL linuxhello-agent
+check "a_call_to_a_stopped_agent_starts_it" '[ "$(systemctl is-active eggkeep-agent)" = active ] && name_is_up'
+sudo systemctl kill -s KILL eggkeep-agent
 TOOK=$(wait_for_name 5)
 check "a_killed_agent_is_back_within_two_seconds" 'awk -v t="$TOOK" "BEGIN { exit !(t < 2) }"'
-sudo systemctl stop linuxhello-agent; sudo systemctl mask linuxhello-agent >/dev/null 2>&1; sleep 1
+sudo systemctl stop eggkeep-agent; sudo systemctl mask eggkeep-agent >/dev/null 2>&1; sleep 1
 START=$EPOCHREALTIME
 timeout 10 sudo -u lh busctl --system call $N $P $N GetState s none >/dev/null 2>&1; RC=$?
 WAITED=$(awk -v a="$START" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
 check "a_call_to_an_agent_that_cannot_start_fails_at_once" '[ "$RC" -ne 0 ] && [ "$RC" -ne 124 ] && awk -v t="$WAITED" "BEGIN { exit !(t < 2) }"'
-sudo systemctl unmask linuxhello-agent >/dev/null 2>&1; sudo systemctl reset-failed linuxhello-agent 2>/dev/null
-sudo systemctl start linuxhello-agent; wait_for_name 5 >/dev/null
+sudo systemctl unmask eggkeep-agent >/dev/null 2>&1; sudo systemctl reset-failed eggkeep-agent 2>/dev/null
+sudo systemctl start eggkeep-agent; wait_for_name 5 >/dev/null
 
 # Fail closed: the unit must refuse to start unless the profile is loaded and enforcing.
-sudo systemctl stop linuxhello-agent; sudo systemctl reset-failed linuxhello-agent 2>/dev/null
-sudo apparmor_parser -r -C /etc/apparmor.d/linuxhello-agent
-sudo systemctl start linuxhello-agent >/dev/null 2>&1
-check "the_unit_refuses_to_start_with_the_profile_in_complain_mode" '[ "$(systemctl is-active linuxhello-agent)" != active ]'
-sudo systemctl stop linuxhello-agent; sudo systemctl reset-failed linuxhello-agent 2>/dev/null
-sudo apparmor_parser -R /etc/apparmor.d/linuxhello-agent
-sudo systemctl start linuxhello-agent >/dev/null 2>&1
-check "the_unit_refuses_to_start_with_the_profile_not_loaded" '[ "$(systemctl is-active linuxhello-agent)" != active ]'
-sudo systemctl stop linuxhello-agent; sudo systemctl reset-failed linuxhello-agent 2>/dev/null
-sudo apparmor_parser -r /etc/apparmor.d/linuxhello-agent; sudo systemctl start linuxhello-agent; sleep 1
-check "the_unit_starts_again_once_the_profile_is_enforcing" '[ "$(systemctl is-active linuxhello-agent)" = active ]'
+sudo systemctl stop eggkeep-agent; sudo systemctl reset-failed eggkeep-agent 2>/dev/null
+sudo apparmor_parser -r -C /etc/apparmor.d/eggkeep-agent
+sudo systemctl start eggkeep-agent >/dev/null 2>&1
+check "the_unit_refuses_to_start_with_the_profile_in_complain_mode" '[ "$(systemctl is-active eggkeep-agent)" != active ]'
+sudo systemctl stop eggkeep-agent; sudo systemctl reset-failed eggkeep-agent 2>/dev/null
+sudo apparmor_parser -R /etc/apparmor.d/eggkeep-agent
+sudo systemctl start eggkeep-agent >/dev/null 2>&1
+check "the_unit_refuses_to_start_with_the_profile_not_loaded" '[ "$(systemctl is-active eggkeep-agent)" != active ]'
+sudo systemctl stop eggkeep-agent; sudo systemctl reset-failed eggkeep-agent 2>/dev/null
+sudo apparmor_parser -r /etc/apparmor.d/eggkeep-agent; sudo systemctl start eggkeep-agent; sleep 1
+check "the_unit_starts_again_once_the_profile_is_enforcing" '[ "$(systemctl is-active eggkeep-agent)" = active ]'
 # A restart replaces the socket file; it comes last of the checks that need the prompt opened above, because
 # a restart drops every prompt.
-sudo systemctl restart linuxhello-agent; sleep 2
-check "the_pin_socket_survives_a_restart" '[ "$(systemctl is-active linuxhello-agent)" = active ] && [ -S /run/linuxhello/pin.sock ] && [ "$(pin_client lh)" = 1 ]'
+sudo systemctl restart eggkeep-agent; sleep 2
+check "the_pin_socket_survives_a_restart" '[ "$(systemctl is-active eggkeep-agent)" = active ] && [ -S /run/eggkeep/pin.sock ] && [ "$(pin_client lh)" = 1 ]'
 # The PIN lock (#180): a lockout file that cannot be trusted (here: readable by others and not TOML)
 # is reported to every user and left as it is, never replaced by an empty counter.
-sudo systemctl stop linuxhello-agent
-sudo -u linuxhello sh -c 'printf broken > /var/lib/linuxhello/pinlock.toml; chmod 644 /var/lib/linuxhello/pinlock.toml'
-sudo systemctl start linuxhello-agent; sleep 2
+sudo systemctl stop eggkeep-agent
+sudo -u eggkeep sh -c 'printf broken > /var/lib/eggkeep/pinlock.toml; chmod 644 /var/lib/eggkeep/pinlock.toml'
+sudo systemctl start eggkeep-agent; sleep 2
 check "a_damaged_lock_file_is_reported_to_every_user" 'call lh $N $P $N GetStatus | grep -q pin-lock-damaged && call nobody $N $P $N GetStatus | grep -q pin-lock-damaged'
-check "a_damaged_lock_file_is_not_replaced" '[ "$(sudo cat /var/lib/linuxhello/pinlock.toml)" = broken ]'
-sudo systemctl stop linuxhello-agent; sudo rm -f /var/lib/linuxhello/pinlock.toml
-sudo systemctl start linuxhello-agent; sleep 2
+check "a_damaged_lock_file_is_not_replaced" '[ "$(sudo cat /var/lib/eggkeep/pinlock.toml)" = broken ]'
+sudo systemctl stop eggkeep-agent; sudo rm -f /var/lib/eggkeep/pinlock.toml
+sudo systemctl start eggkeep-agent; sleep 2
 check "a_sound_start_reports_no_pin_lock" '! call lh $N $P $N GetStatus | grep -q pin-lock'
 
 # No AppArmor denial except the probes of this test (the Properties calls that the policy refuses).
-D=$(sudo journalctl -k --no-pager --since "@$T0" | grep "apparmor=\"DENIED\"" | grep "linuxhello-agent" | grep -vc "interface=\"org.freedesktop.DBus.Properties\"")
+D=$(sudo journalctl -k --no-pager --since "@$T0" | grep "apparmor=\"DENIED\"" | grep "eggkeep-agent" | grep -vc "interface=\"org.freedesktop.DBus.Properties\"")
 check "apparmor_denies_nothing_the_agent_needs" '[ "$D" = 0 ]'
 # The profile really denies: run an ordinary binary under it. It grants /usr/bin/cat nothing, so the
 # kernel must refuse to start it and log the denial. Done last so it does not count above.
-sudo systemd-run --quiet --wait --pipe -p AppArmorProfile=linuxhello-agent -p User=linuxhello /usr/bin/cat /etc/hostname >/dev/null 2>&1
+sudo systemd-run --quiet --wait --pipe -p AppArmorProfile=eggkeep-agent -p User=eggkeep /usr/bin/cat /etc/hostname >/dev/null 2>&1
 RC=$?
-check "the_profile_really_denies_what_it_does_not_grant" '[ "$RC" -ne 0 ] && sudo journalctl -k --no-pager --since "-30sec" | grep "apparmor=\"DENIED\"" | grep -q "linuxhello-agent"'
-SC=$(systemd-analyze security linuxhello-agent --no-pager 2>&1 | tail -1)
+check "the_profile_really_denies_what_it_does_not_grant" '[ "$RC" -ne 0 ] && sudo journalctl -k --no-pager --since "-30sec" | grep "apparmor=\"DENIED\"" | grep -q "eggkeep-agent"'
+SC=$(systemd-analyze security eggkeep-agent --no-pager 2>&1 | tail -1)
 echo "INFO $SC"
 [[ "$fail" -eq 0 ]] && echo "ALL PASSED" || echo "$fail FAILED"
 
 if [[ "$fail" -ne 0 ]]; then
-  echo "---- journal of the unit"; sudo journalctl -u linuxhello-agent --no-pager | tail -40
+  echo "---- journal of the unit"; sudo journalctl -u eggkeep-agent --no-pager | tail -40
   echo "---- AppArmor denials"; sudo journalctl -k --no-pager | grep 'apparmor="DENIED"' | tail -20
 fi
 exit "$fail"

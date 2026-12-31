@@ -58,11 +58,11 @@ jobs:
         run: |
           export PATH="$HOME/.cargo-mutants/bin:$PATH"
           set +e
-          cargo mutants --package linuxhello-agent \
-            --file 'crates/linuxhello-agent/src/policy/**' \
-            --file 'crates/linuxhello-agent/src/pinlock/**' \
-            --file 'crates/linuxhello-agent/src/pinlock.rs' \
-            --file 'crates/linuxhello-agent/src/pinkdf.rs' \
+          cargo mutants --package eggkeep-agent \
+            --file 'crates/eggkeep-agent/src/policy/**' \
+            --file 'crates/eggkeep-agent/src/pinlock/**' \
+            --file 'crates/eggkeep-agent/src/pinlock.rs' \
+            --file 'crates/eggkeep-agent/src/pinkdf.rs' \
             --timeout-multiplier 3 --no-shuffle \
             --shard '${{ matrix.shard }}/8' --sharding round-robin
           status=$?

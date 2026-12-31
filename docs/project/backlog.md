@@ -6,13 +6,13 @@ status: active
 owner: "@atterdag"
 concepts: [governance, ai-assisted-development]
 tags: [backlog, contributing]
-sources: ["../../AGENTS.md", "https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0004-agent-roles.md", "https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0007-unattended-agent-loops.md"]
+sources: ["../../AGENTS.md", "https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0004-agent-roles.md", "https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0007-unattended-agent-loops.md"]
 date: 2026-11-04
 ---
 
 # The backlog
 
-GitHub issues are the backlog. Labels and *blocked by* links on the issues are the only state; the [Roadmap board](https://github.com/orgs/LinuxHello/projects) and `make next` are views of them.
+GitHub issues are the backlog. Labels and *blocked by* links on the issues are the only state; the [Roadmap board](https://github.com/orgs/Eggkeep/projects) and `make next` are views of them.
 
 ## What do I pick up next?
 
@@ -35,10 +35,10 @@ The `status:` label says who acts next on an issue.
 | :-- | :-- | :-- | :-- |
 | implement | `status:ready` | Implementer (agent or contributor) | Codes it from the `## Implementation brief` comment, tests first |
 | brief | `status:needs-brief` | Lead | Writes the brief, then moves it to `status:ready` |
-| spike | `status:needs-brief` + `type:spike` | Lead, or a contributor with the hardware | Runs the time-boxed spike and writes the note in `spikes/` of [`LinuxHello/linux-hello-architecture`](https://github.com/LinuxHello/linux-hello-architecture/blob/main/spikes/README.md) |
+| spike | `status:needs-brief` + `type:spike` | Lead, or a contributor with the hardware | Runs the time-boxed spike and writes the note in `spikes/` of [`Eggkeep/eggkeep-architecture`](https://github.com/Eggkeep/eggkeep-architecture/blob/main/spikes/README.md) |
 | review | `status:in-review` | Lead, then maintainer | Reviews against the brief; the maintainer merges |
 | doing | `status:in-progress` | Whoever claimed it | — |
-| stuck | `status:blocked` | Lead | Diagnoses a failed unattended run ([ADR-0007](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0007-unattended-agent-loops.md)) |
+| stuck | `status:blocked` | Lead | Diagnoses a failed unattended run ([ADR-0007](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0007-unattended-agent-loops.md)) |
 
 ```mermaid
 flowchart LR

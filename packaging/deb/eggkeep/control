@@ -1,0 +1,23 @@
+Package: eggkeep
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Eggkeep maintainers <https://github.com/Eggkeep/eggkeep/issues>
+Section: admin
+Priority: optional
+Depends: @SHLIBS@, libtss2-tcti-device0t64, apparmor, dbus-system-bus | dbus, polkitd, systemd (>= 254)
+Recommends: libpam-eggkeep
+Conflicts: linuxhello
+Suggests: eggkeep-setup, eggkeep-passkeys, eggkeep-greeter, eggkeep-settings, fprintd, keepassxc
+Homepage: https://eggkeep.github.io/
+Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (services)
+ Eggkeep lets you prove who you are with a PIN, a fingerprint or your face
+ instead of the account password. The PIN opens a key kept by the TPM.
+ .
+ This package holds the Eggkeep Agent, the TPM provider, the face helper
+ and the KeePassXC bridge, with their systemd units, AppArmor profiles, D-Bus
+ policy and polkit files, and the command eggkeep-ctl. It changes no PAM
+ file: install libpam-eggkeep and run eggkeep-pam to use it at sudo, the
+ lock screen or the console login. eggkeep-passkeys adds passkeys,
+ eggkeep-greeter a login screen, eggkeep-settings a page in System Settings.
+ .
+ Pre-alpha software that has not been audited.

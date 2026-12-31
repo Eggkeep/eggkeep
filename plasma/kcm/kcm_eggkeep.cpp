@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Eggkeep's pages in KDE's System Settings. build-kcm.sh compiles this file once per page, each time with another
+// description as page.json and other QML (qrc:/kcm/<page>/main.qml). It only registers the page.
+// Everything the page does is QML calling the Agent through the Agent Link; no logic belongs here
+// (ADR-0028, amendments of 2026-11-29 and 2026-12-27; spike 0450).
+//
+// C4 component: `kcm` (workspace.dsl, container plasma)
+#include <KPluginFactory>
+#include <KQuickConfigModule>
+
+class EggkeepKcm : public KQuickConfigModule
+{
+    Q_OBJECT
+public:
+    EggkeepKcm(QObject *parent, const KPluginMetaData &data)
+        : KQuickConfigModule(parent, data)
+    {
+        // The page saves nothing itself: every change is an Agent call that applies at once.
+        setButtons(NoAdditionalButton);
+    }
+};
+
+K_PLUGIN_CLASS_WITH_JSON(EggkeepKcm, "page.json")
+
+#include "kcm_eggkeep.moc"

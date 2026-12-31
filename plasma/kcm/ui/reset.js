@@ -19,8 +19,8 @@ var unlisted = "There may be others: a website that does not ask for its passkey
 function websites(lead, websitesJson) {
     var list;
     try { list = JSON.parse(websitesJson); } catch (e) { list = null; }
-    if (!Array.isArray(list)) return "Linux Hello cannot say which websites have a passkey here.";
-    if (list.length === 0) return "Linux Hello has no website on its list. " + unlisted;
+    if (!Array.isArray(list)) return "Eggkeep cannot say which websites have a passkey here.";
+    if (list.length === 0) return "Eggkeep has no website on its list. " + unlisted;
     return lead + "\n" + list.map(function (name) { return "• " + name; }).join("\n") + "\n" + unlisted;
 }
 
@@ -51,7 +51,7 @@ function resultText(resetResult) {
     case "reset": return "Done. Set a new PIN above.";
     case "cancelled: ": return "Not started over: the password dialog was closed. Nothing was changed.";
     case "failure: not-recognised": return "Not started over: the account password was not right. Nothing was changed.";
-    case "Unavailable": case "NoAnswer": return "Linux Hello did not answer. Nothing was changed.";
+    case "Unavailable": case "NoAnswer": return "Eggkeep did not answer. Nothing was changed.";
     default: return "Not started over (" + resetResult + ").";
     }
 }

@@ -1,0 +1,26 @@
+// Lets the Eggkeep Agent start and stop the window that asks a person to confirm a passkey.
+//
+// The window runs as the system unit eggkeep-prompt@<uid>.service (ADR-0034, point 2). Starting
+// a system unit needs polkit's permission, and the Agent runs as its own user (eggkeep) without
+// any. The rule allows exactly two verbs, start and stop, on a unit of that template for a uid of
+// 1000 or more (an account of a person), and nothing else: not restart, not enable, no other unit.
+//
+// As in 50-eggkeep-agent.rules, the rule answers only the Agent's own service: a process of user
+// eggkeep that runs in the system unit eggkeep-agent.service, which cannot gain privileges.
+// Every other case gets no answer here, and polkit's default applies. polkit reports the unit from
+// version 125; with an older polkit the rule answers nobody and no window can be started. Ubuntu 24.04
+// has such a polkit and installs ubuntu-24.04/51-eggkeep-prompt.rules instead (#666)
+// (the_prompt_rule_lets_only_the_agents_service_start_and_stop_only_prompt_units).
+// Install as /etc/polkit-1/rules.d/51-eggkeep-prompt.rules.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "eggkeep" &&
+        subject.system_unit == "eggkeep-agent.service" &&
+        subject.no_new_privileges == true &&
+        action.id == "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("verb") == "start" || action.lookup("verb") == "stop")) {
+        var instance = /^eggkeep-prompt@([1-9][0-9]*)\.service$/.exec(action.lookup("unit"));
+        if (instance !== null && Number(instance[1]) >= 1000) {
+            return polkit.Result.YES;
+        }
+    }
+});

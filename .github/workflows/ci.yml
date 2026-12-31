@@ -94,12 +94,12 @@ jobs:
       - name: Install the TSS2 development libraries
         run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends libtss2-dev libpam0g-dev clang libclang-dev pkg-config
       # A software TPM and the tpm2-tools: the TPM tests run against a real TPM 2.0 implementation, and
-      # with LH_REQUIRE_SWTPM their absence is a failure, not a skip.
+      # with EK_REQUIRE_SWTPM their absence is a failure, not a skip.
       - name: Install a software TPM and the TPM tools
         run: sudo apt-get install --yes --no-install-recommends swtpm swtpm-tools tpm2-tools
       - run: cargo test --workspace
         env:
-          LH_REQUIRE_SWTPM: "1"
+          EK_REQUIRE_SWTPM: "1"
 
   cargo-deny:
     name: cargo-deny
@@ -111,7 +111,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   # The Rust crates of the Plasma screens (plasma/): the Agent Link, the QML plugin through which
-  # the screens reach the Agent and greetd, and the Linux Hello Greeter program. A Cargo workspace of
+  # the screens reach the Agent and greetd, and the Eggkeep Greeter program. A Cargo workspace of
   # its own because it builds against Qt (ADR-0028). It runs in an Ubuntu 26.04 container with Rust
   # and Qt 6 from Ubuntu's archive, because the 24.04 runners have Qt 6.4, and it also runs the Qt
   # Quick tests of the Auth Prompt and the greeter without a screen. Not in quality-gates.txt yet;
@@ -149,16 +149,16 @@ jobs:
       - name: Qt Quick tests of the Auth Prompt and the greeter
         run: |
           bash plasma/auth-prompt/tests/run.sh
-          bash plasma/linuxhello-greeter/tests/run.sh
+          bash plasma/eggkeep-greeter/tests/run.sh
       # Links the Agent Link's plugin as the installer does, and loads it only through Qt's import
       # path, as KDE's lock screen does (#436).
       - name: The Agent Link loads through Qt's import path
         env:
           QMAKE: /usr/lib/qt6/bin/qmake
-        run: bash plasma/linuxhello-plasma/tests/plugin-loads.sh --debug
-      # Builds Linux Hello's System Settings page as the installer does, and opens it without a
+        run: bash plasma/eggkeep-plasma/tests/plugin-loads.sh --debug
+      # Builds Eggkeep's System Settings page as the installer does, and opens it without a
       # display (#452).
-      - name: System Settings lists and opens Linux Hello's page
+      - name: System Settings lists and opens Eggkeep's page
         env:
           QMAKE: /usr/lib/qt6/bin/qmake
         run: bash plasma/kcm/tests/kcm-loads.sh --debug
@@ -255,7 +255,7 @@ jobs:
           set -euo pipefail
           run=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && paths="$(git diff --name-only --no-renames HEAD^1 HEAD)"; then
-            if ! printf '%s\n' "$paths" | grep -Eq '^(security/|crates/linuxhello-(agent|dbus|face-helper)/|Cargo\.(lock|toml)$|rust-toolchain\.toml$|scripts/ci/confinement\.sh$|\.github/workflows/ci\.yml$)'; then
+            if ! printf '%s\n' "$paths" | grep -Eq '^(security/|crates/eggkeep-(agent|dbus|face-helper)/|Cargo\.(lock|toml)$|rust-toolchain\.toml$|scripts/ci/confinement\.sh$|\.github/workflows/ci\.yml$)'; then
               run=false
             fi
           fi
@@ -271,7 +271,7 @@ jobs:
         run: rustup target add --toolchain "$(grep '^channel' rust-toolchain.toml | cut -d'"' -f2)" x86_64-unknown-linux-musl
       - name: Build the static Agent
         if: steps.scope.outputs.run == 'true'
-        run: cargo build --locked --release --target x86_64-unknown-linux-musl -p linuxhello-agent -p linuxhello-face-helper
+        run: cargo build --locked --release --target x86_64-unknown-linux-musl -p eggkeep-agent -p eggkeep-face-helper
       - name: Install the Agent as a package would and check the confinement
         if: steps.scope.outputs.run == 'true'
         run: bash scripts/ci/confinement.sh

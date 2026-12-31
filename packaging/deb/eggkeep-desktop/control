@@ -1,0 +1,22 @@
+Package: eggkeep-desktop
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Eggkeep maintainers <https://github.com/Eggkeep/eggkeep/issues>
+Section: metapackages
+Priority: optional
+Depends: debconf (>= 0.5) | debconf-2.0, eggkeep (= @VERSION@), libpam-eggkeep (= @VERSION@), eggkeep-passkeys (= @VERSION@), eggkeep-setup (= @VERSION@), eggkeep-settings (= @VERSION@)
+Recommends: fprintd
+Suggests: eggkeep-greeter
+Homepage: https://eggkeep.github.io/
+Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (all of it)
+ Eggkeep lets you prove who you are with a PIN, a fingerprint or your face
+ instead of the account password.
+ .
+ This package installs what a Plasma desktop needs and, unlike the packages it
+ consists of, turns Eggkeep on: it asks whether to use it for sudo, the lock
+ screen and the login screen SDDM when it is first installed. The setup wizard then opens at your
+ next login. Your account password keeps working: type it at SDDM as before,
+ elsewhere type the word "password" first. Removing the package turns Eggkeep
+ off again.
+ .
+ Pre-alpha software that has not been audited.

@@ -10,10 +10,10 @@ TestCase {
         var codes = ["tpm-cleared", "policy-pin-only", "context-unsatisfiable:login", "pin-lock-damaged",
                      "pin-locked:600", "tpm-dictionary-limit-low", "software-tpm", "pin-expires-soon:5", "pin-expired", "pin-paused: 120", "pin-pause-near: 3", "wrong-pins: 8,1766700000,1766700900"];
         codes.forEach(function (code) {
-            var rows = Status.rows(JSON.stringify([[code, "warning", "Run linuxhello-ctl doctor."]]));
+            var rows = Status.rows(JSON.stringify([[code, "warning", "Run eggkeep-ctl doctor."]]));
             compare(rows.length, 1, code);
             verify(rows[0].text.indexOf("no words for") < 0, code + " has words of its own");
-            verify(rows[0].text.indexOf("linuxhello-ctl") < 0, code + " does not send the person to a command");
+            verify(rows[0].text.indexOf("eggkeep-ctl") < 0, code + " does not send the person to a command");
         });
         compare(Status.rows('[["pin-expires-soon:5","warning",""]]')[0].text, "Your PIN expires in 5 days.");
         compare(Status.rows('[["context-unsatisfiable:sudo","severe",""]]')[0].text.indexOf("sudo") > 0, true);
@@ -99,7 +99,7 @@ TestCase {
 
     function test_the_overview_never_says_working_over_something_that_is_not() {
         var expired = overall('[["pin-expired","warning",""],["wrong-pins: 8,1766700000,1766703600","warning",""]]');
-        compare([expired.mood, expired.headline, expired.action, expired.page], ["todo", "Your PIN has expired", "Choose a new PIN", "kcm_linuxhello_pin"]);
+        compare([expired.mood, expired.headline, expired.action, expired.page], ["todo", "Your PIN has expired", "Choose a new PIN", "kcm_eggkeep_pin"]);
         verify(expired.detail.indexOf("It still works") === 0, "expiry warns and refuses nothing");
         compare(overall('[["pin-expired","warning",""],["policy-pin-only","warning",""]]').mood, "bad", "the worst comes first");
         compare(overall('[["pin-paused: 120","warning",""]]').headline, "Your PIN is paused");

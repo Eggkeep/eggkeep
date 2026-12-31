@@ -20,12 +20,12 @@ done
 prefix="${tag%-v*}"
 version="${tag##*-v}"
 case "$prefix" in
-  agent)        crate=linuxhello-agent ;;
-  ctl)          crate=linuxhello-ctl ;;
-  pam)          crate=pam-linuxhello ;;
-  tpm-provider) crate=linuxhello-tpm-provider ;;
-  kpxc-bridge)  crate=linuxhello-kpxc-bridge ;;
-  face-helper)  crate=linuxhello-face-helper ;;
+  agent)        crate=eggkeep-agent ;;
+  ctl)          crate=eggkeep-ctl ;;
+  pam)          crate=pam-eggkeep ;;
+  tpm-provider) crate=eggkeep-tpm-provider ;;
+  kpxc-bridge)  crate=eggkeep-kpxc-bridge ;;
+  face-helper)  crate=eggkeep-face-helper ;;
   *) echo "Unknown tag prefix '$prefix' in '$tag'" >&2; exit 1 ;;
 esac
 

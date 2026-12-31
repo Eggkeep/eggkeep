@@ -2,10 +2,10 @@
 # A login at the machine for the VM checks of the PAM module (scripts/ci/pam-sudo.sh and
 # scripts/ci/pam-contexts.sh), sourced by them.
 #
-# The module offers Linux Hello to sudo only in a session that logind says is at this machine: on a
-# seat, not remote, and active (#347, `session_at_this_machine` in crates/pam-linuxhello/src/client.rs).
+# The module offers Eggkeep to sudo only in a session that logind says is at this machine: on a
+# seat, not remote, and active (#347, `session_at_this_machine` in crates/pam-eggkeep/src/client.rs).
 # The test VMs are driven over SSH, and an SSH session is remote, so a check run from it gets the
-# password straight away and proves nothing about Linux Hello (#434). These functions log a user in
+# password straight away and proves nothing about Eggkeep (#434). These functions log a user in
 # on a spare virtual terminal by itself, make that terminal the one in front, and run commands in
 # that login, handing them over through a directory only that user and root can read.
 #
@@ -18,7 +18,7 @@
 # console_start registers console_back to run when the script exits. Throwaway VMs only.
 
 console_tty=tty5
-console_jobs=/run/lh-console-session
+console_jobs=/run/ek-console-session
 console_user=
 console_session=
 console_front=1
@@ -32,7 +32,7 @@ console_start() {
   sudo install -d -m 700 -o "$console_user" -g "$(id -gn "$console_user")" "$console_jobs"
   # The user's login shell, when it is on the spare terminal, runs every job file that appears and
   # leaves its output and exit code next to it. Elsewhere it reads ~/.profile as bash would.
-  sudo tee "$home/.lh-console-runner" >/dev/null <<RUNNER
+  sudo tee "$home/.ek-console-runner" >/dev/null <<RUNNER
 while :; do
   if [ -f $console_jobs/job ]; then
     mv $console_jobs/job $console_jobs/job.run
@@ -42,13 +42,13 @@ while :; do
   sleep 0.2
 done
 RUNNER
-  sudo test -e "$home/.bash_profile" && sudo mv "$home/.bash_profile" "$home/.bash_profile.lh-console"
-  printf '[ "$(tty)" = /dev/%s ] && [ -f ~/.lh-console-runner ] && exec bash ~/.lh-console-runner\n[ -f ~/.profile ] && . ~/.profile\n' \
+  sudo test -e "$home/.bash_profile" && sudo mv "$home/.bash_profile" "$home/.bash_profile.ek-console"
+  printf '[ "$(tty)" = /dev/%s ] && [ -f ~/.ek-console-runner ] && exec bash ~/.ek-console-runner\n[ -f ~/.profile ] && . ~/.profile\n' \
     "$console_tty" | sudo tee "$home/.bash_profile" >/dev/null
-  sudo chown "$console_user:" "$home/.lh-console-runner" "$home/.bash_profile"
+  sudo chown "$console_user:" "$home/.ek-console-runner" "$home/.bash_profile"
   sudo mkdir -p "/etc/systemd/system/getty@$console_tty.service.d"
   printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s --noclear %%I $TERM\n' "$console_user" \
-    | sudo tee "/etc/systemd/system/getty@$console_tty.service.d/lh-console-session.conf" >/dev/null
+    | sudo tee "/etc/systemd/system/getty@$console_tty.service.d/ek-console-session.conf" >/dev/null
   sudo systemctl daemon-reload
   sudo systemctl restart "getty@$console_tty"
   sudo chvt "${console_tty#tty}"
@@ -91,8 +91,8 @@ console_back() {
   [[ -n "$console_user" ]] || return 0
   local home s
   home=$(getent passwd "$console_user" | cut -d: -f6)
-  sudo rm -f "/etc/systemd/system/getty@$console_tty.service.d/lh-console-session.conf" "$home/.lh-console-runner" "$home/.bash_profile"
-  sudo test -e "$home/.bash_profile.lh-console" && sudo mv "$home/.bash_profile.lh-console" "$home/.bash_profile"
+  sudo rm -f "/etc/systemd/system/getty@$console_tty.service.d/ek-console-session.conf" "$home/.ek-console-runner" "$home/.bash_profile"
+  sudo test -e "$home/.bash_profile.ek-console" && sudo mv "$home/.bash_profile.ek-console" "$home/.bash_profile"
   sudo rmdir "/etc/systemd/system/getty@$console_tty.service.d" 2>/dev/null
   sudo systemctl daemon-reload
   for s in $(console_sessions); do sudo loginctl terminate-session "$s"; done

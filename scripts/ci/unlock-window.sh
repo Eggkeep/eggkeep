@@ -22,15 +22,15 @@
 # It changes the machine it runs on (the installer's changes with --lock-screen and --console,
 # pamtester, tpm2-tools, a user lhwin, an automatic login of that user on tty5 while it runs, and a
 # stand-in /etc/pam.d/kde where Plasma is not installed), so it refuses to run anywhere but a
-# throwaway VM (LH_CONFINEMENT_INSTALL=yes). Needs what scripts/prototype/install.sh --no-build
+# throwaway VM (EK_CONFINEMENT_INSTALL=yes). Needs what scripts/prototype/install.sh --no-build
 # needs, already built under target/. Not covered: a suspend (logind's PrepareForSleep), and a
 # hardware TPM (#136).
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 # shellcheck source=scripts/ci/console-session.sh
 source scripts/ci/console-session.sh
-if [[ "${LH_CONFINEMENT_INSTALL:-}" != yes ]]; then
-  echo "refusing to change this machine: this script is for a throwaway VM (LH_CONFINEMENT_INSTALL=yes)." >&2
+if [[ "${EK_CONFINEMENT_INSTALL:-}" != yes ]]; then
+  echo "refusing to change this machine: this script is for a throwaway VM (EK_CONFINEMENT_INSTALL=yes)." >&2
   exit 2
 fi
 phase=${1:-run}
@@ -42,7 +42,7 @@ check() { # name, command that succeeds when the property holds
   if out=$(eval "$2" 2>&1); then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); printf '     %s\n' "$(printf '%s' "$out" | tail -4)"; fi
 }
 uid=$(id -u "$user" 2>/dev/null)
-record() { echo "/var/lib/linuxhello/users/$uid/pin-root.toml"; }
+record() { echo "/var/lib/eggkeep/users/$uid/pin-root.toml"; }
 # The handle of the user's unlock index, from the Agent's PIN record (`index = <n>` in [unlock]).
 index() { sudo sed -n '/^\[unlock\]/,/^\[/s/^index *= *\([0-9]*\)$/\1/p' "$(record)" | head -1; }
 # U as the TPM has it: 1, 0, or "unset" for an index not written since the boot.
@@ -56,11 +56,11 @@ window() {
 closed() { local w; w=$(window); echo "window: $w"; [[ $w == 0 || $w == unset ]]; }
 open_() { local w; w=$(window); echo "window: $w"; [[ $w == 1 ]]; }
 # The Agent's audit events since $1 (a time for journalctl), as "event cause" lines.
-events() { sudo journalctl -q --no-pager --since "$1" -o json SYSLOG_IDENTIFIER=linuxhello-agent 2>/dev/null \
+events() { sudo journalctl -q --no-pager --since "$1" -o json SYSLOG_IDENTIFIER=eggkeep-agent 2>/dev/null \
   | python3 -c 'import sys, json
 for l in sys.stdin:
     j = json.loads(l)
-    if j.get("LH_EVENT", "").startswith("window"): print(j["LH_EVENT"], j.get("LH_CAUSE", j.get("LH_REASON", "")))'; }
+    if j.get("EK_EVENT", "").startswith("window"): print(j["EK_EVENT"], j.get("EK_CAUSE", j.get("EK_REASON", "")))'; }
 # The lock screen: pamtester runs the kde stack for the user, with the PIN on standard input, in the
 # user's console login.
 unlock_screen() { printf '%s\n' "$1" | console_run "timeout 90 pamtester kde $user authenticate"; }
@@ -97,18 +97,18 @@ uid=$(id -u "$user")
 # A clean state: no PIN record or lockout of an earlier run, a software TPM that allows many tries.
 sudo tpm2_dictionarylockout --clear-lockout >/dev/null 2>&1
 sudo tpm2_dictionarylockout --setup-parameters --max-tries=100 --recovery-time=10 --lockout-recovery-time=10 >/dev/null 2>&1
-sudo systemctl stop linuxhello-agent
-sudo rm -rf "/var/lib/linuxhello/users/$uid" /var/lib/linuxhello/pinlock.toml
-sudo systemctl start linuxhello-agent
+sudo systemctl stop eggkeep-agent
+sudo rm -rf "/var/lib/eggkeep/users/$uid" /var/lib/eggkeep/pinlock.toml
+sudo systemctl start eggkeep-agent
 sleep 2
 T0=$(date +%s)
 
 check "pin_set_for_the_user" \
-  'printf "%s\n%s\n" "$pin" "$pin" | sudo -u "$user" /usr/bin/linuxhello-ctl pin set 2>&1 | grep -q "Done\.$"'
-check "the_agent_holds_a_sleep_delay_inhibitor" 'systemd-inhibit --list --no-pager --no-legend 2>/dev/null | grep -i "linux hello" | grep -q "sleep.*delay"'
+  'printf "%s\n%s\n" "$pin" "$pin" | sudo -u "$user" /usr/bin/eggkeep-ctl pin set 2>&1 | grep -q "Done\.$"'
+check "the_agent_holds_a_sleep_delay_inhibitor" 'systemd-inhibit --list --no-pager --no-legend 2>/dev/null | grep -i "eggkeep" | grep -q "sleep.*delay"'
 check "the_pin_record_has_an_unlock_index" '[ -n "$(index)" ]'
 # Setting the PIN is a PIN entry too: the provider makes U and writes 1 to it with the new PIN
-# (`enrol_with_unlock` in crates/linuxhello-tpm-provider/src/client.rs), so the window is open until the
+# (`enrol_with_unlock` in crates/eggkeep-tpm-provider/src/client.rs), so the window is open until the
 # next lock, logout, Agent start or boot.
 check "setting_the_pin_opens_the_window" 'open_'
 
@@ -135,7 +135,7 @@ console_start "$user"
 unlock_screen "$pin" >/dev/null
 t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
 check "a_starting_agent_closes_every_window" \
-  'open_ && sudo systemctl restart linuxhello-agent && for _ in $(seq 40); do closed >/dev/null && break; sleep 0.25; done; closed'
+  'open_ && sudo systemctl restart eggkeep-agent && for _ in $(seq 40); do closed >/dev/null && break; sleep 0.25; done; closed'
 check "the_start_is_in_the_audit_log" 'events "$t" | tee /dev/stderr | grep -q "^window_closed start"'
 
 # A missed write: the provider does not answer when the session locks. The Agent must say so and
@@ -143,13 +143,13 @@ check "the_start_is_in_the_audit_log" 'events "$t" | tee /dev/stderr | grep -q "
 sleep 2; unlock_screen "$pin" >/dev/null
 t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
 check "a_missed_close_leaves_the_window_as_the_tpm_has_it" \
-  'open_ && sudo systemctl stop linuxhello-tpm-provider && sudo loginctl lock-session "$console_session" && sleep 3 && open_'
+  'open_ && sudo systemctl stop eggkeep-tpm-provider && sudo loginctl lock-session "$console_session" && sleep 3 && open_'
 check "a_missed_close_is_audited_and_not_reported_closed" \
   'e=$(events "$t"); echo "$e"; grep -q "^window_not_closed lock" <<<"$e" && ! grep -q "^window_closed lock" <<<"$e"'
-sudo systemctl start linuxhello-tpm-provider; sleep 2
+sudo systemctl start eggkeep-tpm-provider; sleep 2
 
 check "no_confinement_denial_in_the_log" \
-  '! sudo journalctl -k --no-pager --since "@$T0" 2>/dev/null | grep -E "apparmor=\"DENIED\".*linuxhello|type=1326" | head -3 | grep .'
+  '! sudo journalctl -k --no-pager --since "@$T0" 2>/dev/null | grep -E "apparmor=\"DENIED\".*eggkeep|type=1326" | head -3 | grep .'
 
 # Leave the window open for the reboot phase.
 unlock_screen "$pin" >/dev/null

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds linuxhello-archive-keyring, the package that brings the public key and the address of Linux
-# Hello's apt repository to a computer, so that apt accepts the repository build-apt-repo.sh makes
+# Builds eggkeep-archive-keyring, the package that brings the public key and the address of Eggkeep
+# 's apt repository to a computer, so that apt accepts the repository build-apt-repo.sh makes
 # (ADR-0037, point 5). It publishes nothing.
 #
 #   packaging/deb/build-keyring-deb.sh --key FINGERPRINT... --version VERSION --suite SUITE --out DIR
@@ -22,11 +22,11 @@ umask 022 # dpkg-deb refuses to build from folders that only their owner can rea
 
 die() { echo "build-keyring-deb: $*" >&2; exit 1; }
 
-package=linuxhello-archive-keyring
+package=eggkeep-archive-keyring
 address=https://eggkeep.github.io/eggkeep/apt/
 keyring=/usr/share/keyrings/$package.gpg
-template=/usr/share/$package/linuxhello.sources
-sources=/etc/apt/sources.list.d/linuxhello.sources
+template=/usr/share/$package/eggkeep.sources
+sources=/etc/apt/sources.list.d/eggkeep.sources
 
 keys=()
 version=""
@@ -78,7 +78,7 @@ for key in "${keys[@]}"; do
 done
 
 cat > "$tree$template" <<EOF
-# Linux Hello's packages. The package $package wrote this file and removes it again.
+# Eggkeep's packages. The package $package wrote this file and removes it again.
 Types: deb
 URIs: $address
 Suites: $suite
@@ -89,11 +89,11 @@ EOF
 
 cat > "$tree/usr/share/doc/$package/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: linux-hello
+Upstream-Name: eggkeep
 Source: https://github.com/Eggkeep/eggkeep
 
 Files: *
-Copyright: The Linux Hello contributors
+Copyright: The Eggkeep contributors
 License: LGPL-3.0-or-later
  The full text is in /usr/share/common-licenses/LGPL-3 and, with the GPL-3 it
  builds on, in /usr/share/common-licenses/GPL-3.
@@ -103,12 +103,12 @@ cat > "$tree/DEBIAN/control" <<EOF
 Package: $package
 Version: $full
 Architecture: all
-Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/eggkeep/issues>
+Maintainer: Eggkeep maintainers <https://github.com/Eggkeep/eggkeep/issues>
 Section: admin
 Priority: optional
 Homepage: https://eggkeep.github.io/
-Description: key and address of Linux Hello's package repository
- With this package apt installs and updates Linux Hello from the project's own
+Description: key and address of Eggkeep's package repository
+ With this package apt installs and updates Eggkeep from the project's own
  package repository. The key counts for that address only.
 EOF
 

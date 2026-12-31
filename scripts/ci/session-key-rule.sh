@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 # The checks of the udev rules in security/udev/:
 #   P-57 (ADR-0025): a virtual security key's device file belongs to the one user named in its uniq
-#        field, not to whoever is in front on the seat (71-linuxhello-session-key.rules).
-#   P-58 (ADR-0030): only the helper's group linuxhello-ctap may open /dev/uhid
-#        (70-linuxhello-uhid.rules), and an input device made through /dev/uhid is off the seat and
-#        ignored by libinput (72-linuxhello-uhid-input.rules).
+#        field, not to whoever is in front on the seat (71-eggkeep-session-key.rules).
+#   P-58 (ADR-0030): only the helper's group eggkeep-ctap may open /dev/uhid
+#        (70-eggkeep-uhid.rules), and an input device made through /dev/uhid is off the seat and
+#        ignored by libinput (72-eggkeep-uhid-input.rules).
 # A small Python stand-in plays the uhid helper: it creates a FIDO device (or, for P-58, a boot
 # keyboard) through /dev/uhid with the uniq field set and holds /dev/uhid open until it is killed.
 # Prints PASS or FAIL per check and exits non-zero if any failed. Spikes 0121 and 0138 of the
 # architecture repository tested the same design.
 #
-#   scripts/ci/session-key-rule.sh        in a throwaway VM with LH_CONFINEMENT_INSTALL=yes
+#   scripts/ci/session-key-rule.sh        in a throwaway VM with EK_CONFINEMENT_INSTALL=yes
 #
 # One check needs a second user in front on a seat: the script starts two login sessions on seat0
 # with systemd-run and switches between them with chvt. Where no seat session can be made, that
-# check fails; set LH_SESSION_KEY_NO_SEAT=yes to leave it out on purpose, and say so where the
+# check fails; set EK_SESSION_KEY_NO_SEAT=yes to leave it out on purpose, and say so where the
 # result is reported.
 #
 # It changes the machine it runs on: it creates the users lh, lhb and lhtest-uhid and the group
-# linuxhello-ctap, puts lhtest-uhid in that group, loads the uhid module and installs the three rules
+# eggkeep-ctap, puts lhtest-uhid in that group, loads the uhid module and installs the three rules
 # as a package would. It removes the rules and stops the sessions on exit. It therefore refuses to run
-# anywhere but a CI runner (GITHUB_ACTIONS=true) or a throwaway VM (LH_CONFINEMENT_INSTALL=yes).
+# anywhere but a CI runner (GITHUB_ACTIONS=true) or a throwaway VM (EK_CONFINEMENT_INSTALL=yes).
 #
 # Needs: sudo, systemd, udev, python3, and the uhid kernel module (on Ubuntu cloud images it is in
 # linux-modules-extra-<kernel>).
@@ -30,19 +30,19 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 
-if [[ "${GITHUB_ACTIONS:-}" != true && "${LH_CONFINEMENT_INSTALL:-}" != yes ]]; then
+if [[ "${GITHUB_ACTIONS:-}" != true && "${EK_CONFINEMENT_INSTALL:-}" != yes ]]; then
   echo "refusing to install udev rules on this machine: this script is for a CI runner or a throwaway VM." >&2
-  echo "Set LH_CONFINEMENT_INSTALL=yes only in a VM you can delete." >&2
+  echo "Set EK_CONFINEMENT_INSTALL=yes only in a VM you can delete." >&2
   exit 2
 fi
 
-rule_src=$PWD/security/udev/71-linuxhello-session-key.rules
-uhid_src=$PWD/security/udev/70-linuxhello-uhid.rules
-input_src=$PWD/security/udev/72-linuxhello-uhid-input.rules
+rule_src=$PWD/security/udev/71-eggkeep-session-key.rules
+uhid_src=$PWD/security/udev/70-eggkeep-uhid.rules
+input_src=$PWD/security/udev/72-eggkeep-uhid-input.rules
 for f in "$rule_src" "$uhid_src" "$input_src"; do [[ -f "$f" ]] || { echo "$f not found" >&2; exit 2; }; done
-RULE=/usr/lib/udev/rules.d/71-linuxhello-session-key.rules
-UHID_RULE=/usr/lib/udev/rules.d/70-linuxhello-uhid.rules
-INPUT_RULE=/usr/lib/udev/rules.d/72-linuxhello-uhid-input.rules
+RULE=/usr/lib/udev/rules.d/71-eggkeep-session-key.rules
+UHID_RULE=/usr/lib/udev/rules.d/70-eggkeep-uhid.rules
+INPUT_RULE=/usr/lib/udev/rules.d/72-eggkeep-uhid-input.rules
 work=$(mktemp -d)
 
 # udev does not undo a rule's group and mode when the rule goes, so put back the kernel's default.
@@ -61,8 +61,8 @@ trap cleanup EXIT
 sudo modprobe uhid || { echo "the uhid kernel module is missing" >&2; exit 2; }
 for u in lh lhb; do id "$u" >/dev/null 2>&1 || sudo useradd --create-home --shell /usr/sbin/nologin "$u"; done
 id lhtest-uhid >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin lhtest-uhid
-getent group linuxhello-ctap >/dev/null || sudo groupadd --system linuxhello-ctap
-sudo usermod -a -G linuxhello-ctap lhtest-uhid
+getent group eggkeep-ctap >/dev/null || sudo groupadd --system eggkeep-ctap
+sudo usermod -a -G eggkeep-ctap lhtest-uhid
 UA=$(id -u lh); UB=$(id -u lhb)
 
 # The stand-in for the uhid helper: `standin.py <uniq> [keyboard]` creates the device (a FIDO key,
@@ -83,7 +83,7 @@ rd, product = (KEYBOARD, 0xF1D1) if keyboard else (FIDO, 0xF1D0)
 UHID_CREATE2 = 11
 ev = bytearray(4380)  # sizeof(struct uhid_event)
 struct.pack_into("<I", ev, 0, UHID_CREATE2)
-name = b"Linux Hello test keyboard" if keyboard else b"Linux Hello test key"
+name = b"Eggkeep test keyboard" if keyboard else b"Eggkeep test key"
 uniq = sys.argv[1].encode()
 ev[4:4 + len(name)] = name
 ev[4 + 128 + 64:4 + 128 + 64 + len(uniq)] = uniq          # name[128], phys[64], uniq[64]
@@ -144,7 +144,7 @@ sudo rm -f "$UHID_RULE"; uhid_default; uhid_trigger
 check "without_the_uhid_rule_the_helpers_group_cannot_open_uhid" '! can_open lhtest-uhid /dev/uhid'
 sudo install -D -m644 "$uhid_src" "$UHID_RULE"; uhid_trigger
 check "the_rules_pass_udevadm_verify" 'udevadm verify "$uhid_src" "$input_src" "$rule_src"'
-check "uhid_belongs_to_root_and_the_helpers_group_with_mode_0660" '[[ "$(stat -c "%U %G %a" /dev/uhid)" == "root linuxhello-ctap 660" ]]'
+check "uhid_belongs_to_root_and_the_helpers_group_with_mode_0660" '[[ "$(stat -c "%U %G %a" /dev/uhid)" == "root eggkeep-ctap 660" ]]'
 check "a_member_of_the_helpers_group_can_open_uhid" 'can_open lhtest-uhid /dev/uhid'
 check "a_user_outside_the_group_cannot_open_uhid" '! can_open lh /dev/uhid && ! can_open lhb /dev/uhid'
 
@@ -167,14 +167,14 @@ drop_keys
 
 # Without the rule, what the distribution gives a key: the precondition the rule is there to change.
 sudo rm -f "$RULE"; settle
-N=$(make_key "linuxhello-uid-$UA")
+N=$(make_key "eggkeep-uid-$UA")
 check "the_stand_in_creates_a_key" '[[ -n "$N" ]]'
 check "without_the_rule_the_key_is_tagged_for_the_seat" 'current_tags $N | grep -q uaccess'
 drop_keys
 
 sudo install -D -m644 "$rule_src" "$RULE"; settle
 
-N=$(make_key "linuxhello-uid-$UA")
+N=$(make_key "eggkeep-uid-$UA")
 check "the_key_is_a_uhid_device" '[[ -n "$N" ]] && props $N | grep -q "^DEVPATH=/devices/virtual/misc/uhid/"'
 check "the_node_is_owned_by_the_named_user_and_closed_to_everyone_else" '[[ "$(owner_mode $N)" == "$UA 600" ]] && [[ "$(stat -c %g $N)" == 0 ]]'
 check "the_node_is_not_tagged_for_the_seat" '! current_tags $N | grep -q uaccess'
@@ -189,19 +189,19 @@ check "the_named_user_can_open_the_node" 'can_open lh $N'
 check "a_second_user_cannot_open_the_node" '! can_open lhb $N'
 check "the_helper_itself_cannot_open_the_node_it_made" '! can_open lhtest-uhid $N'
 
-N2=$(make_key "linuxhello-uid-$UB")
+N2=$(make_key "eggkeep-uid-$UB")
 check "two_users_each_get_their_own_node" '[[ -n "$N2" && "$N2" != "$N" && "$(owner_mode $N2)" == "$UB 600" && "$(owner_mode $N)" == "$UA 600" ]]'
 check "neither_user_can_open_the_others_node" '! can_open lhb $N && ! can_open lh $N2'
 drop_keys
 
-for bad in "linuxhello-uid-${UA}x" "linuxhello-uid-" "linuxhello-uid-$UA;$UB"; do
+for bad in "eggkeep-uid-${UA}x" "eggkeep-uid-" "eggkeep-uid-$UA;$UB"; do
   N=$(make_key "$bad")
   check "a_uniq_that_is_not_a_number_leaves_the_node_closed ($bad)" '[[ -n "$N" && "$(owner_mode $N)" == "0 600" ]] && ! current_tags $N | grep -q uaccess && ! can_open lh $N && ! can_open lhb $N'
   drop_keys
 done
 
 N=$(make_key "someone-else-$UA")
-check "a_key_without_the_linux_hello_prefix_is_left_to_the_stock_rules" '[[ -n "$N" ]] && current_tags $N | grep -q uaccess'
+check "a_key_without_the_eggkeep_prefix_is_left_to_the_stock_rules" '[[ -n "$N" ]] && current_tags $N | grep -q uaccess'
 drop_keys
 
 # A real seat: lhb's session in front, lh's in the background. logind gives the user in front an
@@ -216,13 +216,13 @@ seat_session() { # user, vt: starts a login session on seat0 and prints its id
     sleep 0.1
   done
 }
-if [[ "${LH_SESSION_KEY_NO_SEAT:-}" == yes ]]; then
-  echo "NOT RUN with_the_rule_the_user_in_front_on_the_seat_cannot_open_another_users_key (LH_SESSION_KEY_NO_SEAT=yes)"
+if [[ "${EK_SESSION_KEY_NO_SEAT:-}" == yes ]]; then
+  echo "NOT RUN with_the_rule_the_user_in_front_on_the_seat_cannot_open_another_users_key (EK_SESSION_KEY_NO_SEAT=yes)"
 else
   SB=$(seat_session lhb 7); SA=$(seat_session lh 8)
   sudo chvt 7; sleep 1
   check "the_second_user_is_in_front_on_the_seat" '[[ -n "$SA" && -n "$SB" && "$(loginctl show-session "$SB" -p Active --value)" == yes ]]'
-  N=$(make_key "linuxhello-uid-$UA")
+  N=$(make_key "eggkeep-uid-$UA")
   check "with_the_rule_the_user_in_front_on_the_seat_cannot_open_another_users_key" '[[ -n "$N" ]] && ! can_open lhb $N && can_open lh $N'
   drop_keys
   K=$(make_keyboard "lhtest-keyboard")

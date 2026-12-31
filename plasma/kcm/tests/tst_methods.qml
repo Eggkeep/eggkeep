@@ -120,7 +120,7 @@ TestCase {
         compare(Methods.explainsFaceForSudo("null", all), false);
         verify(Methods.faceForSudoText().indexOf("at their own risk") > 0);
         // The line has to work when it is copied into a terminal.
-        verify(Methods.faceForSudoSteps().indexOf("printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml") > 0);
+        verify(Methods.faceForSudoSteps().indexOf("printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/eggkeep/policy.d/50-sudo-face.toml") > 0);
     }
 
     // A right PIN that was not checked ended like this, and the page blamed the administrator (#830).

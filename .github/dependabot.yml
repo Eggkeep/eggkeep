@@ -5,25 +5,25 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /crates/linuxhello-agent/fuzz
+    directory: /crates/eggkeep-agent/fuzz
     schedule:
       interval: weekly
   # The trees with a lock file of their own: an advisory in them is otherwise never reported
   # (R-31, #373).
   - package-ecosystem: cargo
-    directory: /crates/pam-linuxhello/fuzz
+    directory: /crates/pam-eggkeep/fuzz
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /crates/linuxhello-tpm-provider/fuzz
+    directory: /crates/eggkeep-tpm-provider/fuzz
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /crates/linuxhello-ctap/fuzz
+    directory: /crates/eggkeep-ctap/fuzz
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /crates/linuxhello-kpxc-bridge/fuzz
+    directory: /crates/eggkeep-kpxc-bridge/fuzz
     schedule:
       interval: weekly
   - package-ecosystem: cargo

@@ -1,5 +1,5 @@
 // Does something once the PIN counts: at once in an open round of changes, and otherwise after the person has typed the PIN
-// in Linux Hello's own window (ADR-0034, amendment of 2026-12-29; #879). The PIN never comes here. Nothing is done when
+// in Eggkeep's own window (ADR-0034, amendment of 2026-12-29; #879). The PIN never comes here. Nothing is done when
 // the window is closed, and nothing twice. Shared by the settings page and the setup.
 import QtQuick
 import "pinwindow.js" as PinWindow

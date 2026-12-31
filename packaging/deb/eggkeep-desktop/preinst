@@ -1,0 +1,9 @@
+#!/bin/sh
+# After a removal without a purge dpkg still knows the earlier version and gives it to the postinst, as on an
+# upgrade. Only this script is told that it is an installation ("install", not "upgrade"), so it leaves a
+# note: the postinst then asks its question again instead of leaving everything off.
+set -e
+
+if [ "$1" = install ]; then : > "${EK_RUN:-/run}/eggkeep-desktop.install"; fi
+
+exit 0

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Installs Linux Hello with apt from the project's own package repository, or removes it again. Meant to
+# Installs Eggkeep with apt from the project's own package repository, or removes it again. Meant to
 # be run with one line from the project's site. Nothing is published yet, so that line does not work today.
 #
 #   curl -fsSL https://eggkeep.github.io/eggkeep/install.sh | bash
 #   curl -fsSL https://eggkeep.github.io/eggkeep/install.sh | bash -s -- --remove
 #
-#   --yes      do not ask; turns Linux Hello on everywhere it can be, and does not install Howdy
-#   --remove   take Linux Hello and its package source away; the PIN and the passkeys stay on the disk
+#   --yes      do not ask; turns Eggkeep on everywhere it can be, and does not install Howdy
+#   --remove   take Eggkeep and its package source away; the PIN and the passkeys stay on the disk
 #
 # It holds no installation logic of its own. By hand it is the same as:
 #
-#   curl -fLO https://eggkeep.github.io/eggkeep/apt/linuxhello-archive-keyring_resolute.deb
-#   sudo apt install ./linuxhello-archive-keyring_resolute.deb
+#   curl -fLO https://eggkeep.github.io/eggkeep/apt/eggkeep-archive-keyring_resolute.deb
+#   sudo apt install ./eggkeep-archive-keyring_resolute.deb
 #   sudo apt update
-#   sudo apt install linuxhello-desktop
+#   sudo apt install eggkeep-desktop
 #
 # (noble in place of resolute on Ubuntu 24.04.) Run it as yourself: it calls sudo for the steps that need
 # it, and opens the setup wizard as you.
@@ -23,12 +23,12 @@
 set -euo pipefail
 
 SITE=https://eggkeep.github.io/eggkeep
-KEYRING=linuxhello-archive-keyring
+KEYRING=eggkeep-archive-keyring
 # Only for the test: a directory in place of /.
-ROOT="${LH_INSTALL_ROOT:-}"
+ROOT="${EK_INSTALL_ROOT:-}"
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'Linux Hello: %s\n' "$*" >&2; exit 1; }
+die() { printf 'Eggkeep: %s\n' "$*" >&2; exit 1; }
 
 # The script itself comes in on standard input, so questions and the programs it starts use the terminal.
 ask() {
@@ -40,7 +40,7 @@ ask() {
 }
 as_root() { sudo "$@" <&3; }
 
-# The suite of this Ubuntu release. Stops on a computer that Linux Hello cannot run on.
+# The suite of this Ubuntu release. Stops on a computer that Eggkeep cannot run on.
 supported_suite() {
   local id version
   [[ -r $ROOT/etc/os-release ]] || die "this is not Ubuntu 24.04 or 26.04, the systems it runs on"
@@ -61,10 +61,10 @@ is_installed() { [[ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)"
 install_all() {
   local suite=
   supported_suite
-  say "This installs Linux Hello, sign-in with a PIN, a finger or your face, on this computer:"
+  say "This installs Eggkeep, sign-in with a PIN, a finger or your face, on this computer:"
   say "  1. it adds the package source $SITE/apt/ and its key;"
-  say "  2. it installs the package linuxhello-desktop with apt, which asks where to use Linux Hello."
-  say "Your account password keeps working. Linux Hello is an early version that nobody has audited."
+  say "  2. it installs the package eggkeep-desktop with apt, which asks where to use Eggkeep."
+  say "Your account password keeps working. Eggkeep is an early version that nobody has audited."
   [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] || say "It is made for the KDE Plasma desktop, which does not seem to run here."
   ask "Install it?" || { say "Nothing was changed."; return 0; }
 
@@ -74,22 +74,22 @@ install_all() {
     as_root apt-get install -y "$work/$KEYRING.deb"
   fi
   as_root apt-get update
-  as_root apt-get install -y linuxhello-desktop
+  as_root apt-get install -y eggkeep-desktop
 
-  # linuxhello-face looks for an infrared camera itself, and stops before it downloads anything if there
+  # eggkeep-face looks for an infrared camera itself, and stops before it downloads anything if there
   # is none. Without any camera the question would make no sense.
   if [[ $yes == no ]] && compgen -G "$ROOT/dev/video*" >/dev/null && ! is_installed howdy; then
-    say "To recognise your face, Linux Hello needs an infrared camera and Howdy, another project's program."
-    say "Installing Howdy takes several minutes and downloads more code that Linux Hello does not check."
+    say "To recognise your face, Eggkeep needs an infrared camera and Howdy, another project's program."
+    say "Installing Howdy takes several minutes and downloads more code that Eggkeep does not check."
     if ask "Install Howdy too?"; then
-      as_root linuxhello-face install || say "The face is not ready; the reason is above. The PIN and the finger work without it."
+      as_root eggkeep-face install || say "The face is not ready; the reason is above. The PIN and the finger work without it."
     fi
   fi
 
-  say "Linux Hello is installed. Remove it with: curl -fsSL $SITE/install.sh | bash -s -- --remove"
-  if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && command -v linuxhello-setup >/dev/null; then
+  say "Eggkeep is installed. Remove it with: curl -fsSL $SITE/install.sh | bash -s -- --remove"
+  if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && command -v eggkeep-setup >/dev/null; then
     say "The window that opens now leads you through the PIN, a finger and your face."
-    linuxhello-setup </dev/null >/dev/null 2>&1 &
+    eggkeep-setup </dev/null >/dev/null 2>&1 &
   else
     say "At your next login a window leads you through the PIN, a finger and your face."
   fi
@@ -97,15 +97,15 @@ install_all() {
 
 remove_all() {
   local package there=()
-  for package in linuxhello "$KEYRING"; do
+  for package in eggkeep "$KEYRING"; do
     if is_installed "$package"; then there+=("$package"); fi
   done
-  if [[ ${#there[@]} -eq 0 ]]; then say "Linux Hello is not installed."; return 0; fi
-  say "This removes Linux Hello and its package source. You then sign in with your account password only."
+  if [[ ${#there[@]} -eq 0 ]]; then say "Eggkeep is not installed."; return 0; fi
+  say "This removes Eggkeep and its package source. You then sign in with your account password only."
   ask "Remove it?" || { say "Nothing was changed."; return 0; }
   as_root apt-get remove -y "${there[@]}"
-  say "Linux Hello is removed. Your PIN record and your passkeys are still on the disk, for a later installation."
-  say "To delete them for good: sudo apt purge 'linuxhello*' libpam-linuxhello"
+  say "Eggkeep is removed. Your PIN record and your passkeys are still on the disk, for a later installation."
+  say "To delete them for good: sudo apt purge 'eggkeep*' libpam-eggkeep"
 }
 
 main() {

@@ -18,7 +18,7 @@ function websites(websitesJson) {
 // What the section says while the accounts are hidden.
 function introduction(websitesJson) {
     var list = websites(websitesJson);
-    if (list === null) return "Linux Hello cannot say which websites have a passkey here.";
+    if (list === null) return "Eggkeep cannot say which websites have a passkey here.";
     if (list.length === 0) return unlisted;
     return "";
 }
@@ -84,5 +84,5 @@ function resultText(result) {
     if (result === "NoAnswer" || result === "LimitReached" || result.indexOf("locked") === 0 || result.indexOf("failure") === 0) return PinWindow.endedText(result);
     if (result === "Damaged") return "The list of passkeys on this computer is damaged. Starting over, under PIN, deletes it.";
     if (result === "InvalidArgument") return "That passkey was deleted already.";
-    return "Linux Hello could not do that (" + result + ").";
+    return "Eggkeep could not do that (" + result + ").";
 }

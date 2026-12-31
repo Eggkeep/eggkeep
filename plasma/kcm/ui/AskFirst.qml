@@ -1,4 +1,4 @@
-// Asks once more before something is deleted, and names it. The PIN is asked for after that, in Linux Hello's own window
+// Asks once more before something is deleted, and names it. The PIN is asked for after that, in Eggkeep's own window
 // (#879).
 import QtQuick
 import QtQuick.Controls as QQC2

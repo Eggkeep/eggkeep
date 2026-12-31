@@ -1,7 +1,7 @@
 // The Auth Prompt in every state of the lock-screen board C, driven by a fake Agent (states.js).
 // demo/render.py saves it as a picture; it can also be opened with any QML viewer.
 import QtQuick
-import io.github.LinuxHello.AuthPrompt
+import io.github.Eggkeep.AuthPrompt
 import "states.js" as States
 
 Rectangle {

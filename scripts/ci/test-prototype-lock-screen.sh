@@ -6,8 +6,8 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$here/../.."
-unavailable="$repo/crates/pam-linuxhello/pam.d/kde-unavailable"
-sensors="$repo/crates/pam-linuxhello/pam.d/kde-sensors"
+unavailable="$repo/crates/pam-eggkeep/pam.d/kde-unavailable"
+sensors="$repo/crates/pam-eggkeep/pam.d/kde-sensors"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
@@ -18,22 +18,22 @@ fresh() {
   dir="$(mktemp -d)"; mkdir -p "$dir/etc" "$dir/vendor" "$dir/xdg"
   printf 'auth requisite pam_nologin.so\n@include common-auth\n' > "$dir/vendor/kde"
   printf 'auth required pam_fprintd.so\n' > "$dir/vendor/kde-fingerprint"
-  export LH_PAM_ETC="$dir/etc" LH_PAM_VENDOR="$dir/vendor" LH_XDG="$dir/xdg" LH_SUDO="" LH_KSL_GREETER="$dir/no-greeter"
+  export EK_PAM_ETC="$dir/etc" EK_PAM_VENDOR="$dir/vendor" EK_XDG="$dir/xdg" EK_SUDO="" EK_KSL_GREETER="$dir/no-greeter"
   # shellcheck source=scripts/prototype/lock-screen-pam.sh
   source "$repo/scripts/prototype/lock-screen-pam.sh"
 }
 # What install.sh --lock-screen does, then what uninstall.sh does (its line removal, then this).
-install_all() { lock_screen_prepare_kde && echo "auth sufficient pam_linuxhello.so context=$(lock_screen_context) $LH_PAM_MARK" >> "$LH_PAM_ETC/kde" && lock_screen_install_kde_services "$unavailable" "$sensors" && lock_screen_show_prompt; }
-uninstall_all() { grep -vF "$LH_PAM_MARK" "$LH_PAM_ETC/kde" > "$dir/k" && cat "$dir/k" > "$LH_PAM_ETC/kde"; lock_screen_uninstall; }
+install_all() { lock_screen_prepare_kde && echo "auth sufficient pam_eggkeep.so context=$(lock_screen_context) $EK_PAM_MARK" >> "$EK_PAM_ETC/kde" && lock_screen_install_kde_services "$unavailable" "$sensors" && lock_screen_show_prompt; }
+uninstall_all() { grep -vF "$EK_PAM_MARK" "$EK_PAM_ETC/kde" > "$dir/k" && cat "$dir/k" > "$EK_PAM_ETC/kde"; lock_screen_uninstall; }
 # The trees under etc/ and xdg/ as one comparable listing: names and contents.
-snapshot() { local d; for d in "$LH_PAM_ETC" "$LH_XDG"; do (cd "$d" && shopt -s nullglob dotglob && for f in *; do echo "== $f"; cat "$f"; done); done; }
+snapshot() { local d; for d in "$EK_PAM_ETC" "$EK_XDG"; do (cd "$d" && shopt -s nullglob dotglob && for f in *; do echo "== $f"; cat "$f"; done); done; }
 # The lock screen's settings file.
-ksl() { echo "$LH_XDG/kscreenlockerrc"; }
+ksl() { echo "$EK_XDG/kscreenlockerrc"; }
 
 # kde_is_copied_from_usr_lib_when_etc_has_none
 fresh
 install_all >/dev/null
-if [[ -f "$dir/etc/kde" ]] && grep -q "pam_nologin" "$dir/etc/kde" && grep -qF "$LH_PAM_MARK" "$dir/etc/kde"; then
+if [[ -f "$dir/etc/kde" ]] && grep -q "pam_nologin" "$dir/etc/kde" && grep -qF "$EK_PAM_MARK" "$dir/etc/kde"; then
   ok kde_is_copied_from_usr_lib_when_etc_has_none
 else bad kde_is_copied_from_usr_lib_when_etc_has_none "$(ls "$dir/etc")"; fi
 rm -rf "$dir"
@@ -42,7 +42,7 @@ rm -rf "$dir"
 fresh
 printf 'auth required pam_faildelay.so\n' > "$dir/etc/kde"
 install_all >/dev/null
-if grep -q pam_faildelay "$dir/etc/kde" && [[ ! -f "$dir/etc/kde.linuxhello-copied" ]]; then
+if grep -q pam_faildelay "$dir/etc/kde" && [[ ! -f "$dir/etc/kde.eggkeep-copied" ]]; then
   ok an_existing_etc_kde_is_used_and_not_replaced
 else bad an_existing_etc_kde_is_used_and_not_replaced "$(cat "$dir/etc/kde")"; fi
 rm -rf "$dir"
@@ -56,12 +56,12 @@ rm -rf "$dir"
 # without_a_kde_service_the_lock_screen_uses_other (Ubuntu 24.04, #748): "other" is copied, and an
 # uninstall removes the copy and leaves "other" alone. Without an "other" file it is refused.
 fresh
-rm "$dir/vendor/kde"; touch "$dir/greeter"; LH_KSL_GREETER="$dir/greet*"
+rm "$dir/vendor/kde"; touch "$dir/greeter"; EK_KSL_GREETER="$dir/greet*"
 if lock_screen_prepare_kde >/dev/null 2>&1; then bad no_other_file_is_refused "it succeeded"; else ok no_other_file_is_refused; fi
 printf '@include common-auth\n@include common-account\n' > "$dir/etc/other"
 before=$(snapshot)
 install_all >/dev/null
-if grep -q '^@include common-auth' "$dir/etc/kde" && grep -qF "$LH_PAM_MARK" "$dir/etc/kde" && ! grep -qF "$LH_PAM_MARK" "$dir/etc/other"; then
+if grep -q '^@include common-auth' "$dir/etc/kde" && grep -qF "$EK_PAM_MARK" "$dir/etc/kde" && ! grep -qF "$EK_PAM_MARK" "$dir/etc/other"; then
   ok "without_a_kde_service_the_lock_screen_uses_other (install)"
 else bad "without_a_kde_service_the_lock_screen_uses_other (install)" "$(snapshot)"; fi
 uninstall_all >/dev/null
@@ -70,12 +70,12 @@ rm -rf "$dir"
 
 # a_mark_of_an_earlier_version_still_uninstalls: it was empty and meant Plasma's file.
 fresh
-before=$(snapshot); install_all >/dev/null; : > "$dir/etc/kde.linuxhello-copied"; uninstall_all >/dev/null
+before=$(snapshot); install_all >/dev/null; : > "$dir/etc/kde.eggkeep-copied"; uninstall_all >/dev/null
 if [[ "$(snapshot)" == "$before" ]]; then ok a_mark_of_an_earlier_version_still_uninstalls; else bad a_mark_of_an_earlier_version_still_uninstalls "$(snapshot)"; fi
 rm -rf "$dir"
 
 # kde_fingerprint_and_kde_face_answer_unavailable: both services get the stack whose only auth line
-# is pam_linuxhello without a context (the module then answers PAM_AUTHINFO_UNAVAIL), and no line
+# is pam_eggkeep without a context (the module then answers PAM_AUTHINFO_UNAVAIL), and no line
 # of it can answer success on its own. So on Plasma 5, which has no service for a reader.
 fresh
 rm "$dir/vendor/kde-fingerprint"
@@ -85,7 +85,7 @@ for service in kde-fingerprint kde-face; do
   file="$dir/etc/$service"
   [[ -f "$file" ]] || { problem+="$service missing; "; continue; }
   lines=$(grep -vE '^[[:space:]]*(#|$)' "$file")
-  [[ "$lines" == "auth required pam_linuxhello.so" ]] || problem+="$service has: $lines; "
+  [[ "$lines" == "auth required pam_eggkeep.so" ]] || problem+="$service has: $lines; "
 done
 grep -vE '^[[:space:]]*#' "$unavailable" | grep -qE 'pam_permit|context=' && problem+="kde-unavailable names pam_permit or a context; "
 if [[ -z "$problem" ]]; then ok kde_fingerprint_and_kde_face_answer_unavailable; else bad kde_fingerprint_and_kde_face_answer_unavailable "$problem"; fi
@@ -95,8 +95,8 @@ rm -rf "$dir"
 fresh
 install_all >/dev/null
 stack() { grep -vE '^[[:space:]]*(#|$)' "$dir/etc/$1"; }
-if [[ "$(stack kde-fingerprint)" == "auth required pam_linuxhello.so context=unlock:sensors" && "$(stack kde-face)" == "auth required pam_linuxhello.so" ]] \
-  && grep -qF "context=unlock:pin $LH_PAM_MARK" "$dir/etc/kde"; then
+if [[ "$(stack kde-fingerprint)" == "auth required pam_eggkeep.so context=unlock:sensors" && "$(stack kde-face)" == "auth required pam_eggkeep.so" ]] \
+  && grep -qF "context=unlock:pin $EK_PAM_MARK" "$dir/etc/kde"; then
   ok plasma_6_waits_for_a_finger_or_a_face_in_kde_fingerprint
 else bad plasma_6_waits_for_a_finger_or_a_face_in_kde_fingerprint "$(snapshot)"; fi
 rm -rf "$dir"

@@ -1,5 +1,5 @@
 // The states of the lock-screen board C and the login-screen board D of the UI proposals
-// (linux-hello-architecture, notes/ui-proposals-2026-11.md), as a fake Agent would report them.
+// (eggkeep-architecture, notes/ui-proposals-2026-11.md), as a fake Agent would report them.
 // The demo draws them; the tests check what the Auth Prompt says for each.
 .pragma library
 
@@ -19,7 +19,7 @@ var STATES = [
     { name: "4 · Wrong PIN", state: base({ active: ["fingerprint", "face"], outcomes: { pin: "wrong-pin" } }) },
     { name: "5 · Not recognised", state: base({ active: ["pin"], outcomes: { fingerprint: "not-recognised", face: "not-recognised" } }) },
     { name: "6 · Locked out", state: base({ active: ["fingerprint", "face"], result: "locked-out", retryAfter: 700 }) },
-    { name: "7 · Linux Hello unavailable", state: base({ reachable: false, active: [] }) },
+    { name: "7 · Eggkeep unavailable", state: base({ reachable: false, active: [] }) },
     { name: "8 · A condition before sign-in", state: base({ conditions: [{ code: "tpm-cleared", severity: "severe",
         sentence: "The TPM no longer holds the key that your PIN opens (it was cleared or replaced), so your PIN cannot be used until your enrolment is reset." }] }) }
 ];

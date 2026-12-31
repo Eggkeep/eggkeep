@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Tests of linuxhello-colours, in a temporary directory. Needs awk only.
+# Tests of eggkeep-colours, in a temporary directory. Needs awk only.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="$(mktemp -d)"; trap 'rm -rf "$dir"' EXIT
 mkdir "$dir/config" "$dir/run"
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-run() { env -i PATH="$PATH" HOME="$dir" XDG_CONFIG_HOME="$dir/config" XDG_RUNTIME_DIR="$dir/run" "$here/linuxhello-colours"; }
-out="$dir/run/linuxhello-colours"
+run() { env -i PATH="$PATH" HOME="$dir" XDG_CONFIG_HOME="$dir/config" XDG_RUNTIME_DIR="$dir/run" "$here/eggkeep-colours"; }
+out="$dir/run/eggkeep-colours"
 
 run; check "without Plasma's settings there is no file" '[ $? = 0 ] && [ ! -e "$out" ]'
 cat > "$dir/config/kdeglobals" <<'KDE'

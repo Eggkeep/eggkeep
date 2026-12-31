@@ -1,7 +1,7 @@
 // Where each method works (#456, #911): a row per context and a tick box per method that this computer has
 // (#777). A row the administrator manages shows a padlock and cannot be changed. A change writes
 // only the person's own layer, and only after the person's PIN (ADR-0018, amendment of 2026-12-06;
-// #491). Boxes that were clicked wait together: Apply asks for one PIN for all of them, in Linux Hello's own window (#879); Undo puts them back (#774). The Agent refuses
+// #491). Boxes that were clicked wait together: Apply asks for one PIN for all of them, in Eggkeep's own window (#879); Undo puts them back (#774). The Agent refuses
 // what the defaults or the administrator do not allow, and the page says how the save ended.
 import QtQuick
 import QtQuick.Controls as QQC2

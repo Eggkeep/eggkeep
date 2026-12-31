@@ -1,0 +1,8 @@
+# Gives the passkey window the colours of the person's desktop (ADR-0034, amendment of 2026-12-28).
+[Unit]
+Description=Eggkeep: the desktop's colours for the passkey window
+Documentation=https://github.com/Eggkeep/eggkeep
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/eggkeep/eggkeep-colours

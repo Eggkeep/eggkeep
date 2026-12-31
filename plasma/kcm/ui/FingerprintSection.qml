@@ -1,7 +1,7 @@
 // The finger section (#323, ADR-0027 point 2; #911): the picture of the hands is the list. A click on a recorded finger
 // offers to delete it, and one on another finger to record it, once the PIN counts. Each touch is shown as it happens, and one
 // more touch shows whether the finger works. One PIN is enough for a round of changes (#827). Where the Agent cannot reach a
-// fingerprint sensor it says what is missing instead (#776). The PIN is typed in Linux Hello's own window, never here (#879);
+// fingerprint sensor it says what is missing instead (#776). The PIN is typed in Eggkeep's own window, never here (#879);
 // the page starts no program.
 import QtQuick
 import QtQuick.Controls as QQC2

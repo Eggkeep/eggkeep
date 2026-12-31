@@ -1,0 +1,74 @@
+# The Prompt UI, the window that asks one person to confirm a passkey (ADR-0034, point 2; #610).
+# Install as /usr/lib/systemd/system/eggkeep-prompt@.service. The instance name is the user's uid.
+# Only the Agent starts and stops it (polkit rule 51-eggkeep-prompt.rules), once for each passkey
+# request that needs an answer.
+#
+# It is a system unit, although it runs as the person it asks, so that no program of that person can
+# move into it; the Agent asks systemd which unit a caller is in, and so tells its own window apart
+# (ADR-0034, amendment of 2026-12-22).
+# Fails closed: the unit does not start unless the AppArmor profile is loaded in enforce mode
+# (AGENTS.md invariant 3).
+[Unit]
+Description=Eggkeep prompt for user %i
+Documentation=https://github.com/Eggkeep/eggkeep
+CollectMode=inactive-or-failed
+# The window belongs to the person's session: the unit does not start without one, and stops with
+# it. BindsTo= would instead create a runtime directory for a person who has no session (spike 0616).
+Requisite=user-runtime-dir@%i.service
+PartOf=user-runtime-dir@%i.service
+After=user-runtime-dir@%i.service
+
+[Service]
+Type=simple
+ExecStartPre=+/bin/sh -c 'grep -qx "eggkeep-prompt (enforce)" /sys/kernel/security/apparmor/profiles'
+ExecStart=/usr/libexec/eggkeep/eggkeep-prompt
+AppArmorProfile=eggkeep-prompt
+User=%i
+# A system unit inherits nothing from the desktop session. Without these two Qt tries X11 and ends.
+# WAYLAND_DISPLAY stays unset, so the Wayland library uses wayland-0 in that directory (spike 0616).
+Environment=XDG_RUNTIME_DIR=/run/user/%i
+Environment=QT_QPA_PLATFORM=wayland
+# Qt paints the window itself. Without this it loads Mesa's OpenGL, which has no graphics card here
+# (DevicePolicy=closed) and more than doubles the time until the window shows (#693).
+Environment=QT_QUICK_BACKEND=software
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# A window shows the relying party and may take a PIN: nothing of it goes to swap or a core file.
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=64
+LimitNOFILE=256
+LimitCORE=0
+UMask=0077
+
+DevicePolicy=closed
+ProtectSystem=strict
+# The window reaches the compositor through the person's runtime directory, /run/user/%i, which
+# ProtectHome= would hide, so the home directories are hidden by name instead.
+InaccessiblePaths=-/home -/root -/var/lib/eggkeep -/run/eggkeep-tpm -/etc/eggkeep
+PrivateTmp=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+# No RemoveIPC=: the unit runs as the person, and it would delete that person's IPC objects.
+PrivateIPC=yes
+KeyringMode=private
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# No MemoryDenyWriteExecute=: QML compiles to machine code at run time.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# A call outside the filter fails instead of killing the window. The program has run under these
+# settings and its profile in the test VMs (Ubuntu 26.04, #648, and 24.04, #664).
+SystemCallErrorNumber=EPERM

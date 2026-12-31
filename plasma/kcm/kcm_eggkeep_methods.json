@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Name": "Where Each Method Works",
+        "Description": "Where your PIN, your finger and your face sign you in",
+        "Icon": "preferences-system-login",
+        "License": "LGPL-3.0-or-later"
+    },
+    "X-KDE-Keywords": "Eggkeep,sudo,login,lock screen,PIN,finger,face,policy",
+    "X-KDE-System-Settings-Parent-Category": "eggkeep",
+    "X-KDE-Weight": 60
+}

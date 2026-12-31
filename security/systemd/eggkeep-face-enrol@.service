@@ -1,0 +1,85 @@
+# One recording or deletion of a user's face models for the Agent (ADR-0023, amendment of
+# 2026-12-02; ADR-0027, point 3; #315). Install as
+# /usr/lib/systemd/system/eggkeep-face-enrol@.service; eggkeep-face-enrol.socket starts it,
+# once for each connection, with the connection as standard input and output.
+#
+# Howdy records a face model here with `howdy add`, and the helper deletes a user's models. This is
+# the face check's unit (eggkeep-face@.service) with one difference: it may write Howdy's model
+# folder, and nothing else. It has the camera and nothing of the Agent's: no system bus, no state
+# directory with the PIN records, no TPM provider socket, no network. Fails closed: the unit does
+# not start unless its AppArmor profile, eggkeep-face-enrol, is loaded in enforce mode
+# (AGENTS.md invariant 3), and the helper checks it again.
+[Unit]
+Description=Eggkeep face recording
+Documentation=https://github.com/Eggkeep/eggkeep
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+ExecStartPre=+/bin/sh -c 'grep -qx "eggkeep-face-enrol (enforce)" /sys/kernel/security/apparmor/profiles'
+# Howdy makes its model folder on the first recording; under ProtectSystem=strict it cannot, so it
+# is made here, outside the sandbox, when Howdy is installed (the parent exists): next to its
+# scripts for Howdy 2, in /etc/howdy for Howdy 3. A folder that is there already, or a Howdy that
+# is not, makes this fail, which is ignored.
+ExecStartPre=-+/usr/bin/mkdir -m 0755 /usr/lib/security/howdy/models
+ExecStartPre=-+/usr/bin/mkdir -m 0755 /etc/howdy/models
+ExecStart=/usr/libexec/eggkeep/eggkeep-face-helper enrol
+AppArmorProfile=eggkeep-face-enrol
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# Root, but with no capability at all: Howdy keeps its face models as root's files, and the owner
+# of a file needs no capability to read or write it. Everything else root could do is taken away
+# below and by the profile.
+User=root
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# A recording that hangs must not hold the camera: the helper gives Howdy 60 seconds, the unit 90.
+RuntimeMaxSec=90
+# Howdy is a Python program that loads face models; nothing of it goes to swap.
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+LimitNOFILE=256
+LimitCORE=0
+UMask=0077
+
+# The camera, and no other device.
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+# Nothing of the Agent's, nor the bus, even if the profile were wrong.
+InaccessiblePaths=-/var/lib/eggkeep -/run/eggkeep -/run/eggkeep-tpm -/run/dbus -/etc/eggkeep
+ProtectSystem=strict
+# The one folder this unit may write, and the face check's unit may not: Howdy's face models, of
+# Howdy 2 or of Howdy 3.
+ReadWritePaths=-/usr/lib/security/howdy/models -/etc/howdy/models
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RemoveIPC=yes
+PrivateIPC=yes
+KeyringMode=private
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# The three NUMA memory-placement calls of @resources, given back: the numerical libraries under
+# Howdy's Python call mbind while loading (seen on Ubuntu 26.04, Python 3.14). Without them the
+# kernel kills the script (SIGSYS) and a face never succeeds. They only place the calling process's
+# own memory on NUMA nodes.
+SystemCallFilter=mbind get_mempolicy set_mempolicy

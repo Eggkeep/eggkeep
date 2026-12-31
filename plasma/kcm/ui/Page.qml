@@ -1,5 +1,5 @@
-// What every page of Linux Hello in System Settings has in common (#786): the way to the Agent, a box that
-// says in green, amber, red or grey how things stand, also when Linux Hello is not running, with the action that most people came
+// What every page of Eggkeep in System Settings has in common (#786): the way to the Agent, a box that
+// says in green, amber, red or grey how things stand, also when Eggkeep is not running, with the action that most people came
 // for, and a message when the Agent refused a change. Below it stands what the person has, and rare actions and help last (#911). What a page adds shows only while the Agent answers. A page reaches the Agent only through the Agent Link (AgentLink,
 // AgentSettings) and starts no program (ADR-0026).
 //
@@ -8,7 +8,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
-import io.github.LinuxHello.AgentLink
+import io.github.Eggkeep.AgentLink
 import "face.js" as Face
 import "fingers.js" as Fingers
 import "passkeys.js" as Passkeys
@@ -37,7 +37,7 @@ KCM.SimpleKCM {
     default property alias own: ownPart.data
 
     // The pages by the names of their descriptions, for the person who has to open one by hand.
-    readonly property var names: ({ kcm_linuxhello_pin: "PIN", kcm_linuxhello_fingerprint: "Fingerprint", kcm_linuxhello_face: "Face", kcm_linuxhello_passkeys: "Passkeys" })
+    readonly property var names: ({ kcm_eggkeep_pin: "PIN", kcm_eggkeep_fingerprint: "Fingerprint", kcm_eggkeep_face: "Face", kcm_eggkeep_passkeys: "Passkeys" })
     function go(name) { agentSettings.openPage(name); }
 
     AgentLink {
@@ -63,7 +63,7 @@ KCM.SimpleKCM {
 
         StateBox {
             objectName: "state"
-            readonly property var shown: agentLink.reachable ? page.state : Status.state("bad", "Linux Hello is not running", "Sign-in with the face, a finger or the PIN is off. Your account password still works.")
+            readonly property var shown: agentLink.reachable ? page.state : Status.state("bad", "Eggkeep is not running", "Sign-in with the face, a finger or the PIN is off. Your account password still works.")
             mood: shown ? shown.mood : "todo"
             headline: shown ? shown.headline : ""
             detail: shown ? shown.detail : ""
@@ -78,7 +78,7 @@ KCM.SimpleKCM {
             Layout.fillWidth: true
             visible: agentSettings.pageNotOpened !== ""
             type: Kirigami.MessageType.Information
-            text: "The page could not be opened from here. Choose " + (page.names[agentSettings.pageNotOpened] || "it") + " in System Settings, under Linux Hello."
+            text: "The page could not be opened from here. Choose " + (page.names[agentSettings.pageNotOpened] || "it") + " in System Settings, under Eggkeep."
         }
         Kirigami.InlineMessage {
             objectName: "refused"
@@ -86,8 +86,8 @@ KCM.SimpleKCM {
             visible: agentSettings.error !== ""
             type: Kirigami.MessageType.Warning
             text: agentSettings.error === "InvalidPolicy" ? "That change is not allowed by the policy; nothing was saved."
-                : agentSettings.error === "Denied" ? "Linux Hello refused that."
-                : "Linux Hello could not do that (" + agentSettings.error + ")."
+                : agentSettings.error === "Denied" ? "Eggkeep refused that."
+                : "Eggkeep could not do that (" + agentSettings.error + ")."
         }
         ColumnLayout {
             id: ownPart

@@ -1,0 +1,28 @@
+// Lets the Eggkeep Agent use the fingerprint service for the person who is signing in.
+//
+// fprintd asks polkit before it lets a program claim a fingerprint reader for a user and scan a
+// finger. The Agent runs as its own user (eggkeep), not as the person signing in, so without
+// this rule fprintd would refuse it. The rule allows exactly three actions: claiming a reader for
+// another account and scanning, for signing in, and enrolling, which fprintd also checks for
+// deleting a finger. The Agent enrols and deletes only for the person who asks it on the bus, and
+// enrols only after that person's PIN (ADR-0027). Nothing else is allowed.
+//
+// The rule answers only the Agent's own service: a process of user eggkeep that runs in the
+// system unit eggkeep-agent.service, which cannot gain privileges (NoNewPrivileges=yes). Only
+// root can create a system unit, so the unit's name cannot be borrowed. Another process of the same
+// user, such as a helper in a unit of its own or a program run outside the unit, gets no answer
+// here, and polkit's default (no) applies (review finding R-30, #372;
+// the_polkit_rule_answers_only_the_agents_own_service). polkit reports the unit from version 125;
+// with an older polkit the rule answers nobody and fingerprints are unavailable, never wider. Ubuntu
+// 24.04 has such a polkit and installs ubuntu-24.04/50-eggkeep-agent.rules instead (#666).
+// Install as /etc/polkit-1/rules.d/50-eggkeep-agent.rules.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "eggkeep" &&
+        subject.system_unit == "eggkeep-agent.service" &&
+        subject.no_new_privileges == true &&
+        (action.id == "net.reactivated.fprint.device.verify" ||
+         action.id == "net.reactivated.fprint.device.setusername" ||
+         action.id == "net.reactivated.fprint.device.enroll")) {
+        return polkit.Result.YES;
+    }
+});

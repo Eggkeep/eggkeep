@@ -1,18 +1,18 @@
 ---
 type: architecture
-subject: Semantics of the Linux Hello routing policy (schema, defaults, layering, fail-closed loading, queries)
+subject: Semantics of the Eggkeep routing policy (schema, defaults, layering, fail-closed loading, queries)
 artifact: policy-semantics
 status: draft
 owner: "@atterdag"
 concepts: [policy, fail-closed, routing-policy]
 tags: [architecture, policy]
-sources: ["https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/08-crosscutting-concepts.md", "../../policy/policy.example.toml"]
+sources: ["https://github.com/Eggkeep/eggkeep-architecture/blob/main/arc42/08-crosscutting-concepts.md", "../../policy/policy.example.toml"]
 date: 2026-12-06
 ---
 
 # Policy semantics
 
-This note makes the [Policy concept in Arc42 section 8](https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/08-crosscutting-concepts.md#policy) precise enough to implement and test. The Routing Policy Engine lives in the Agent (`crates/linuxhello-agent`, module `policy`). Every rule below has a security property and a named test in [docs/security/](../security/README.md).
+This note makes the [Policy concept in Arc42 section 8](https://github.com/Eggkeep/eggkeep-architecture/blob/main/arc42/08-crosscutting-concepts.md#policy) precise enough to implement and test. The Routing Policy Engine lives in the Agent (`crates/eggkeep-agent`, module `policy`). Every rule below has a security property and a named test in [docs/security/](../security/README.md).
 
 ## Schema
 
@@ -39,11 +39,11 @@ A policy file is TOML. Every table and key is optional. Any key, table or value 
 | | `factors` | integer, 1–2 |
 | | `require_second_credential` | boolean |
 
-`history` above 0 makes the Agent keep, in the user's PIN record, a fingerprint of each former PIN, at most 24 whatever the policy says, so that a PIN cannot be reused. A fingerprint is a keyed hash made inside the TPM with the user's *history key*, a key the TPM made under the user's PIN key and never gives out, of the former PIN stretched with Argon2id (the slow function that stretches a PIN). The TPM uses the history key only after the current PIN is proved, so a copy of the record file cannot be tested on another computer, and on this one only by someone who already knows the current PIN. A record written before the history key still holds fingerprints of the earlier form, which anyone who can read the file can test offline; the next change checks them once more and drops them. The default 0 keeps nothing and makes no history key ([ADR-0021, amendments of 2026-11-23 and 2026-12-04](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0021-pin-transport.md)).
+`history` above 0 makes the Agent keep, in the user's PIN record, a fingerprint of each former PIN, at most 24 whatever the policy says, so that a PIN cannot be reused. A fingerprint is a keyed hash made inside the TPM with the user's *history key*, a key the TPM made under the user's PIN key and never gives out, of the former PIN stretched with Argon2id (the slow function that stretches a PIN). The TPM uses the history key only after the current PIN is proved, so a copy of the record file cannot be tested on another computer, and on this one only by someone who already knows the current PIN. A record written before the history key still holds fingerprints of the earlier form, which anyone who can read the file can test offline; the next change checks them once more and drops them. The default 0 keeps nothing and makes no history key ([ADR-0021, amendments of 2026-11-23 and 2026-12-04](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0021-pin-transport.md)).
 
-`lockout_attempts` and `lockout_minutes` configure the Agent's own per-user counter (`PinLock`, P-14), not the TPM's dictionary-attack parameters. Of those Linux Hello changes one, and only where nobody has set the TPM's administration password: the TPM then forgets a wrong try after ten minutes ([ADR-0036](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0036-tpm-forgets-a-wrong-pin-after-ten-minutes.md), P-95). The TPM keeps one counter for the whole machine, so the Agent stops a user's repeated failures before they reach it.
+`lockout_attempts` and `lockout_minutes` configure the Agent's own per-user counter (`PinLock`, P-14), not the TPM's dictionary-attack parameters. Of those Eggkeep changes one, and only where nobody has set the TPM's administration password: the TPM then forgets a wrong try after ten minutes ([ADR-0036](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0036-tpm-forgets-a-wrong-pin-after-ten-minutes.md), P-95). The TPM keeps one counter for the whole machine, so the Agent stops a user's repeated failures before they reach it.
 
-`lockout_minutes` is the length of the first lockout. After it three wrong PINs are enough for the next one, or fewer when `lockout_attempts` is lower. With the default of 3 minutes the lockouts last 3, 5, 10 and 15 minutes and then double; any other length doubles from the start. None is longer than a day, and the right PIN starts the count again (the maintainer's decision, [#791](https://github.com/LinuxHello/linux-hello/issues/791)).
+`lockout_minutes` is the length of the first lockout. After it three wrong PINs are enough for the next one, or fewer when `lockout_attempts` is lower. With the default of 3 minutes the lockouts last 3, 5, 10 and 15 minutes and then double; any other length doubles from the start. None is longer than a day, and the right PIN starts the count again (the maintainer's decision, [#791](https://github.com/Eggkeep/eggkeep/issues/791)).
 
 A relying-party pattern is either an exact domain (`bank.example`) or `*.` followed by a domain (`*.bank.example`), which matches every subdomain but not the domain itself. Domains are compared in lower case, without a trailing dot. Any other pattern, including `*` alone, a `*` anywhere else, or an empty label, makes the file unparseable.
 
@@ -56,11 +56,11 @@ A relying-party pattern is either an exact domain (`bank.example`) or `*.` follo
 | Every context | `login`, `unlock`: pin, fingerprint, face; `sudo`: pin, fingerprint; `session`: pin, fingerprint, face and `reverify_after` 8h |
 | Relying parties | provider `tpm`. Unmatched relying parties get `tpm`, `presence`, 1 factor, and no second credential. |
 
-**What `require_hardware_tpm` does.** The Trusted Platform Module (TPM) is a chip that keeps keys so that no program can copy them. A virtual machine often has one that is only a program on its host, and that protects a key only as well as the host does. While the setting is on, which is the default, Linux Hello sets no new PIN on such a TPM, and `linuxhello-ctl status` says why. A PIN that is already set keeps working and can be changed, so that an update locks nobody out; the status warns. If the TPM does not say what it is, no new PIN is set either. Only an administrator can turn the setting off, for test machines for example.
+**What `require_hardware_tpm` does.** The Trusted Platform Module (TPM) is a chip that keeps keys so that no program can copy them. A virtual machine often has one that is only a program on its host, and that protects a key only as well as the host does. While the setting is on, which is the default, Eggkeep sets no new PIN on such a TPM, and `eggkeep-ctl status` says why. A PIN that is already set keeps working and can be changed, so that an update locks nobody out; the status warns. If the TPM does not say what it is, no new PIN is set either. Only an administrator can turn the setting off, for test machines for example.
 
-Linux Hello goes by what the TPM says about its maker and model. It recognises swtpm, the software TPM that QEMU and libvirt use on Linux, and the names that the Trusted Computing Group, which publishes the TPM standard, keeps for simulators. It does not recognise every software TPM: how those of VMware, Hyper-V and cloud providers name themselves has not been checked, so they count as hardware. Whoever controls the host of a virtual machine can also make its TPM say something else. So the setting catches a mistake; it does not stop an attacker (the maintainer's decision, [#901](https://github.com/LinuxHello/linux-hello/issues/901)).
+Eggkeep goes by what the TPM says about its maker and model. It recognises swtpm, the software TPM that QEMU and libvirt use on Linux, and the names that the Trusted Computing Group, which publishes the TPM standard, keeps for simulators. It does not recognise every software TPM: how those of VMware, Hyper-V and cloud providers name themselves has not been checked, so they count as hardware. Whoever controls the host of a virtual machine can also make its TPM say something else. So the setting catches a mistake; it does not stop an attacker (the maintainer's decision, [#901](https://github.com/Eggkeep/eggkeep/issues/901)).
 
-Face is a convenience factor, not a strong one. The face method is Howdy, the Linux face-recognition program that Linux Hello runs in its face helper, and Howdy has no liveness check: it does not test whether it sees a living person, so a good photograph or mask of the user can pass. With `face_requires_ir` on, which is the default, the face helper refuses a camera that offers no greyscale picture format, the kind an infrared (IR) camera gives, so an ordinary colour webcam is never used for face. Linux Hello cannot check more than that: it cannot see whether the camera's infrared light is on, so any camera that offers a greyscale format is taken to be infrared.
+Face is a convenience factor, not a strong one. The face method is Howdy, the Linux face-recognition program that Eggkeep runs in its face helper, and Howdy has no liveness check: it does not test whether it sees a living person, so a good photograph or mask of the user can pass. With `face_requires_ir` on, which is the default, the face helper refuses a camera that offers no greyscale picture format, the kind an infrared (IR) camera gives, so an ordinary colour webcam is never used for face. Eggkeep cannot check more than that: it cannot see whether the camera's infrared light is on, so any camera that offers a greyscale format is taken to be infrared.
 
 By default a photograph-class attack therefore remains possible in the contexts that list face: `login`, `unlock` and `session`. `sudo` does not list face by default, so it is not open to it until an administrator adds face to that context. An administrator who does not accept that risk removes face from a context's methods, and the PIN or a fingerprint is then needed there.
 
@@ -68,7 +68,7 @@ By default `session` has `reverify_after` 8h: 8 hours after the person last prov
 
 An unmatched relying party gets `provider = tpm`, so by default a passkey for it is created in the TPM and never as a software key. Until an administrator adds a class (or sets `provider`), a passkey for a relying party no class matches can only be created with the TPM, so a machine without an enrolled TPM key cannot create one.
 
-An administrator can loosen each of these with one key in `/etc/linuxhello/policy.d/`.
+An administrator can loosen each of these with one key in `/etc/eggkeep/policy.d/`.
 
 ## Restrictiveness
 
@@ -88,12 +88,12 @@ Merging uses "most restrictive" per key:
 
 ## Layering
 
-1. Merge all admin files (`/etc/linuxhello/policy.d/*.toml`, in name order) into one admin layer, most restrictive per key.
-2. For each key outside `[rp_class.*]`: if the admin layer sets it, the admin value is effective and the key is **managed**. Otherwise the effective value is the most restrictive of the default and the user value (the user's layer, kept by the Agent in `/var/lib/linuxhello/users/<uid>/policy.toml` and set over D-Bus, [ADR-0018](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0018-user-policy-layer.md)). The user can tighten the defaults, never loosen them; only an admin can loosen a default.
+1. Merge all admin files (`/etc/eggkeep/policy.d/*.toml`, in name order) into one admin layer, most restrictive per key.
+2. For each key outside `[rp_class.*]`: if the admin layer sets it, the admin value is effective and the key is **managed**. Otherwise the effective value is the most restrictive of the default and the user value (the user's layer, kept by the Agent in `/var/lib/eggkeep/users/<uid>/policy.toml` and set over D-Bus, [ADR-0018](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0018-user-policy-layer.md)). The user can tighten the defaults, never loosen them; only an admin can loosen a default.
 3. The user's `[rp_class.*]` tables are kept apart from the admin's, also when they have the same name: a user's patterns never join an admin class. For a relying party, the admin's classes give a decision as under *Queries*; if a user class matches too, the answer is the stricter of the two, key by key. A user class therefore cannot lower a default (`prompt = "none"` stays `presence`) or an admin class, even with a more specific pattern.
 4. Then apply the invariants below.
 
-The Agent stores a user layer only if it parses with this schema, is at most 64 KiB, merges without contradiction with the defaults and the admin layers on disk at that moment, and leaves no context needing more methods than it allows (a context the admin layers already leave that way is not counted). So the stored file is loadable and cannot lock its user out by itself; a stored file that is later damaged, or contradicts a later admin layer, still fails closed (*Fail closed*). A user reads and sets only their own layer, and there is no home-directory file: nothing is read from `~/.config/linuxhello/`.
+The Agent stores a user layer only if it parses with this schema, is at most 64 KiB, merges without contradiction with the defaults and the admin layers on disk at that moment, and leaves no context needing more methods than it allows (a context the admin layers already leave that way is not counted). So the stored file is loadable and cannot lock its user out by itself; a stored file that is later damaged, or contradicts a later admin layer, still fails closed (*Fail closed*). A user reads and sets only their own layer, and there is no home-directory file: nothing is read from `~/.config/eggkeep/`.
 
 ## Invariants after merging
 
@@ -101,7 +101,7 @@ The Agent stores a user layer only if it parses with this schema, is at most 64 
 - **Biometrics off means PIN only.** If `biometrics_allowed` is false, `fingerprint` and `face` are removed from every context.
 - **Two factors need two methods.** A context with `factors` 2 and only `pin` left keeps `factors` 2 and is unsatisfiable until a biometric method is enrolled; the engine reports it, it does not lower the factor count.
 - **A passkey that needs two factors is refused for now.** The number of methods for a passkey is the larger `factors` of `[context.session]` and of the relying-party class that matches the website. The Agent can take only one gesture for a request today: one touch of the fingerprint reader, or one PIN. If the policy asks for two, it therefore refuses the request before any window opens, and the website gets no passkey. An administrator who sets `factors = 2` for `bank.example` thus stops passkeys for that site until the Agent can take two gestures; the setting is never lowered to one (`a_passkey_that_needs_two_methods_is_refused_without_a_prompt_or_a_key_call`).
-- **`require_second_credential` enforces nothing.** It is a reminder: when a passkey is made for a website it covers, the prompt window asks the person to make a second one on another device, such as a phone, so that a lost or reset computer does not lock them out. The passkey is made whether they do so or not. Linux Hello cannot check it, because a website does not say which other passkeys an account has ([ADR-0018](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0018-user-policy-layer.md), amendment of 2026-12-23; #684, #697; `a_new_passkey_for_a_website_that_needs_a_second_one_shows_the_reminder`).
+- **`require_second_credential` enforces nothing.** It is a reminder: when a passkey is made for a website it covers, the prompt window asks the person to make a second one on another device, such as a phone, so that a lost or reset computer does not lock them out. The passkey is made whether they do so or not. Eggkeep cannot check it, because a website does not say which other passkeys an account has ([ADR-0018](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0018-user-policy-layer.md), amendment of 2026-12-23; #684, #697; `a_new_passkey_for_a_website_that_needs_a_second_one_shows_the_reminder`).
 
 ## Fail closed
 

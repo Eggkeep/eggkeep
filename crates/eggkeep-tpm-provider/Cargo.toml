@@ -1,0 +1,32 @@
+[package]
+name = "eggkeep-tpm-provider"
+description = "Provider for device-bound passkeys under a per-user TPM root key, behind the virtual CTAP authenticator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+eggkeep-dbus = { path = "../eggkeep-dbus" }
+tss-esapi = { version = "7.7", optional = true }
+rustix = { version = "1", default-features = false, features = ["std", "net", "process"] }
+zeroize = "1"
+tempfile = { version = "3", optional = true }
+
+[features]
+# The TPM itself. Off for a client of the provider (the Agent), which must not link the TSS2 C
+# libraries: the Agent is a static, pure-Rust binary.
+default = ["tpm"]
+tpm = ["dep:tss-esapi"]
+# A software TPM for tests (swtpm); nothing but a test turns it on.
+testing = ["tpm", "dep:tempfile"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+# Its own tests use the software TPM of the `testing` feature.
+eggkeep-tpm-provider = { path = ".", features = ["testing"] }

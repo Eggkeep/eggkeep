@@ -17,12 +17,12 @@ function unavailable(faceJson) {
 }
 
 // The command that installs Howdy where there is an infrared camera (ADR-0015, amendment of 2026-12-27, second part; #784).
-var installCommand = "sudo linuxhello-face install";
+var installCommand = "sudo eggkeep-face install";
 
 // Why there is no face to record on this computer, and what to do about it. The line it speaks of is
 // installCommand, in a field below with a button that copies it (#869).
 function unavailableText() {
-    return "Linux Hello cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. If your computer has such a camera, copy the line below into a terminal, where Ctrl+Shift+V pastes it, and press Enter. It checks for the camera first, and then it takes some minutes. After that you can record your face here.";
+    return "Eggkeep cannot use your face on this computer yet. It needs an infrared camera and Howdy, a program that recognises faces and does not come with Ubuntu. If your computer has such a camera, copy the line below into a terminal, where Ctrl+Shift+V pastes it, and press Enter. It checks for the camera first, and then it takes some minutes. After that you can record your face here.";
 }
 
 // What a person with a recorded face must know before it is refused after a start (ADR-0029).
@@ -57,10 +57,10 @@ function resultText(faceResult) {
     case "failure: too-dark": return "The camera saw only dark pictures. Check that its infrared light works, then try again.";
     case "failure: not-recognised": return "Not recognised.";
     case "failure: not-infrared": return "Your camera is not an infrared camera, and your policy lets only an infrared camera sign you in. Set Howdy up with the infrared camera, or ask your administrator. Nothing was changed.";
-    case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the camera or Howdy. Nothing was changed.";
-    case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
-    case "Denied": return "Linux Hello refused that.";
-    case "failure: ": case "failure": return "Howdy, the program that recognises faces, could not do that. Try again. If it stays so, \"journalctl -u 'linuxhello-face*'\" in a terminal says why.";
+    case "Unavailable": case "NoAnswer": return "Eggkeep could not reach the camera or Howdy. Nothing was changed.";
+    case "Refused": case "InvalidArgument": return "Eggkeep refused that. Set a PIN first; nothing was changed.";
+    case "Denied": return "Eggkeep refused that.";
+    case "failure: ": case "failure": return "Howdy, the program that recognises faces, could not do that. Try again. If it stays so, \"journalctl -u 'eggkeep-face*'\" in a terminal says why.";
     default: return "That did not work (" + faceResult + ").";
     }
 }

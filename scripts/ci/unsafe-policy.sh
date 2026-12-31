@@ -17,10 +17,10 @@
 set -euo pipefail
 cd "${UNSAFE_POLICY_ROOT:-$(dirname "$0")/../..}"
 [[ -f Cargo.toml ]] || { echo "::error::run from the repository"; exit 1; }
-EXEMPT=(crates/pam-linuxhello plasma/linuxhello-plasma crates/linuxhello-face-helper)
-AGENT_LINK_ROOT=plasma/linuxhello-plasma/src/lib.rs
-FACE_HELPER_LIB=crates/linuxhello-face-helper/src/lib.rs
-FACE_HELPER_MAIN=crates/linuxhello-face-helper/src/main.rs
+EXEMPT=(crates/pam-eggkeep plasma/eggkeep-plasma crates/eggkeep-face-helper)
+AGENT_LINK_ROOT=plasma/eggkeep-plasma/src/lib.rs
+FACE_HELPER_LIB=crates/eggkeep-face-helper/src/lib.rs
+FACE_HELPER_MAIN=crates/eggkeep-face-helper/src/main.rs
 ALLOWLIST=scripts/ci/unsafe-allowlist.txt
 fail=0
 err() { echo "::error::$*"; fail=1; }
