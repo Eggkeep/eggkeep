@@ -38,5 +38,7 @@
 <file alias="methods.js">ui/methods.js</file>
 <file alias="face.js">ui/face.js</file>
 <file alias="fingers.js">ui/fingers.js</file>
+<file alias="LoginSection.qml">ui/LoginSection.qml</file>
+<file alias="login.js">ui/login.js</file>
 <file alias="reset.js">ui/reset.js</file>
 </qresource></RCC>

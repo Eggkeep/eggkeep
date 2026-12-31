@@ -1,0 +1,20 @@
+// Lets the service behind the page "Login page" of System Settings turn Eggkeep's own login screen on and off.
+//
+// It runs as its own user, eggkeep-login, without any right. Starting a system unit needs polkit's permission. The rule
+// allows exactly one verb, start, on exactly two units, whose commands are fixed (ADR-0039). The service asks for an
+// administrator before it uses this (action io.github.Eggkeep.login-screen.change).
+//
+// As in 51-eggkeep-prompt.rules, the rule answers only the service's own unit, which cannot gain privileges. With a
+// polkit before version 125 it answers nobody; Ubuntu 24.04 installs ubuntu-24.04/53-eggkeep-login.rules instead (#666)
+// (the_rule_lets_only_the_service_start_only_the_two_units).
+polkit.addRule(function(action, subject) {
+    if (subject.user == "eggkeep-login" &&
+        subject.system_unit == "eggkeep-login-settings.service" &&
+        subject.no_new_privileges == true &&
+        action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("verb") == "start" &&
+        (action.lookup("unit") == "eggkeep-login-screen-on.service" ||
+         action.lookup("unit") == "eggkeep-login-screen-off.service")) {
+        return polkit.Result.YES;
+    }
+});

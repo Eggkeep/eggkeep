@@ -17,7 +17,7 @@ TestCase {
     visible: true
 
     Component { id: fakeGreetd; FakeGreetd {} }
-    Component { id: greeterScreen; Greeter { quitWhenStarted: false; pictureFolder: ""; stillMoving: 50 } }
+    Component { id: greeterScreen; Greeter { quitWhenStarted: false; pictureFolder: ""; wallpaper: ""; stillMoving: 50 } }
 
     // The view of state `index` of the board, as the screen builds it.
     function view(index) {
@@ -338,6 +338,17 @@ TestCase {
         tryVerify(function () { return !Qt.colorEqual(colour(36, 30), "#27ae60"); });
         screen.pictureFolder = Qt.resolvedUrl("pictures/");
         tryVerify(function () { return Qt.colorEqual(colour(36, 36), "#27ae60"); });
+    }
+
+    function test_a_wallpaper_is_shown_and_a_broken_one_is_not() {
+        var screen = screenIn(0);
+        var back = findChild(screen, "wallpaper");
+        verify(!back.visible);
+        screen.wallpaper = Qt.resolvedUrl("pictures/alex");
+        tryCompare(back, "visible", true);
+        screen.wallpaper = Qt.resolvedUrl("tst_greeter.qml");
+        tryCompare(back, "visible", false);
+        verify(findChild(screen, "field").visible);
     }
 
     function test_signed_in_starts_the_chosen_desktop() {

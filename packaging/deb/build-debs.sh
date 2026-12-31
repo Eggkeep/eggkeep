@@ -72,7 +72,7 @@ if [[ $build == yes ]]; then
     die "the settings page needs KDE's KCMUtils (libkf6kcmutils-dev libkf6coreaddons-dev)"
   fi
   cargo build --release --locked --target x86_64-unknown-linux-musl -p eggkeep-agent -p eggkeep-ctl \
-    -p eggkeep-face-helper -p eggkeep-kpxc-bridge -p eggkeep-ctap
+    -p eggkeep-face-helper -p eggkeep-kpxc-bridge -p eggkeep-ctap -p eggkeep-login-settings
   cargo build --release --locked -p eggkeep-tpm-provider -p pam-eggkeep
   (cd "$root/plasma" && QMAKE=/usr/lib/qt6/bin/qmake cargo build --release --locked -p eggkeep-prompt -p eggkeep-greeter -p eggkeep-setup)
   QMAKE=/usr/lib/qt6/bin/qmake bash "$root/plasma/eggkeep-plasma/build-plugin.sh" >/dev/null
@@ -224,6 +224,15 @@ p=eggkeep-greeter
 put $p 755 "$plasma/eggkeep-greeter" /usr/bin/eggkeep-greeter
 put $p 755 "$here/eggkeep-greetd" /usr/sbin/eggkeep-greetd
 put $p 755 "$here/eggkeep-login-screen" /usr/libexec/eggkeep/eggkeep-login-screen
+# The service behind the page "Login page" in System Settings (ADR-0039).
+put $p 755 "$musl/eggkeep-login-settings" /usr/libexec/eggkeep/eggkeep-login-settings
+for f in login-settings login-screen-on login-screen-off; do put $p 644 "$sec/systemd/eggkeep-$f.service" "$units/eggkeep-$f.service"; done
+put $p 644 "$sec/systemd/eggkeep-login.sysusers" /usr/lib/sysusers.d/eggkeep-login.conf
+put $p 644 "$sec/apparmor/eggkeep-login-settings" /etc/apparmor.d/eggkeep-login-settings
+put $p 644 "$sec/dbus/io.github.Eggkeep.LoginScreen1.conf" /usr/share/dbus-1/system.d/io.github.Eggkeep.LoginScreen1.conf
+put $p 644 "$sec/dbus/io.github.Eggkeep.LoginScreen1.service" /usr/share/dbus-1/system-services/io.github.Eggkeep.LoginScreen1.service
+put $p 644 "$rules/53-eggkeep-login.rules" $polkit/rules.d/53-eggkeep-login.rules
+put $p 644 "$sec/polkit/io.github.Eggkeep.login-screen.policy" $polkit/actions/io.github.Eggkeep.login-screen.policy
 for f in "$root"/plasma/auth-prompt/io/github/Eggkeep/AuthPrompt/*; do put $p 644 "$f" "/usr/lib/eggkeep/qml/io/github/Eggkeep/AuthPrompt/$(basename "$f")"; done
 for f in "$root"/plasma/eggkeep-greeter/qml/*; do put $p 644 "$f" "/usr/share/eggkeep/greeter/$(basename "$f")"; done
 finish $p

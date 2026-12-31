@@ -477,6 +477,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "eggkeep-login-settings"
+version = "0.0.0"
+dependencies = [
+ "async-io",
+ "eggkeep-dbus",
+ "futures-lite",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
 name = "eggkeep-tpm-provider"
 version = "0.0.0"
 dependencies = [

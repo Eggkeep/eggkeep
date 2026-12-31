@@ -58,7 +58,7 @@ The setup wizard opens at your next login and leads you through the PIN, a finge
 - In a terminal that you open from Plasma's menu, `sudo` takes no finger while you are also signed in over the network (SSH), because Eggkeep cannot tell which of the two started it. The PIN works.
 - The setup wizard, the settings page and the passkey window have the colours of your desktop.
 - Passkeys work in your browser: [Try a passkey](prototype.md#try-a-passkey).
-- On Ubuntu 26.04 System Settings has an entry *Eggkeep* under *System*, with a page each for the PIN, the fingerprint, the face, the passkeys and where each method works. The page *Passkeys* shows which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
+- On Ubuntu 26.04 System Settings has an entry *Eggkeep* under *System*, with a page each for the PIN, the fingerprint, the face, the passkeys, where each method works and the login page. The page *Passkeys* shows which passkeys this computer has: the websites at once, the accounts after your PIN, with a button to delete one.
 
 Keep a terminal open with `sudo -s` until you have seen `sudo -k; sudo true` work in another one.
 
@@ -167,6 +167,8 @@ sudo eggkeep-greetd switch
 ```
 
 Nothing changes until you restart the computer. The login screen uses the keyboard layout of the computer, the one in `/etc/default/keyboard`, which Ubuntu asked for when it was installed. A layout that you chose only in your desktop's own settings does not count here.
+
+On Ubuntu 26.04 you can do the same without a terminal: System Settings, *Eggkeep*, **Login page**. There you also choose a wallpaper for the login screen and your own picture. Everybody who uses the computer sees the login screen, so an administrator has to agree to a change; your own picture is yours alone. The wallpaper is a PNG or JPEG picture of at most 20 MB.
 
 **Know another way in before you restart.** If the login screen does not work, press Ctrl+Alt+F3 for a text console and type your user name. It asks for your PIN; type the word `password` instead, and it asks for your account password. From there, or whenever you want your old login screen back:
 

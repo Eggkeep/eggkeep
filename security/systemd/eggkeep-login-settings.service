@@ -1,0 +1,52 @@
+[Unit]
+Description=Eggkeep login screen settings
+Documentation=https://github.com/Eggkeep/eggkeep
+# Serves the page "Login page" of System Settings. The system bus starts it when the page calls, and it ends by itself a
+# minute after the last call (ADR-0039).
+
+[Service]
+Type=dbus
+BusName=io.github.Eggkeep.LoginScreen1
+ExecStartPre=+/bin/sh -c 'grep -qx "eggkeep-login-settings (enforce)" /sys/kernel/security/apparmor/profiles'
+ExecStart=/usr/libexec/eggkeep/eggkeep-login-settings
+AppArmorProfile=eggkeep-login-settings
+User=eggkeep-login
+Group=eggkeep-login
+# The wallpaper. Everybody may read it: the login screen runs as another account, and a wallpaper is no secret.
+StateDirectory=eggkeep-login-screen
+StateDirectoryMode=0755
+UMask=0022
+MemoryMax=64M
+TasksMax=16
+LimitNOFILE=256
+
+# As the other services. A picture arrives as an open file, so no home directory has to be reachable.
+NoNewPrivileges=yes
+LimitCORE=0
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

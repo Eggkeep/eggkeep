@@ -23,6 +23,7 @@ const PAGES: &[&str] = &[
     "kcm_eggkeep_face",
     "kcm_eggkeep_passkeys",
     "kcm_eggkeep_methods",
+    "kcm_eggkeep_login",
 ];
 
 /// The bus name of System Settings.

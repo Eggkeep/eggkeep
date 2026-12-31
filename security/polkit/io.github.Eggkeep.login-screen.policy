@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  The polkit action of the page "Login page" in System Settings (ADR-0039). The login screen belongs to everybody who uses
+  the computer, so an administrator has to agree. The yes counts for a few minutes, so that a second change does not ask
+  again. The owner annotation lets the service's user, eggkeep-login, ask polkit about another program's connection.
+  Install as /usr/share/polkit-1/actions/io.github.Eggkeep.login-screen.policy.
+-->
+<policyconfig>
+  <vendor>Eggkeep</vendor>
+  <action id="io.github.Eggkeep.login-screen.change">
+    <description>Change the login screen of this computer</description>
+    <message>The login screen is the same for everybody who uses this computer. An administrator has to agree to change it.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.owner">unix-user:eggkeep-login</annotate>
+  </action>
+</policyconfig>

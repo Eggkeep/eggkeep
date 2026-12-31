@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Name": "Login page",
+        "Description": "Use Eggkeep's own login screen, and choose its wallpaper and your picture",
+        "Icon": "preferences-desktop-wallpaper",
+        "License": "LGPL-3.0-or-later"
+    },
+    "X-KDE-Keywords": "Eggkeep,login,login screen,greeter,SDDM,wallpaper,background,picture,avatar",
+    "X-KDE-System-Settings-Parent-Category": "eggkeep",
+    "X-KDE-Weight": 70
+}

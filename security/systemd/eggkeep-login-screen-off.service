@@ -1,0 +1,10 @@
+[Unit]
+Description=Bring back the login screen from before Eggkeep's own
+Documentation=https://github.com/Eggkeep/eggkeep
+# Started by eggkeep-login-settings.service after polkit said yes to an administrator (ADR-0039). The command is fixed:
+# whoever starts this unit can give it nothing.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/eggkeep-greetd disable
+TimeoutStartSec=60

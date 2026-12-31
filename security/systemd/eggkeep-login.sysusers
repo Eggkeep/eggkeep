@@ -1,0 +1,4 @@
+# The user of the service behind the page "Login page" in System Settings (eggkeep-login-settings.service): no login,
+# no shell, no home, and in no group but its own. It may ask systemd for two fixed steps (53-eggkeep-login.rules) and
+# write the wallpaper of the login screen, and nothing else (ADR-0039). Install as /usr/lib/sysusers.d/eggkeep-login.conf.
+u eggkeep-login - "Eggkeep login screen settings" - /usr/sbin/nologin

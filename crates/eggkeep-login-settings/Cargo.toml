@@ -1,0 +1,22 @@
+[package]
+name = "eggkeep-login-settings"
+description = "Turns Eggkeep's login screen on and off and keeps its wallpaper, for the page in System Settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The timers of the wait for systemd's step and of the end after a minute without a call; zbus uses it already.
+async-io = "2"
+eggkeep-dbus = { path = "../eggkeep-dbus" }
+futures-lite = "2"
+zbus = "6.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

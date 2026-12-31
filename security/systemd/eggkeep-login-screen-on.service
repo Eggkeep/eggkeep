@@ -1,0 +1,11 @@
+[Unit]
+Description=Use Eggkeep's own login screen from the next start of the computer
+Documentation=https://github.com/Eggkeep/eggkeep
+# Started by eggkeep-login-settings.service after polkit said yes to an administrator (ADR-0039). The commands are fixed:
+# whoever starts this unit can give it nothing.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/eggkeep-pam enable login
+ExecStart=/usr/sbin/eggkeep-greetd switch
+TimeoutStartSec=60
