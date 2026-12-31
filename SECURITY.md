@@ -37,7 +37,9 @@ The project has a single maintainer. These are targets, not guarantees. If one s
 
 ## Verifying a release
 
-Every release file is built by this repository's release workflow from a tagged commit on `main` that passed the quality gate. Each file carries Sigstore-signed attestations ([ADR-0006](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md)). Verify a file before you use it (GitHub CLI 2.49 or later):
+Every release file is built by this repository's release workflow from a tagged commit on `main` that passed the quality gate. Each file carries Sigstore-signed attestations ([ADR-0006](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md)). Verify a file before you use it.
+
+You need `gh`, GitHub's command-line program, in **version 2.49 or newer**. `gh --version` shows yours. The package `gh` of Ubuntu 24.04 and 26.04 is older and answers `unknown command "attestation"`; [GitHub's own packages](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) are new enough. Without `gh` you can still compare the checksums in `SHA256SUMS`. That shows that a download is complete, but not who made it: somebody who could replace a file on the release page could replace the checksums too.
 
 ```sh
 # Provenance: built by release.yml from this tag on a GitHub-hosted runner
