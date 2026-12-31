@@ -1,0 +1,20 @@
+#!/bin/sh
+# eggkeep-login-screen: what greetd starts when Eggkeep shows the login screen. Installed in
+# /usr/libexec/eggkeep by the package eggkeep-greeter; eggkeep-greetd writes it into greetd's settings.
+#
+# cage, the program that puts the login screen on the display, takes the keyboard layout from the environment
+# and is American without it. An account password with other letters or signs could then not be typed. So this
+# reads the computer's own layout from /etc/default/keyboard, the file that Ubuntu's installer writes and
+# SDDM's X server uses too. The file is read and not run: a mistake in it must not cost the login screen.
+file=${EGGKEEP_KEYBOARD:-/etc/default/keyboard}
+
+# The value of the setting $1, or nothing when it is missing or holds a character that no layout name has.
+setting() {
+  sed -n "s/^[[:space:]]*$1=[\"']\{0,1\}\([A-Za-z0-9_,:()+-]*\)[\"']\{0,1\}[[:space:]]*\$/\1/p" "$file" 2>/dev/null | tail -n 1
+}
+
+for name in MODEL LAYOUT VARIANT OPTIONS; do
+  value=$(setting "XKB$name")
+  [ -z "$value" ] || export "XKB_DEFAULT_$name=$value"
+done
+exec cage -s -- eggkeep-greeter

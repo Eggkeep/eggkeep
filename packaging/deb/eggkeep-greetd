@@ -31,7 +31,9 @@ DEFAULT=${EGGKEEP_GREETD_DEFAULT:-/etc/X11/default-display-manager}
 STATE=${EGGKEEP_GREETD_STATE:-/var/lib/eggkeep-greeter/display-manager}
 SYSTEMCTL=${EGGKEEP_GREETD_SYSTEMCTL:-systemctl}
 WAS="# eggkeep, was: "
-OURS='command = "cage -s -- eggkeep-greeter"'
+OURS='command = "/usr/libexec/eggkeep/eggkeep-login-screen"'
+# What enable wrote before 2027, when the login screen always had an American keyboard.
+EARLIER='command = "cage -s -- eggkeep-greeter"'
 
 die() { echo "eggkeep-greetd: $*" >&2; exit 1; }
 usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -41,7 +43,7 @@ enabled() { [[ -f $CONFIG ]] && grep -qF "$WAS" "$CONFIG"; }
 rewrite() {
   local tmp
   tmp=$(mktemp "$CONFIG.XXXXXX")
-  if ! awk -v was="$WAS" -v ours="$OURS" "$1" "$CONFIG" > "$tmp"; then rm -f "$tmp"; return 1; fi
+  if ! awk -v was="$WAS" -v ours="$OURS" -v earlier="$EARLIER" "$1" "$CONFIG" > "$tmp"; then rm -f "$tmp"; return 1; fi
   chmod --reference="$CONFIG" "$tmp"
   mv "$tmp" "$CONFIG"
 }
@@ -126,6 +128,9 @@ case "$1" in
         s == "[default_session]" && !done && /^[ \t]*command[ \t]*=/ { print was $0; print ours; done = 1; next }
         { print }
         END { exit !done }' || die "$CONFIG has no command in [default_session]"
+    elif grep -qxF "$EARLIER" "$CONFIG"; then
+      # shellcheck disable=SC2016 # awk's own variables
+      rewrite '{ print ($0 == earlier ? ours : $0) }' || die "could not change $CONFIG"
     fi
     install -d "$(dirname "$DROPIN")"
     printf '%s\n' "# eggkeep: the login screen's account may follow login attempts" '[Service]' \
@@ -147,7 +152,7 @@ case "$1" in
       # A command the administrator set after enable is kept: then only the comment goes.
       # shellcheck disable=SC2016 # awk's own variables
       rewrite 'index($0, was) == 1 { old = substr($0, length(was) + 1); held = 1; next }
-        held { held = 0; if ($0 == ours) { print old; next } }
+        held { held = 0; if ($0 == ours || $0 == earlier) { print old; next } }
         { print }' || die "could not change $CONFIG"
       echo "greetd has its own login screen back from its next start"
     fi

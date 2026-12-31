@@ -50,7 +50,7 @@ TOML
 reset
 check "status says disabled at first" '[ "$("$cmd" status | head -1)" = disabled ]'
 check "enable succeeds" '"$cmd" enable'
-check "greetd runs the login screen" '[ "$(grep -A1 "was:" "$config" | tail -1)" = "command = \"cage -s -- eggkeep-greeter\"" ]'
+check "greetd runs the login screen" '[ "$(grep -A1 "was:" "$config" | tail -1)" = "command = \"/usr/libexec/eggkeep/eggkeep-login-screen\"" ]'
 check "the other session keeps its command" 'grep -qx "command = \"startplasma-wayland\"" "$config"'
 check "the old command is only in the comment" '[ "$(grep -c agreety\ --cmd "$config")" = 1 ] && grep -q "^# eggkeep, was: command" "$config"'
 check "the Agent is told greetd's account, not the other session's" 'grep -qx "Environment=EGGKEEP_PROMPT_HOSTS=_greetd" "$EGGKEEP_GREETD_DROPIN"'
@@ -64,8 +64,23 @@ check "disable twice is no failure" '"$cmd" disable && cmp -s "$config" "$dir/be
 
 "$cmd" enable >/dev/null; sed -i 's/^vt = 7/vt = 1/' "$config"; "$cmd" disable >/dev/null
 check "disable keeps another change made meanwhile" 'diff "$config" <(sed "s/^vt = 7/vt = 1/" "$dir/before")'
-reset; "$cmd" enable >/dev/null; sed -i 's/^command = "cage.*/command = "tuigreet"/' "$config"; "$cmd" disable >/dev/null
+reset; "$cmd" enable >/dev/null; sed -i 's/^command = .*login-screen.*/command = "tuigreet"/' "$config"; "$cmd" disable >/dev/null
 check "disable keeps a command the administrator set since" 'diff "$config" <(sed "s/^command = .*agreety.*/command = \"tuigreet\"/" "$dir/before")'
+
+reset; "$cmd" enable >/dev/null; sed -i 's/^command = .*login-screen.*/command = "cage -s -- eggkeep-greeter"/' "$config"
+check "enable renews the command of an earlier version" '"$cmd" enable && cmp -s "$config" "$dir/once"'
+sed -i 's/^command = .*login-screen.*/command = "cage -s -- eggkeep-greeter"/' "$config"
+check "disable takes the command of an earlier version away too" '"$cmd" disable && cmp -s "$config" "$dir/before"'
+
+unset XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS # of the desktop this runs on
+# What greetd starts. A stand-in for cage prints the keyboard it was given and its arguments.
+mkdir "$dir/bin"; printf '#!/bin/sh\necho "$XKB_DEFAULT_MODEL|$XKB_DEFAULT_LAYOUT|$XKB_DEFAULT_VARIANT|$XKB_DEFAULT_OPTIONS|$*"\n' > "$dir/bin/cage"; chmod 755 "$dir/bin/cage"
+starts() { printf "$1" > "$dir/keyboard"; PATH="$dir/bin:$PATH" EGGKEEP_KEYBOARD="$dir/keyboard" "$here/eggkeep-login-screen"; }
+check "the login screen has the keyboard of the computer" '[ "$(starts "# a comment\nXKBMODEL=\"pc105\"\nXKBLAYOUT=\"dk\"\nXKBVARIANT=\"\"\nXKBOPTIONS=\"\"\n")" = "pc105|dk|||-s -- eggkeep-greeter" ]'
+check "several layouts, a variant and options are passed on" '[ "$(starts "XKBLAYOUT=us,de\nXKBVARIANT=,nodeadkeys\nXKBOPTIONS=grp:alt_shift_toggle\n")" = "|us,de|,nodeadkeys|grp:alt_shift_toggle|-s -- eggkeep-greeter" ]'
+check "a broken keyboard file still gives a login screen, and nothing in it is run" '[ "$(starts "XKBLAYOUT=\"\$(touch $dir/ran)\"\nif (\n")" = "||||-s -- eggkeep-greeter" ] && [ ! -e "$dir/ran" ]'
+rm "$dir/keyboard"
+check "without the file there is a login screen too" '[ "$(PATH="$dir/bin:$PATH" EGGKEEP_KEYBOARD="$dir/keyboard" "$here/eggkeep-login-screen")" = "||||-s -- eggkeep-greeter" ]'
 
 reset; sed -i '/agreety --cmd/d' "$config"; cp "$config" "$dir/before"
 check "settings without a command are refused and left alone" '! "$cmd" enable && cmp -s "$config" "$dir/before" && [ ! -e "$dir/agent.d" ]'
