@@ -349,14 +349,14 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-dbus"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "eggkeep-greeter"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-plasma"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "async-io",
  "cxx",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-prompt"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-setup"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-window"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "cxx-qt-lib",
 ]
