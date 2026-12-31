@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -510,9 +511,14 @@ fn passkey_file(w: &World, there: bool, typed: Vec<&'static [u8]>) -> (u8, Strin
     if there {
         std::fs::write(&file, "a file").unwrap();
     }
+    passkey_file_at(w, &file, typed)
+}
+
+/// Runs `passkey-file` for the file at `file` with `typed`.
+fn passkey_file_at(w: &World, file: &Path, typed: Vec<&'static [u8]>) -> (u8, String) {
     let mut out = Vec::new();
     let mut script = Script(typed);
-    let code = run_passkey_file(&w.client, &w.socket, w.uid, &file, &mut script, &mut out);
+    let code = run_passkey_file(&w.client, &w.socket, w.uid, file, &mut script, &mut out);
     assert!(script.0.is_empty(), "asked for too little: {out:?}");
     (code, String::from_utf8(out).unwrap())
 }
@@ -533,6 +539,57 @@ fn a_new_file_asks_for_the_password_twice_and_an_existing_one_once() {
     let (code, said) = passkey_file(&w, true, vec![b"123456", b"a password"]);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("Your passkey file is"), "{said}");
+}
+
+/// The permission bits of `path`.
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn a_new_file_gets_the_folders_above_its_own() {
+    let w = world_with(true);
+    w.memory.set(w.uid, b"123456").unwrap();
+    let share = w.dir.path().join(".local/share");
+    let file = share.join("eggkeep/passkeys.kdbx");
+    let typed: Vec<&[u8]> = vec![b"123456", b"a password", b"a password"];
+    let (code, said) = passkey_file_at(&w, &file, typed);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(mode(&share), 0o700);
+    assert_eq!(mode(share.parent().unwrap()), 0o700);
+    // The file's own folder is the bridge's to make.
+    assert!(!file.parent().unwrap().exists());
+}
+
+#[test]
+fn an_existing_folder_keeps_its_mode() {
+    let w = world_with(true);
+    w.memory.set(w.uid, b"123456").unwrap();
+    let local = w.dir.path().join(".local");
+    std::fs::create_dir(&local).unwrap();
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = local.join("share/eggkeep/passkeys.kdbx");
+    let typed: Vec<&[u8]> = vec![b"123456", b"a password", b"a password"];
+    let (code, said) = passkey_file_at(&w, &file, typed);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!((mode(&local), mode(&local.join("share"))), (0o755, 0o700));
+}
+
+#[test]
+fn a_folder_that_cannot_be_made_is_named_and_nothing_is_sent() {
+    let w = world_with(true);
+    w.memory.set(w.uid, b"123456").unwrap();
+    let local = w.dir.path().join(".local");
+    std::fs::write(&local, "a file where the folder should be").unwrap();
+    let file = local.join("share/eggkeep/passkeys.kdbx");
+    let typed: Vec<&[u8]> = vec![b"123456", b"a password", b"a password"];
+    let (code, said) = passkey_file_at(&w, &file, typed);
+    assert_eq!(code, 1);
+    let folder = local.join("share");
+    let expected = format!("The folder {} cannot be made", folder.display());
+    assert!(said.contains(&expected), "{said}");
+    assert!(said.contains("Nothing was changed."), "{said}");
+    assert_eq!(*w.file.0.lock().unwrap(), None);
 }
 
 #[test]
