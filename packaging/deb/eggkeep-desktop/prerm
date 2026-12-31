@@ -2,6 +2,11 @@
 # On removal: turns off what the first installation turned on.
 set -e
 
-if [ "$1" = remove ]; then eggkeep-pam disable sudo unlock sddm || true; fi
+if [ "$1" = remove ]; then
+  if command -v eggkeep-greetd >/dev/null; then
+    case "$(eggkeep-greetd status)" in enabled*) eggkeep-greetd disable || true; eggkeep-pam disable login || true ;; esac
+  fi
+  eggkeep-pam disable sudo unlock sddm || true
+fi
 
 exit 0

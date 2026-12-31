@@ -20,7 +20,7 @@ This guide is for someone who wants to try Eggkeep on Ubuntu 24.04 or 26.04 and 
 
 | Package | What it holds |
 | :-- | :-- |
-| `eggkeep-desktop` | Everything below but Eggkeep's own login screen, **turned on** for `sudo`, the lock screen and SDDM, the login screen of Kubuntu |
+| `eggkeep-desktop` | Everything below, **turned on** for `sudo`, the lock screen and SDDM, the login screen of Kubuntu. It offers Eggkeep's own login screen and works without it |
 | `eggkeep` | The services in the background and the command `eggkeep-ctl` |
 | `libpam-eggkeep` | The part that `sudo`, the lock screen, SDDM and the text console ask, and the command `eggkeep-pam` that turns it on |
 | `eggkeep-passkeys` | The virtual security key that browsers see, the window that asks you to confirm a passkey, and the command `eggkeep-chrome`, [for people who use Google Chrome](#if-you-use-google-chrome) |
@@ -39,13 +39,14 @@ This guide is for someone who wants to try Eggkeep on Ubuntu 24.04 or 26.04 and 
 
 ```sh
 make debs
-rm dist/deb/eggkeep-greeter_*.deb
 sudo apt install ./dist/deb/*.deb
 ```
 
-Build on the Ubuntu release you install on. The second line leaves out Eggkeep's own login screen; [below](#use-the-login-screen) is how to use it.
+Build on the Ubuntu release you install on.
 
 At the end a box asks where to use Eggkeep: for `sudo`, the lock screen and the login screen. All are ticked. `sudo dpkg-reconfigure eggkeep-desktop` asks again. An installation without a person to ask turns all of them on.
+
+A second box offers [Eggkeep's own login screen](#use-the-login-screen) in the place of the one you have. Yes is marked, because a finger and your face then work there without a key press first, and the screen says what it waits for. It comes with the next restart. An upgrade never asks this, and an installation without a person to ask leaves your login screen alone.
 
 The setup wizard opens at your next login and leads you through the PIN, a finger and your face; you can also open **Set up Eggkeep** from the application menu at once. From then on:
 
@@ -158,7 +159,7 @@ To see Eggkeep's own questions and messages when you sign in, use its login scre
 
 ## Use the login screen
 
-Eggkeep's own login screen is in the package `eggkeep-greeter`. It runs under greetd, a small login service that is installed with it. After installing the package, two commands put it in the place of the login screen you have today, such as SDDM on Kubuntu:
+Eggkeep's own login screen is in the package `eggkeep-greeter`. It runs under greetd, a small login service that is installed with it. The installation offers it. If you said no there, or the box did not come, two commands put it in the place of the login screen you have today, such as SDDM on Kubuntu:
 
 ```sh
 sudo eggkeep-pam enable login
