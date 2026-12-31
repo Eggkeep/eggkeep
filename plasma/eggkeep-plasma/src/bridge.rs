@@ -1,11 +1,12 @@
-//! The cxx-qt bridge declarations of the `AgentLink`, `AgentSettings`, `PasskeyRequest`, `LoginPage`, `Power` and `Greetd` QML objects, and nothing else. cxx-qt's macro
+//! The cxx-qt bridge declarations of the `AgentLink`, `AgentSettings`, `PasskeyRequest`, `LoginPage`, `Power`, `Keyboard` and `Greetd` QML objects, and nothing else. cxx-qt's macro
 //! expands it into `unsafe` glue between Rust and C++ inside this crate, so this is the one module
 //! of the crate allowed `unsafe` code (ADR-0028; listed in `scripts/ci/unsafe-allowlist.txt`).
-//! The Rust behind the objects is in `link`, `settings`, `passkey`, `login`, `power` and `greeter`, under `deny(unsafe_code)`.
+//! The Rust behind the objects is in `link`, `settings`, `passkey`, `login`, `power`, `keyboard` and `greeter`, under `deny(unsafe_code)`.
 #![allow(unsafe_code)]
 
 // cxx-qt wants the Rust type directly beside the bridge (`super::T`); it is defined in `link`.
 pub use crate::greeter::GreetdRust;
+pub use crate::keyboard::KeyboardRust;
 pub use crate::link::AgentLinkRust;
 pub use crate::login::LoginPageRust;
 pub use crate::passkey::PasskeyRequestRust;
@@ -236,6 +237,17 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for Power {}
+
+    #[auto_cxx_name]
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(bool, caps_lock)]
+        type Keyboard = super::KeyboardRust;
+
+        #[qinvokable]
+        fn look(self: Pin<&mut Keyboard>);
+    }
 
     #[auto_cxx_name]
     extern "RustQt" {
