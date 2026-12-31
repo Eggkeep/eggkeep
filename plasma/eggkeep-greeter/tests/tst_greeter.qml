@@ -328,6 +328,16 @@ TestCase {
         compare(findChild(screen, "picture").status, Image.Null);
         screen.pictureFolder = Qt.resolvedUrl("pictures/");
         tryCompare(findChild(screen, "picture"), "status", Image.Ready);
+        // Really drawn, and not only read: the middle has the picture's colour, and the corner beside the circle has not.
+        var photo = findChild(screen, "photo");
+        function colour(x, y) { var at = photo.mapToItem(screen, x, y); return grabImage(screen).pixel(Math.round(at.x), Math.round(at.y)); }
+        tryVerify(function () { return Qt.colorEqual(colour(36, 36), "#27ae60"); });
+        verify(!Qt.colorEqual(colour(1, 1), "#27ae60"));
+        // Away and back, as when another person is chosen in between.
+        screen.pictureFolder = "";
+        tryVerify(function () { return !Qt.colorEqual(colour(36, 30), "#27ae60"); });
+        screen.pictureFolder = Qt.resolvedUrl("pictures/");
+        tryVerify(function () { return Qt.colorEqual(colour(36, 36), "#27ae60"); });
     }
 
     function test_signed_in_starts_the_chosen_desktop() {

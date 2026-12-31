@@ -284,14 +284,23 @@ Rectangle {
                 sourceSize.width: 144
                 sourceSize.height: 144
                 fillMode: Image.PreserveAspectCrop
-                onStatusChanged: photo.requestPaint()
+                onStatusChanged: photo.load()
             }
+            // Always visible, and empty without a picture: a canvas that is not shown neither loads nor paints. It loads
+            // the picture itself, and not while it paints, because then it never hears that it was loaded.
             Canvas {
                 id: photo
-                readonly property bool there: file.status === Image.Ready
-                visible: there
+                objectName: "photo"
+                property bool there: false
                 width: 72; height: 72
                 anchors.centerIn: parent
+                function load() {
+                    if (file.status === Image.Ready && available) loadImage(file.source);
+                    there = file.status === Image.Ready && isImageLoaded(file.source);
+                    requestPaint();
+                }
+                onAvailableChanged: load()
+                onImageLoaded: load()
                 onPaint: {
                     var c = getContext("2d");
                     c.reset();
@@ -299,7 +308,7 @@ Rectangle {
                     c.beginPath(); c.arc(36, 36, 36, 0, 2 * Math.PI); c.clip();
                     var scale = 72 / Math.min(file.implicitWidth, file.implicitHeight);
                     var w = file.implicitWidth * scale, h = file.implicitHeight * scale;
-                    c.drawImage(file, (72 - w) / 2, (72 - h) / 2, w, h);
+                    c.drawImage(file.source, (72 - w) / 2, (72 - h) / 2, w, h);
                 }
             }
         }
