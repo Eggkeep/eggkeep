@@ -130,25 +130,58 @@ impl CredentialIndex {
         self.root.join(uid.to_string()).join(FILE_NAME)
     }
 
-    /// Adds `record`, replacing one for the same relying party and user id.
+    /// Adds `record`, replacing one for the same relying party and user id. Returns the replaced one, so
+    /// that [`CredentialIndex::take_back`] can put it back.
     ///
     /// # Errors
     ///
     /// [`IndexError::Untrusted`] for an index that cannot be trusted, [`IndexError::Full`] when the
     /// record would be the user's `MAX_RECORDS + 1`th, [`IndexError::Write`] when the file could
     /// not be written.
-    pub fn put(&self, uid: u32, record: Record) -> Result<(), IndexError> {
+    pub fn put(&self, uid: u32, record: Record) -> Result<Option<Record>, IndexError> {
         let _one = self
             .writing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut records = self.load(uid)?;
-        let before = records.len();
-        records.retain(|r| !(r.rp_id_hash == record.rp_id_hash && r.user_id == record.user_id));
-        if records.len() == before && records.len() >= MAX_RECORDS {
+        let mut earlier = None;
+        while let Some(place) = records
+            .iter()
+            .position(|r| r.rp_id_hash == record.rp_id_hash && r.user_id == record.user_id)
+        {
+            earlier = Some(records.remove(place));
+        }
+        if earlier.is_none() && records.len() >= MAX_RECORDS {
             return Err(IndexError::Full);
         }
         records.push(record);
+        self.save(uid, &records).map_err(|_| IndexError::Write)?;
+        Ok(earlier)
+    }
+
+    /// Takes the record with `handle` back, as if it had never been put: deletes it and puts `earlier`,
+    /// the record it replaced, in its place. When no record has that handle any more, nothing changes, so
+    /// a passkey the person deleted meanwhile stays deleted (`taking_a_record_back_changes_nothing_else`).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Untrusted`] for an index that cannot be trusted, [`IndexError::Write`] when the new
+    /// file could not be written; nothing changes then.
+    pub fn take_back(
+        &self,
+        uid: u32,
+        handle: &[u8; 16],
+        earlier: Option<Record>,
+    ) -> Result<(), IndexError> {
+        let _one = self
+            .writing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut records = self.load(uid)?;
+        let Some(place) = records.iter().position(|r| &r.handle == handle) else {
+            return Ok(());
+        };
+        records.splice(place..=place, earlier);
         self.save(uid, &records).map_err(|_| IndexError::Write)
     }
 
@@ -438,6 +471,33 @@ mod tests {
     }
 
     #[test]
+    fn taking_a_record_back_changes_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = index(&dir);
+        let handles = |index: &CredentialIndex| -> Vec<u8> {
+            let records = index.for_rp(1000, &rp_id_hash("github.com")).unwrap();
+            records.iter().map(|r| r.handle[0]).collect()
+        };
+        index.put(1000, record("github.com", 1, 1, 10)).unwrap();
+        index.put(1000, record("github.com", 2, 2, 11)).unwrap();
+        let earlier = index.put(1000, record("github.com", 1, 3, 12)).unwrap();
+        assert_eq!(earlier, Some(record("github.com", 1, 1, 10)));
+        index.take_back(1000, &[3; 16], earlier.clone()).unwrap();
+        assert_eq!(handles(&index), [2, 1]);
+        // The record is gone, for example deleted by the person: nothing comes back.
+        index.remove(1000, &[1; 16]).unwrap();
+        index.take_back(1000, &[3; 16], earlier).unwrap();
+        assert_eq!(handles(&index), [2]);
+        // It replaced none.
+        assert_eq!(
+            index.put(1000, record("github.com", 4, 4, 13)).unwrap(),
+            None
+        );
+        index.take_back(1000, &[4; 16], None).unwrap();
+        assert_eq!(handles(&index), [2]);
+    }
+
+    #[test]
     fn for_rp_returns_newest_first_and_only_that_rp() {
         let dir = tempfile::tempdir().unwrap();
         let index = index(&dir);
@@ -506,7 +566,7 @@ mod tests {
         assert_eq!(index.put(1000, extra), Err(IndexError::Full));
         let mut again = record("github.com", 0, 7, 3);
         again.user_id = 5_u32.to_be_bytes().to_vec();
-        assert_eq!(index.put(1000, again), Ok(()));
+        assert!(index.put(1000, again).is_ok());
         assert_eq!(
             index.for_rp(1000, &rp_id_hash("github.com")).unwrap().len(),
             MAX_RECORDS

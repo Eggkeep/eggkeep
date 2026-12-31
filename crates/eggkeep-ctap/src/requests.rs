@@ -186,10 +186,18 @@ impl KeyRequests {
     }
 
     /// Takes what the call for `request` returned, at `now`. An answer for a request that is not
-    /// in flight is dropped.
+    /// in flight is dropped. A success for a request that was cancelled is written as "cancelled"
+    /// (`a_cancelled_request_is_never_answered_with_a_success`): the Agent had finished when the
+    /// cancel reached it, and takes the new passkey back, so the browser must not get it (#951).
     pub fn answered(&mut self, request: u32, outcome: Outcome, _now: Instant) -> Vec<Action> {
         let Some(flight) = self.in_flight.take_if(|f| f.request == request) else {
             return Vec::new();
+        };
+        let outcome = match outcome {
+            Outcome::Answer(ctap_status::OK, _) if flight.cancelled => {
+                Outcome::Answer(ctap_status::KEEPALIVE_CANCEL, HashMap::new())
+            }
+            outcome => outcome,
         };
         let encoded = match (flight.kind, outcome) {
             (_, Outcome::Refused) => Err(OTHER),

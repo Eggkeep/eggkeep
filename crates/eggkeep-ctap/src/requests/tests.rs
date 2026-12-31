@@ -90,6 +90,22 @@ fn assertion() -> HashMap<String, OwnedVariant> {
     m
 }
 
+/// A make-credential answer the encoder accepts.
+fn creation() -> HashMap<String, OwnedVariant> {
+    let mut m = HashMap::new();
+    for (key, value) in [
+        ("fmt", zbus::Variant::from("none")),
+        ("auth_data", zbus::Variant::from(vec![3u8; 164])),
+    ] {
+        m.insert(
+            key.to_owned(),
+            OwnedVariant::try_from(value).expect("owned"),
+        );
+    }
+    assert!(ctap2::encode_make_credential(0x00, &m).is_ok());
+    m
+}
+
 #[test]
 fn a_cbor_request_becomes_one_agent_call() {
     let (mut key, now) = key();
@@ -211,6 +227,51 @@ fn a_request_nobody_can_receive_is_cancelled_once() {
     assert!(key.closed().is_empty());
     key.answered(1, Outcome::Answer(0x2D, HashMap::new()), now);
     assert_eq!(calls(&send(&mut key, 2, CBOR, &get_assertion(), now)), 1);
+}
+
+/// The Agent had finished when the cancel came, so its success is on its way. The browser gave up: it
+/// gets "cancelled", and the key takes the next request (#951).
+#[test]
+fn a_cancelled_request_is_never_answered_with_a_success() {
+    for kind in [Kind::MakeCredential, Kind::GetAssertion] {
+        for closed in [false, true] {
+            let (mut key, now) = key();
+            send(&mut key, 1, CBOR, &get_assertion(), now);
+            key.in_flight.as_mut().expect("in flight").kind = kind;
+            let cancelled = if closed {
+                key.closed()
+            } else {
+                send(&mut key, 1, ctaphid::CANCEL, &[], now)
+            };
+            assert_eq!(cancelled, vec![Action::Cancel { request: 1 }]);
+            let success = match kind {
+                Kind::MakeCredential => creation(),
+                _ => assertion(),
+            };
+            assert_eq!(
+                key.answered(1, Outcome::Answer(0x00, success), now),
+                vec![written(1, CBOR, &[0x2D])],
+                "{kind:?}, closed: {closed}"
+            );
+            assert_eq!(calls(&send(&mut key, 1, CBOR, &get_assertion(), now)), 1);
+        }
+    }
+}
+
+#[test]
+fn an_error_for_a_cancelled_request_is_passed_on() {
+    for (outcome, status) in [
+        (Outcome::Answer(0x27, HashMap::new()), 0x27),
+        (Outcome::Refused, 0x7F),
+    ] {
+        let (mut key, now) = key();
+        send(&mut key, 1, CBOR, &get_assertion(), now);
+        send(&mut key, 1, ctaphid::CANCEL, &[], now);
+        assert_eq!(
+            key.answered(1, outcome, now),
+            vec![written(1, CBOR, &[status])]
+        );
+    }
 }
 
 #[test]
