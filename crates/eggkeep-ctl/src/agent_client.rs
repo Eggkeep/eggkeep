@@ -25,6 +25,7 @@
 //! C4 component: `cliAgentClient` ([workspace.dsl](https://github.com/Eggkeep/eggkeep-architecture/blob/main/workspace.dsl))
 
 use std::io::{Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -506,6 +507,30 @@ fn file_password(
     Ok(password)
 }
 
+/// Makes the folders above the own folder of `file` that are missing, for the person alone, as the XDG
+/// Base Directory Specification asks; a folder that exists is left as it is
+/// (`an_existing_folder_keeps_its_mode`). An account that never had a desktop session has no
+/// `~/.local/share`, and the confined bridge, which makes the file and its own folder, may make nothing
+/// above that folder.
+///
+/// # Errors
+/// What the person is told when a folder cannot be made.
+fn make_folders_above(file: &Path) -> Result<(), String> {
+    let Some(folder) = file.parent().and_then(Path::parent) else {
+        return Ok(());
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .map_err(|error| {
+            format!(
+                "The folder {} cannot be made: {error}. Nothing was changed.",
+                folder.display()
+            )
+        })
+}
+
 /// What the person is told when `passkey-file` ends, and the exit code.
 fn describe_file(result: &str, reason: &str, seconds: u32, uid: u32) -> (String, u8) {
     match (result, reason) {
@@ -529,7 +554,9 @@ fn describe_file(result: &str, reason: &str, seconds: u32, uid: u32) -> (String,
 
 /// Sets up the passkey file of the user `uid` through the Agent on `connection`: asks `pins` for the
 /// PIN and the password of `file` and sends them on `socket`. `file` is only named and looked for here;
-/// the bridge makes and opens it. Writes what happened to `out` and returns the exit code.
+/// the bridge makes and opens it. When there is no file yet, the folders above its own folder are made
+/// here (`a_new_file_gets_the_folders_above_its_own`). Writes what happened to `out` and returns the
+/// exit code.
 pub fn run_passkey_file(
     connection: &Connection,
     socket: &Path,
@@ -554,6 +581,12 @@ pub fn run_passkey_file(
             return 1;
         }
     };
+    if !file.exists() {
+        if let Err(text) = make_folders_above(file) {
+            let _ = writeln!(out, "{text}");
+            return 1;
+        }
+    }
     let secrets = [pin, password];
     let done =
         futures_lite::future::block_on(flow(connection, socket, uid, &SET_PASSKEY_FILE, &secrets));

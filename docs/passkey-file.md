@@ -30,7 +30,7 @@ You need an Eggkeep PIN first. If you have none, run `eggkeep-ctl pin set`. Then
 eggkeep-ctl passkey-file
 ```
 
-You can do the same in System Settings, on the Eggkeep page, under "Passkeys you can copy", which also shows where the file is. That part of the page is there once a rule sends a website to KeePassXC, or once the file exists. The command asks for your PIN and then for the password of the file. If there is no file yet, it asks for the new password twice and makes the file. If there is one, for example because you copied it from another computer, the password has to be the one that opens it. The command leaves an existing file as it is.
+You can do the same in System Settings, on the Eggkeep page, under "Passkeys you can copy", which also shows where the file is. That part of the page is there once a rule sends a website to KeePassXC, or once the file exists. The command asks for your PIN and then for the password of the file. If there is no file yet, it asks for the new password twice and makes the file, together with the folders it lies in when they are missing. If there is one, for example because you copied it from another computer, the password has to be the one that opens it. The command leaves an existing file as it is.
 
 Choose a long password and keep it somewhere safe, for example in the database that holds your other passwords. The file needs it on every other computer, and here after a reset. Your PIN cannot replace it. It may have up to 128 bytes, which is 128 plain letters and digits; an accented letter counts as two.
 
@@ -38,6 +38,7 @@ Choose a long password and keep it somewhere safe, for example in the database t
 | :-- | :-- |
 | `The PIN is wrong.` | Nothing was changed. The try counts, as at a sign-in, and too many of them lock the PIN for a while. |
 | `The passkey file was not set up. Your PIN was right, …` | The password does not open the file, the file holds something besides passkeys, or the program that opens it did not run. An administrator can read which in the system journal, the log of all system services, with the command it names. |
+| `The folder … cannot be made: …` | There is no file yet, and a folder above it is missing and could not be made. The end of the line gives the reason, for example that your home directory is read-only. Your PIN was not checked, and nothing was changed. |
 | `This account has no PIN yet.` | Run `eggkeep-ctl pin set` first. |
 
 ## Use the file in KeePassXC as well
