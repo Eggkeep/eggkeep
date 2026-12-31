@@ -25,6 +25,9 @@ Window {
     // (ADR-0016, amendment of 2026-11-29). An object of its own: where the Agent refuses, `agent` still says that it runs.
     AgentLink { id: attempt }
 
+    // Restarts the computer and shuts it down, through logind.
+    Power { id: power }
+
     // Asks again now and then, so the warning goes once the Agent runs.
     Timer {
         interval: 5000
@@ -38,9 +41,11 @@ Window {
         greetd: greetd
         reachable: agent.reachable
         attemptJson: attempt.stateJson
+        power: power
         Component.onCompleted: {
             greetd.load();
             agent.ping();
+            power.refresh();
             attempt.watch();
             begin();
         }

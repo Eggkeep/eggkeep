@@ -20,6 +20,12 @@ Rectangle {
     required property var greetd
     // Whether the Eggkeep Agent answered Ping.
     property bool reachable: true
+    // The Power object of the Agent Link: canRestart, canShutDown, failed; restart(), shutDown(). null without it.
+    property var power: null
+    // Which of its buttons was pressed once and asks to be pressed again ("restart", "shutDown" or ""), and for how many
+    // milliseconds it asks; the tests shorten it.
+    property string powerAsked: ""
+    property int powerWait: 5000
     // What the Agent says about the sign-in that runs, as AgentLink's stateJson gives it; empty when it says nothing.
     property string attemptJson: ""
     // Where the pictures that people chose for themselves are: Ubuntu's service for accounts keeps them there, one file
@@ -66,7 +72,8 @@ Rectangle {
         desktop: desktops[desktop] || "",
         attempt: JSON.parse(attemptJson || "{}"),
         password: password,
-        present: present
+        present: present,
+        powerFailed: power !== null && power.failed
     })
 
     color: colours.ground
@@ -189,6 +196,24 @@ Rectangle {
         greetd.answer("");
     }
     onViewChanged: { sayPassword(); enterIfRecognised(); }
+
+    // A press of a power button. The first one only asks, because the login screen is also shown while somebody else is
+    // still signed in, and a restart ends their programs.
+    function pressPower(which) {
+        if (powerAsked !== which) {
+            powerAsked = which;
+            powerTimer.restart();
+            return;
+        }
+        powerAsked = "";
+        if (which === "restart") power.restart();
+        else power.shutDown();
+    }
+    Timer {
+        id: powerTimer
+        interval: screen.powerWait
+        onTriggered: screen.powerAsked = ""
+    }
 
     Timer {
         interval: screen.stillMoving
@@ -561,6 +586,30 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.margins: 24 * screen.u
         onClicked: screen.password ? screen.useEggkeep() : screen.usePassword()
+    }
+
+    // Restart and shut down, above the desktop menu: the panel in the middle can reach far down, so the space beside it is
+    // the one that is always free. Gone once somebody is signed in, so that nobody stops a desktop that starts.
+    Row {
+        objectName: "power"
+        visible: !G.signedIn(screen.view)
+        spacing: 8 * screen.u
+        anchors.right: parent.right
+        anchors.bottom: desktopMenu.visible ? desktopMenu.top : parent.bottom
+        anchors.rightMargin: 24 * screen.u
+        anchors.bottomMargin: (desktopMenu.visible ? 10 : 24) * screen.u
+        component PowerButton: Quiet {
+            required property string label
+            property bool asks: screen.powerAsked === objectName
+            text: asks ? "Press again" : label
+            Accessible.name: asks ? "Press again to " + label.toLowerCase() : label
+            width: 132 * screen.u
+            leftPadding: 8 * screen.u
+            font.bold: asks
+            onClicked: screen.pressPower(objectName)
+        }
+        PowerButton { objectName: "restart"; label: "Restart"; visible: screen.power !== null && screen.power.canRestart }
+        PowerButton { objectName: "shutDown"; label: "Shut down"; visible: screen.power !== null && screen.power.canShutDown }
     }
 
     ComboBox {

@@ -420,6 +420,118 @@ TestCase {
         verify(findChild(screen, "field").visible);
     }
 
+    // A stand-in for the Power object of the Agent Link; it records what the screen asks for.
+    Component {
+        id: fakePower
+        QtObject {
+            property bool canRestart: true
+            property bool canShutDown: true
+            property bool failed: false
+            property var calls: []
+            function restart() { calls = calls.concat(["restart"]); }
+            function shutDown() { calls = calls.concat(["shutDown"]); }
+        }
+    }
+
+    // A screen in state `index` with that stand-in.
+    function screenWithPower(index) {
+        var screen = screenIn(index);
+        screen.power = createTemporaryObject(fakePower, test);
+        waitForRendering(screen); // so that the buttons are where the clicks go
+        return screen;
+    }
+
+    function test_power_buttons_are_there_only_when_they_work() {
+        var screen = screenIn(0);
+        verify(!findChild(screen, "restart").visible && !findChild(screen, "shutDown").visible, "nobody to ask");
+        screen = screenWithPower(0);
+        verify(findChild(screen, "restart").visible && findChild(screen, "shutDown").visible);
+        screen.power.canRestart = false;
+        verify(!findChild(screen, "restart").visible && findChild(screen, "shutDown").visible);
+        screen.power.canShutDown = false;
+        verify(!findChild(screen, "shutDown").visible);
+    }
+
+    function test_one_press_restarts_nothing() {
+        [["restart", "Restart", "Press again to restart"], ["shutDown", "Shut down", "Press again to shut down"]].forEach(function (b) {
+            var screen = screenWithPower(0);
+            var button = findChild(screen, b[0]);
+            compare(button.text, b[1]);
+            mouseClick(button);
+            compare(screen.power.calls, []);
+            compare(button.text, "Press again");
+            compare(button.Accessible.name, b[2]);
+            mouseClick(button);
+            compare(screen.power.calls, [b[0]]);
+            compare(button.text, b[1]);
+        });
+    }
+
+    function test_the_question_goes_away() {
+        var screen = screenWithPower(0);
+        var restart = findChild(screen, "restart"), shutDown = findChild(screen, "shutDown");
+        screen.powerWait = 50;
+        mouseClick(restart);
+        tryCompare(restart, "text", "Restart");
+        screen.powerWait = 5000;
+        mouseClick(restart);
+        mouseClick(shutDown);
+        compare(restart.text, "Restart");
+        mouseClick(restart);
+        compare(screen.power.calls, [], "each was pressed once since the other");
+    }
+
+    function test_a_refused_restart_is_said() {
+        var screen = screenWithPower(0);
+        verify(G.cards(screen.view).length === 0);
+        screen.power.failed = true;
+        compare(G.cards(screen.view), [{ severity: "severe", text: "The computer could not be restarted or shut down." }]);
+    }
+
+    function test_no_power_buttons_once_signed_in() {
+        var screen = screenWithPower(0);
+        mouseClick(findChild(screen, "restart"));
+        screen.greetd.state = { phase: "signed-in", lines: [] };
+        verify(!findChild(screen, "restart").visible && !findChild(screen, "shutDown").visible);
+    }
+
+    function test_enter_in_the_field_restarts_nothing() {
+        var screen = screenWithPower(0);
+        mouseClick(findChild(screen, "restart"));
+        findChild(screen, "field").forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(screen.power.calls, []);
+        compare(screen.greetd.calls, ["answer "]);
+    }
+
+    function test_the_buttons_fit() {
+        function overlap(a, b, screen) {
+            var p = a.mapToItem(screen, 0, 0), q = b.mapToItem(screen, 0, 0);
+            return p.x < q.x + b.width && q.x < p.x + a.width && p.y < q.y + b.height && q.y < p.y + a.height;
+        }
+        [[1024, 640], [1280, 720], [1920, 1080]].forEach(function (size) {
+            for (var state = 0; state < States.STATES.length; state++) {
+                var screen = screenWithPower(state);
+                screen.width = size[0];
+                screen.height = size[1];
+                screen.attemptJson = JSON.stringify(States.STATES[state].attempt || {});
+                waitForRendering(screen);
+                var restart = findChild(screen, "restart"), shutDown = findChild(screen, "shutDown");
+                if (!restart.visible) continue;
+                var where = " " + size[0] + " " + States.STATES[state].name;
+                screen.pressPower("shutDown");
+                verify(shutDown.contentItem.implicitWidth <= shutDown.width, "the longest text" + where);
+                verify(!overlap(restart, shutDown, screen), "each other" + where);
+                [restart, shutDown].forEach(function (b) {
+                    ["panel", "desktops", "password"].forEach(function (name) {
+                        var other = findChild(screen, name);
+                        verify(!other.visible || !overlap(b, other, screen), name + where);
+                    });
+                });
+            }
+        });
+    }
+
     function test_signed_in_starts_the_chosen_desktop() {
         var screen = screenIn(0);
         screen.desktop = 1;
