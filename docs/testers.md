@@ -60,6 +60,7 @@ These are the things we would like to hear about most, because they depend on th
 
 - After a restart: sign in with the PIN. A finger and your face count only after that.
 - Sign out, and sign in with a finger or your face.
+- Restart and shut down from the login screen. The buttons are at the bottom right, and each asks you to press again.
 - Lock the screen and open it, also after the computer has slept.
 - `sudo -k; sudo true` in a terminal, with the PIN and with a finger.
 - Make a passkey on [webauthn.io](https://webauthn.io) and sign in with it, then on a website that you use. If the browser asks what kind of passkey, choose the security key.
@@ -70,7 +71,7 @@ These are the things we would like to hear about most, because they depend on th
 - **Hardware:** Eggkeep has run on one real laptop so far. Every other computer, reader, camera and security chip is new.
 - **Other desktops** than KDE Plasma. The PIN works in `sudo`. The lock screens of GNOME and others were not tried.
 - **Ubuntu 24.04** on a real computer. It was tried in virtual machines only.
-- **Eggkeep's own login screen** has no buttons to restart or shut down, does not show Caps Lock, and has no screen reader ([#964](https://github.com/Eggkeep/eggkeep/issues/964)). SDDM, Kubuntu's login screen, stays possible.
+- **Eggkeep's own login screen** does not show whether Caps Lock is on ([#966](https://github.com/Eggkeep/eggkeep/issues/966)) and has no screen reader ([#967](https://github.com/Eggkeep/eggkeep/issues/967)). If it recognises your face, any movement of the mouse signs you in, also one towards *Shut down*. SDDM, Kubuntu's login screen, stays possible.
 - **KDE Wallet** stays closed after a sign-in with the PIN, a finger or your face, and asks for your password when a program needs it.
 - **Websites that accept only a built-in authenticator** do not offer Eggkeep, because it looks to them like a security key ([why](../README.md#websites-see-eggkeep-as-a-security-key)).
 - **Accounts from a company directory** sign in with their password only.
