@@ -23,7 +23,7 @@ cat > "$dir/bin/cargo" <<'SH'
 case "$1" in
   metadata) echo "{\"packages\":[{\"name\":\"x\",\"version\":\"${VERSION:-0.1.0-alpha.1}\"}]}" ;;
   cyclonedx) jq -n --arg me "$(basename "$PWD")" '{bomFormat:"CycloneDX",specVersion:"1.5",serialNumber:"urn:x",metadata:{component:{type:"application","bom-ref":$me,name:$me}},
-    components:[range(60)|{type:"library","bom-ref":"lib\(.)",name:"lib\(.)"}],dependencies:[{ref:$me,dependsOn:["lib1"]},{ref:"lib1",dependsOn:["lib2"]}]}' > release-sbom.json ;;
+    components:[{type:"library","bom-ref":"path+file://\($ENV.PWD)/x",name:"x"},range(60)|{type:"library","bom-ref":"lib\(.)",name:"lib\(.)"}],dependencies:[{ref:$me,dependsOn:["lib1"]},{ref:"lib1",dependsOn:["lib2"]}]}' > release-sbom.json ;;
 esac
 SH
 printf '#!/bin/sh\n' > "$dir/bin/cargo-cyclonedx"; chmod +x "$dir"/bin/*; export PATH="$dir/bin:$PATH"
@@ -43,7 +43,8 @@ check "a tag that started the workflow is used as it is" '[ "$(GITHUB_REF_TYPE=t
 packages 24.04 '0.1.0~alpha.1' 24.04; packages 26.04 '0.1.0~alpha.1' 26.04
 check "the bundle has the packages, the source, the SBOM and the checksums" 'build bundle $tag && [ "$(ls dist | tr "\n" " ")" = "SHA256SUMS eggkeep-0.1.0-alpha.1-source.tar.gz eggkeep-0.1.0-alpha.1-ubuntu24.04.tar eggkeep-0.1.0-alpha.1-ubuntu26.04.tar eggkeep-0.1.0-alpha.1.cdx.json " ]'
 check "every file is in the checksums" '(cd dist && sha256sum --check --strict SHA256SUMS) && [ "$(wc -l < dist/SHA256SUMS)" = 4 ]'
-check "the SBOM names Eggkeep and lists each part once" '[ "$(jq -r ".metadata.component.name, (.components|length), ([.components[].\"bom-ref\"]|unique|length), ([.dependencies[]|select(.ref==\"lib1\")]|length)" dist/*.cdx.json | tr "\n" " ")" = "eggkeep 62 62 1 " ]'
+check "the SBOM names Eggkeep and lists each part once" '[ "$(jq -r ".metadata.component.name, (.components|length), ([.components[].\"bom-ref\"]|unique|length), ([.dependencies[]|select(.ref==\"lib1\")]|length)" dist/*.cdx.json | tr "\n" " ")" = "eggkeep 64 64 1 " ]'
+check "and says nothing about the folder it was built in" '! grep -q "$dir" dist/*.cdx.json && grep -q "path+file:///eggkeep/" dist/*.cdx.json'
 check "nothing is left in the tree" '[ -z "$(git status --porcelain)" ]'
 check "a second build gives the same source archive" 'a=$(sha256sum < dist/eggkeep-0.1.0-alpha.1-source.tar.gz) && build bundle $tag && [ "$a" = "$(sha256sum < dist/eggkeep-0.1.0-alpha.1-source.tar.gz)" ]'
 for bad in agent-v0.1.0 v0.1.0 eggkeep-v0.1 eggkeep-v0.1.0-alpha 'eggkeep-v0.1.0-alpha.1;x' eggkeep-v0.1.0-alpha.1-2; do

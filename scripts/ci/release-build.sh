@@ -68,23 +68,25 @@ for release in $supported; do
   cp "release/$file" dist/
 done
 
-# Exactly the tagged commit, with the architecture notes that it pins.
+# Exactly the tagged commit. The architecture notes are a repository of their own; the commit names their version.
 git archive --format=tar.gz --prefix="eggkeep-$version/" -o "dist/eggkeep-$version-source.tar.gz" HEAD
 
 # SBOM: every dependency of every program at the exact version in the two lock files. cargo-cyclonedx writes one
-# file per crate; they are put together, and what several use is listed once.
+# file per crate; they are put together, and what several use is listed once. Our own crates are named by their folder
+# on the computer that built this; that folder says nothing to a reader, so it is left out.
 parts=()
 for tree in . plasma; do
   (cd "$tree" && cargo cyclonedx --format json --spec-version 1.5 --all --override-filename "release-sbom")
   while IFS= read -r -d '' f; do parts+=("$f"); done < <(find "$tree" -name release-sbom.json -not -path './plasma/*' -not -path '*/target/*' -print0)
 done
 [[ ${#parts[@]} -gt 1 ]] || die "no SBOM was made"
-jq -s --arg version "$version" '
+jq -s --arg version "$version" --arg root "$root" '
   .[0] * {
     metadata: (.[0].metadata * {component: {type: "application", "bom-ref": "eggkeep", name: "eggkeep", version: $version, purl: "pkg:github/Eggkeep/eggkeep@\($version)"}}),
     components: ([.[] | .metadata.component, (.components // [])[]] | unique_by(."bom-ref")),
     dependencies: ([.[].dependencies // [] | .[]] | group_by(.ref) | map({ref: .[0].ref, dependsOn: ([.[].dependsOn // [] | .[]] | unique)}))
-  } | del(.metadata.component.components, .serialNumber)' "${parts[@]}" > "dist/eggkeep-$version.cdx.json"
+  } | del(.metadata.component.components, .serialNumber)
+  | walk(if type == "string" then split($root) | join("/eggkeep") else . end)' "${parts[@]}" > "dist/eggkeep-$version.cdx.json"
 rm -f "${parts[@]}"
 [[ "$(jq '.components | length' "dist/eggkeep-$version.cdx.json")" -gt 50 ]] || die "the SBOM lists too few parts"
 
