@@ -1,6 +1,6 @@
 # Security policy
 
-Linux Hello decides who gets into a machine and who may use its passkeys. We treat every weakness as serious, including ones that only weaken a defence in depth.
+Eggkeep decides who gets into a machine and who may use its passkeys. We treat every weakness as serious, including ones that only weaken a defence in depth.
 
 > **Status: pre-alpha.** A first prototype can unlock `sudo`, but nothing in this repository is ready to protect real accounts, so do not use it for that. No release has had an external security audit, and none will be called stable before one has.
 
@@ -82,7 +82,7 @@ These properties are the yardstick for a report. Breaking any of them is a vulne
 4. **Callers are verified.** Every caller of the Agent's D-Bus API is checked by peer credentials. A request for one relying party is never answered with another relying party's credential. Method state is never broadcast to other users (P-01, P-02, P-03, P-04, P-05).
 5. **Fail closed.** If the policy cannot be parsed, only the PIN is allowed. A daemon whose AppArmor profile is not loaded in enforce mode refuses to start. The PAM module never reports success when the Agent is unreachable. No fallback silently weakens authentication (the routing-policy properties, P-20, P-21, P-24).
 6. **Reset is destructive.** The account password authorises a reset only. A reset wipes the root key and every TPM-bound passkey, and never unlocks them ([ADR-0003](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0003-destructive-reset.md)) (P-17, P-18, P-19).
-7. **Evidence and confinement.** Every refused request and every change of a user's policy is audited, and refusals are rate limited per user so that no one can fill the journal; the end of a sign-in, a PIN set or change, a fingerprint enrolment and a destructive reset is recorded with what it was, for whom, and how it ended (a failed one is rate limited like a refusal, a success never is). What an administrator can do to a policy file by hand, and what the TPM provider does on its own, is not audited by the Agent ([#354](https://github.com/Eggkeep/eggkeep/issues/354)). Only the TPM provider opens the TPM device (the Agent reaches it through the provider and has no access to the device), no Linux Hello process opens an internet socket, and nothing may trace the daemons (P-25, P-26, P-27).
+7. **Evidence and confinement.** Every refused request and every change of a user's policy is audited, and refusals are rate limited per user so that no one can fill the journal; the end of a sign-in, a PIN set or change, a fingerprint enrolment and a destructive reset is recorded with what it was, for whom, and how it ended (a failed one is rate limited like a refusal, a success never is). What an administrator can do to a policy file by hand, and what the TPM provider does on its own, is not audited by the Agent ([#354](https://github.com/Eggkeep/eggkeep/issues/354)). Only the TPM provider opens the TPM device (the Agent reaches it through the provider and has no access to the device), no Eggkeep process opens an internet socket, and nothing may trace the daemons (P-25, P-26, P-27).
 
 The ids in brackets are properties in [`docs/security/properties.md`](docs/security/properties.md), each with a test named after it; the reasoning is in the [threat model](docs/security/threat-model.md). Both are drafts: every property has a test that runs, and the properties file says for each what its test leaves out. The threat model lists the questions the design has not settled. Use the security model above when describing a report's impact.
 
@@ -90,17 +90,17 @@ The ids in brackets are properties in [`docs/security/properties.md`](docs/secur
 
 **In scope:** everything in this repository:
 
-- the Agent, `pam_linuxhello`, the TPM credential provider, the KeePassXC provider bridge, `linuxhello-ctl` and the Plasma integration;
+- the Agent, `pam_eggkeep`, the TPM credential provider, the KeePassXC provider bridge, `eggkeep-ctl` and the Plasma integration;
 - AppArmor profiles, Tetragon policies and alert rules in `security/`;
 - the policy schema, and the example policy in `policy/` (the defaults are in the Agent's source);
 - the CI configuration and supply chain: dependencies, `cargo-deny` rules, GitHub Actions workflows;
 - documentation that would lead a user or administrator into an insecure configuration.
 
-**Upstream components:** report vulnerabilities in credentialsd, libwebauthn, Howdy, fprintd, KeePassXC, xdg-desktop-portal, KDE Plasma, tpm2-tss or the kernel TPM stack to that project. Tell us as well if Linux Hello is affected or could mitigate it.
+**Upstream components:** report vulnerabilities in credentialsd, libwebauthn, Howdy, fprintd, KeePassXC, xdg-desktop-portal, KDE Plasma, tpm2-tss or the kernel TPM stack to that project. Tell us as well if Eggkeep is affected or could mitigate it.
 
 **Out of scope:**
 
-- attacks that need root or a kernel compromise on the target machine, unless Linux Hello claims to resist them;
+- attacks that need root or a kernel compromise on the target machine, unless Eggkeep claims to resist them;
 - a biometric false match that stays within the sensor's or Howdy's documented error rate (a bypass of IR anti-spoofing is in scope);
 - denial of service by a user against their own session;
 - reports from automated scanners with no demonstrated impact.

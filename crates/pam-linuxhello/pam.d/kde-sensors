@@ -1,9 +1,0 @@
-# linux-hello prototype
-# Installed as /etc/pam.d/kde-fingerprint where Plasma ships such a file (/usr/lib/pam.d, Plasma 6), in
-# its place. KDE's lock screen runs this service next to its password service "kde", and a success
-# here opens the screen without Enter. The Agent runs the finger and the face for it; the PIN is asked
-# for in "kde" (pam_linuxhello context=unlock:pin; ADR-0023, amendment of 2026-12-28).
-#
-# There is no password here: without a finger and a face the answer is "unavailable", and KDE leaves
-# the service out until the next lock.
-auth required pam_linuxhello.so context=unlock:sensors

@@ -44,8 +44,8 @@ TestCase {
         compare(PasskeyFile.resultText("failure: not-recognised"), "The PIN is not right. Nothing was changed.");
         verify(PasskeyFile.resultText("failure: ").indexOf("Your PIN was right") > 0);
         verify(PasskeyFile.resultText("locked-out: ").indexOf("locked") > 0);
-        compare(PasskeyFile.resultText("failure: timeout"), "Linux Hello did not answer. Nothing was changed.");
-        compare(PasskeyFile.resultText("ready"), "Your passkey database is ready. Linux Hello opens it with your PIN.");
+        compare(PasskeyFile.resultText("failure: timeout"), "Eggkeep did not answer. Nothing was changed.");
+        compare(PasskeyFile.resultText("ready"), "Your passkey database is ready. Eggkeep opens it with your PIN.");
         compare(PasskeyFile.resultText(""), "");
     }
 
@@ -71,7 +71,7 @@ TestCase {
         settings.passkeyFileJson = there;
         verify(findChild(section, "database").visible);
         var place = findChild(section, "place");
-        compare(place.text, "~/.local/share/linuxhello/passkeys.kdbx");
+        compare(place.text, "~/.local/share/eggkeep/passkeys.kdbx");
         verify(place.readOnly);
         findChild(section, "copy-place").clicked();
         compare(place.selectedText, place.text);

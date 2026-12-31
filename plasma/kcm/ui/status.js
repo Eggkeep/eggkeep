@@ -1,24 +1,24 @@
 // The status section's words: each condition of GetStatus in the page's own words, chosen by its
-// code. The Agent's sentences name linuxhello-ctl, a command the page never runs, so they are not
+// code. The Agent's sentences name eggkeep-ctl, a command the page never runs, so they are not
 // shown (#454). An unknown code is shown as a generic line with its severity.
 .pragma library
 
 // The words for a code; `detail` is what follows ":" in codes such as "pin-expires-soon:5".
 function words(code, detail) {
     switch (code) {
-    case "tpm-cleared": return "The TPM no longer holds the key your PIN opens. Your PIN cannot be used until your Linux Hello enrolment is reset.";
+    case "tpm-cleared": return "The TPM no longer holds the key your PIN opens. Your PIN cannot be used until your Eggkeep enrolment is reset.";
     case "policy-pin-only": return "Sign-in with the face or a finger is off, because a policy file could not be loaded. The PIN still works.";
-    case "context-unsatisfiable": return "Linux Hello cannot sign you in to " + (detail || "one place") + " with the methods the policy allows there.";
+    case "context-unsatisfiable": return "Eggkeep cannot sign you in to " + (detail || "one place") + " with the methods the policy allows there.";
     case "pin-lock-damaged": return "The record of wrong PINs is damaged, so the PIN is refused until an administrator repairs it.";
     case "pin-locked": return "The PIN is locked after too many wrong tries" + (detail ? " for " + Math.ceil(Number(detail) / 60) + " minutes" : "") + ".";
     case "pin-paused": return "Every PIN on this computer is paused, because too many wrong PINs were typed on it. A few more could lock its security chip for a long time. You can use your PIN again in at most " + detail + (detail === "1" ? " minute." : " minutes.");
     case "pin-pause-near": return "Many wrong PINs were typed on this computer. After " + detail + " more, every PIN on it is paused for a while.";
-    case "tpm-dictionary-limit-low": return "The TPM allows only a few wrong PINs, so Linux Hello locks the PIN early to protect it.";
+    case "tpm-dictionary-limit-low": return "The TPM allows only a few wrong PINs, so Eggkeep locks the PIN early to protect it.";
     case "software-tpm": return "The security chip (TPM) of this computer is only software, as in a virtual machine. It protects a PIN and passkeys less than a real one. A new PIN can be set only if an administrator allows it; a PIN that is set keeps working.";
     case "pin-expires-soon": return "Your PIN expires " + (detail === "0" ? "today" : detail === "1" ? "tomorrow" : "in " + detail + " days") + ".";
     case "wrong-pins": return wrongPins(detail);
     case "pin-expired": return "Your PIN has expired. It still works, but choose a new one now.";
-    default: return "Linux Hello reports a condition it has no words for here: " + code + ".";
+    default: return "Eggkeep reports a condition it has no words for here: " + code + ".";
     }
 }
 
@@ -63,7 +63,7 @@ function rows(statusJson, without) {
 // `facts` holds hasPin, fingers, noReader, hasFace, noCamera and websites as the sections read them, `locked` (the Agent's
 // sentence for a locked PIN, or empty), `paused` (the minutes of a paused PIN, or 0) and `codes`, the conditions the Agent reports.
 function state(mood, headline, detail, more) {
-    return Object.assign({ mood: mood, headline: headline, detail: detail || "", action: "", page: "kcm_linuxhello_pin", code: "" }, more);
+    return Object.assign({ mood: mood, headline: headline, detail: detail || "", action: "", page: "kcm_eggkeep_pin", code: "" }, more);
 }
 
 // `now` with a sentence below the headline, where all is well and it has none.
@@ -122,14 +122,14 @@ function passkeyState(facts) {
 // not work. A locked PIN has a box of its own there.
 function overallState(facts, rows) {
     if (facts.hasPin === null) return null;
-    if (!facts.hasPin) return state("todo", "Linux Hello is not set up yet", "Choose a PIN first. A finger and your face work only once it is set.", { action: "Choose a PIN" });
+    if (!facts.hasPin) return state("todo", "Eggkeep is not set up yet", "Choose a PIN first. A finger and your face work only once it is set.", { action: "Choose a PIN" });
     var severity = function (name) { return rows.some(function (row) { return row.severity === name; }); };
-    if (severity("severe")) return state("bad", "Linux Hello needs your attention", "What is wrong stands below.");
+    if (severity("severe")) return state("bad", "Eggkeep needs your attention", "What is wrong stands below.");
     var pin = pinState(facts);
     if (pin.mood === "bad") return Object.assign({}, pin, { action: pin.action || "Open the page PIN" });
     if ([fingerState(facts), faceState(facts)].some(function (way) { return way !== null && way.mood === "bad"; }))
-        return state("bad", "Linux Hello needs your attention", "What is wrong stands below.");
+        return state("bad", "Eggkeep needs your attention", "What is wrong stands below.");
     if (pin.mood === "todo") return pin;
-    if (severity("warning")) return state("todo", "Linux Hello works, but something needs you", "It stands below.");
-    return state("good", "Linux Hello is working");
+    if (severity("warning")) return state("todo", "Eggkeep works, but something needs you", "It stands below.");
+    return state("good", "Eggkeep is working");
 }

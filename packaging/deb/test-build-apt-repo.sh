@@ -78,8 +78,8 @@ refused() {
 
 ours="$(new_key ours)"; theirs="$(new_key theirs)"
 old="1.0-1~ubuntu24.04"; new="1.0-1~ubuntu26.04"
-deb "$dir/n" linuxhello "$old"; deb "$dir/n" linuxhello-qml "$old"
-deb "$dir/r" linuxhello "$new"; deb "$dir/r" linuxhello-settings "$new"
+deb "$dir/n" eggkeep "$old"; deb "$dir/n" eggkeep-qml "$old"
+deb "$dir/r" eggkeep "$new"; deb "$dir/r" eggkeep-settings "$new"
 
 check "the test has its two keys" '[[ ${#ours} -eq 40 && ${#theirs} -eq 40 && $ours != "$theirs" ]]'
 check "a repository is built for both Ubuntu releases" \
@@ -88,12 +88,12 @@ check "everybody can read what is served" '[[ -z "$(find "$dir/repo" -type f ! -
 check "only the public files are in it, no key" '[[ "$(ls -A "$dir/repo" | tr "\n" " ")" == "dists pool " ]]'
 
 for suite in noble resolute; do
-  version=$old; other=linuxhello-settings
-  if [[ $suite == resolute ]]; then version=$new; other=linuxhello-qml; fi
+  version=$old; other=eggkeep-settings
+  if [[ $suite == resolute ]]; then version=$new; other=eggkeep-qml; fi
   fresh
   check "$suite: apt updates without a warning" 'apt "$dir/repo" $suite ours update'
   check "$suite: apt downloads the package of this release" \
-    'apt "$dir/repo" $suite ours download linuxhello && [[ -f "$dir/apt/get/linuxhello_${version}_amd64.deb" ]]'
+    'apt "$dir/repo" $suite ours download eggkeep && [[ -f "$dir/apt/get/eggkeep_${version}_amd64.deb" ]]'
   check "$suite: a package only the other release has is not offered" '! apt "$dir/repo" $suite ours download $other && says "Unable to locate package $other"'
   check "$suite: the index is there under its checksum" \
     'f="$dir/repo/dists/$suite/main/binary-amd64"; cmp "$f/Packages.gz" "$f/by-hash/SHA256/$(sha256sum < "$f/Packages.gz" | cut -d" " -f1)"'
@@ -110,10 +110,10 @@ check "apt refuses a changed release file" '! apt "$dir/bad" noble ours update &
 copy
 find "$dir/bad/dists/noble/main" -type f -exec sh -c 'printf x >> "$1"' _ {} \;
 check "apt refuses a changed index" '! apt "$dir/bad" noble ours update && says "Hash Sum mismatch"'
-copy; size="$(stat -c %s "$dir/bad/pool/noble/linuxhello_${old}_amd64.deb")"
-printf X | dd of="$dir/bad/pool/noble/linuxhello_${old}_amd64.deb" bs=1 seek=$((size - 1)) conv=notrunc status=none
+copy; size="$(stat -c %s "$dir/bad/pool/noble/eggkeep_${old}_amd64.deb")"
+printf X | dd of="$dir/bad/pool/noble/eggkeep_${old}_amd64.deb" bs=1 seek=$((size - 1)) conv=notrunc status=none
 check "apt refuses a changed package of the same size" \
-  'apt "$dir/bad" noble ours update && ! apt "$dir/bad" noble ours download linuxhello && says "Hash Sum mismatch"'
+  'apt "$dir/bad" noble ours update && ! apt "$dir/bad" noble ours download eggkeep && says "Hash Sum mismatch"'
 
 check "a package for another Ubuntu release stops the build" 'refused "takes only ~ubuntu24.04" --key "$ours" noble="$dir/r"'
 mkdir "$dir/empty"
@@ -122,11 +122,11 @@ check "a directory that is not there stops the build" 'refused "no .deb file in"
 check "a suite that nobody knows stops the build" 'refused "unknown suite" --key "$ours" plucky="$dir/n"'
 check "a suite given twice stops the build" 'refused "given twice" --key "$ours" noble="$dir/n" noble="$dir/n"'
 check "no suite at all stops the build" 'refused "no suite" --key "$ours"'
-cp -r "$dir/n" "$dir/twice"; cp "$dir/n/linuxhello_${old}_amd64.deb" "$dir/twice/again.deb"
+cp -r "$dir/n" "$dir/twice"; cp "$dir/n/eggkeep_${old}_amd64.deb" "$dir/twice/again.deb"
 check "the same package twice stops the build" 'refused "is there twice" --key "$ours" noble="$dir/twice"'
-deb "$dir/arm" linuxhello "$old" arm64
+deb "$dir/arm" eggkeep "$old" arm64
 check "a package for another processor stops the build" 'refused "is for arm64" --key "$ours" noble="$dir/arm"'
-mkdir "$dir/broken"; echo "not a package" > "$dir/broken/linuxhello.deb"
+mkdir "$dir/broken"; echo "not a package" > "$dir/broken/eggkeep.deb"
 check "a file that is no package stops the build" 'refused "is not a package" --key "$ours" noble="$dir/broken"'
 check "a short key name stops the build" 'refused "full fingerprint" --key "${ours: -16}" noble="$dir/n"'
 check "no key stops the build" 'refused "full fingerprint" noble="$dir/n"'
@@ -139,10 +139,10 @@ check "an existing output directory is not touched" \
 
 # --- The package that brings the key and the address ---
 
-name=linuxhello-archive-keyring
+name=eggkeep-archive-keyring
 root="$dir/root"
 key_file="$root/usr/share/keyrings/$name.gpg"
-source_file="$root/etc/apt/sources.list.d/linuxhello.sources"
+source_file="$root/etc/apt/sources.list.d/eggkeep.sources"
 mkdir "$dir/k"
 # keyring <version> <suite> <arguments>: builds the package into $dir/k.
 keyring() { local version=$1 suite=$2; shift 2; "$keyring_cmd" --version "$version" --suite "$suite" --out "$dir/k" "$@"; }
@@ -175,7 +175,7 @@ for suite in noble resolute; do
   check "$suite: the package with the key is built" '(umask 077; keyring 1.0 $suite --key "$ours")'
   check "$suite: it installs" 'in_root --install "$dir/k/${name}_1.0-1~ubuntu${release}_all.deb"'
   check "$suite: apt accepts our repository with the installed key" \
-    'installed_apt "$dir/repo" update && cp "$key_file" "$dir/installed.gpg" && apt "$dir/repo" $suite installed download linuxhello'
+    'installed_apt "$dir/repo" update && cp "$key_file" "$dir/installed.gpg" && apt "$dir/repo" $suite installed download eggkeep'
   check "$suite: the address is ours, and the key counts for it only" \
     'grep -qx "URIs: https://eggkeep.github.io/eggkeep/apt/" "$source_file" && grep -qx "Suites: $suite" "$source_file" &&
      grep -qx "Signed-By: /usr/share/keyrings/$name.gpg" "$source_file" && [[ ! -e "$root/etc/apt/trusted.gpg.d" && ! -e "$root/etc/apt/trusted.gpg" ]]'

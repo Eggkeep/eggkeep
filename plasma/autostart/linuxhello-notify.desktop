@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Linux Hello notifications
-Comment=Tells you after you sign in when your Linux Hello PIN expires soon or something needs your attention, and when you unlock the screen if many wrong PINs were typed
-Exec=/usr/bin/linuxhello-ctl notify --stay
-NoDisplay=true
-X-KDE-autostart-phase=2

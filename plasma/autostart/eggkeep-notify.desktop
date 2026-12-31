@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Eggkeep notifications
+Comment=Tells you after you sign in when your Eggkeep PIN expires soon or something needs your attention, and when you unlock the screen if many wrong PINs were typed
+Exec=/usr/bin/eggkeep-ctl notify --stay
+NoDisplay=true
+X-KDE-autostart-phase=2

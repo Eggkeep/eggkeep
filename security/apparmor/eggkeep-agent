@@ -1,0 +1,203 @@
+# AppArmor profile of the Eggkeep Agent. Install as /etc/apparmor.d/eggkeep-agent and
+# load in enforce mode; the systemd unit refuses to start otherwise (AGENTS.md invariant 3).
+# It grants: the system bus, the sockets of the other Eggkeep services, its state directory and
+# the read-only admin policy. The TPM is not among them: only the TPM provider opens it. It grants no
+# network, no capability, no ptrace and no access to home directories.
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile eggkeep-agent /usr/libexec/eggkeep/eggkeep-agent flags=(attach_disconnected) {
+  include <abstractions/base>
+
+  # The binary itself.
+  /usr/libexec/eggkeep/eggkeep-agent mr,
+
+  # The system bus, over a unix socket only, and the name of ADR-0012.
+  network unix stream,
+  # The watchdog: one datagram to the service manager's notification socket (eggkeep-agent
+  # `eggkeep-dbus` notify.rs); nothing else uses a datagram socket.
+  network unix dgram,
+  # Unix sockets in the abstract namespace have no file and so no file rule, and any process can
+  # listen on any such name. The Agent never connects to one and never listens on one. (Its own
+  # bus socket gets an automatic abstract address from the kernel, because it passes credentials,
+  # so binding one is not denied.)
+  deny unix (connect, send) peer=(addr=@**),
+  deny unix (listen) addr=@**,
+  /run/systemd/notify w,
+  /run/dbus/system_bus_socket rw,
+  dbus bind bus=system name=io.github.Eggkeep.Agent1,
+  dbus (send, receive) bus=system path=/io/github/Eggkeep/Agent1
+       interface=io.github.Eggkeep.Agent1,
+  dbus (send, receive) bus=system path=/io/github/Eggkeep/Agent1
+       interface=org.freedesktop.DBus.{Introspectable,Peer},
+  dbus send bus=system path=/org/freedesktop/DBus interface=org.freedesktop.DBus
+       member={Hello,RequestName,ReleaseName,GetConnectionCredentials,AddMatch,RemoveMatch,GetNameOwner,StartServiceByName}
+       peer=(name=org.freedesktop.DBus),
+  # The bus tells the Agent when a connection leaves, so that the prompts it opened and its
+  # subscriptions are removed (NameOwnerChanged, from the bus itself and nothing else).
+  dbus receive bus=system path=/org/freedesktop/DBus interface=org.freedesktop.DBus
+       member=NameOwnerChanged
+       peer=(name=org.freedesktop.DBus),
+
+  # The fingerprint method (ADR-0023) and the finger calls of the settings page (ADR-0027): the
+  # Agent is a client of fprintd. It calls the manager and the readers, hears the result of a scan
+  # and the steps of an enrolment, and reads the account name of the user who signs in
+  # (a name that only a name service knows is not found, and that user has no fingerprint method).
+  dbus send bus=system path=/net/reactivated/Fprint/**
+       interface=net.reactivated.Fprint.{Manager,Device}
+       peer=(name=net.reactivated.Fprint),
+  # A signal carries only the sender's unique name (":1.314"), so a peer named by its well-known name
+  # never matches it; the rule names the peer's profile label instead. fprintd runs unconfined on
+  # Ubuntu 24.04 and 26.04 (checked in the test VM, `make vm-test-fingerprint`).
+  dbus receive bus=system path=/net/reactivated/Fprint/**
+       interface=net.reactivated.Fprint.Device member={VerifyStatus,EnrollStatus}
+       peer=(label=unconfined),
+  /etc/passwd r,
+
+  # Where the caller is (ADR-0023, amendment of 2026-11-23; review finding R-04, #347): before it
+  # starts a sensor for a `sudo` or `session` prompt, the Agent asks logind which session the
+  # caller's process is in, and reads that session's Remote, Seat and Active. It never locks or ends
+  # a session. For a program that the user's service manager started, such as a terminal from Plasma's
+  # menu, it asks which user the process belongs to (amendment of 2026-12-24, #750).
+  dbus send bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=GetSessionByPID
+       peer=(name=org.freedesktop.login1),
+  dbus send bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=GetUserByPID
+       peer=(name=org.freedesktop.login1),
+  dbus send bus=system path=/org/freedesktop/login1/session/*
+       interface=org.freedesktop.DBus.Properties member=GetAll
+       peer=(name=org.freedesktop.login1),
+
+  # The unlock state manager (ADR-0029, #502): the Agent ends each user's biometric unlock window
+  # when a session locks, when the user's last session ends and before the machine sleeps. It hears
+  # logind's signals for those, reads a session's user (its `User` property) and the list of who is
+  # logged in, and holds a delay inhibitor of sleep, so that logind waits for its closes at most its
+  # own limit. A signal carries only logind's unique name, so the rule names logind's label;
+  # systemd-logind runs unconfined on Ubuntu (an assumption until the test VM's run checks it).
+  dbus send bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=ListSessions
+       peer=(name=org.freedesktop.login1),
+  dbus send bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=Inhibit
+       peer=(name=org.freedesktop.login1),
+  dbus send bus=system path=/org/freedesktop/login1/session/*
+       interface=org.freedesktop.DBus.Properties member=Get
+       peer=(name=org.freedesktop.login1),
+  dbus receive bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=PrepareForSleep
+       peer=(label=unconfined),
+  dbus receive bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=SessionRemoved
+       peer=(label=unconfined),
+  dbus receive bus=system path=/org/freedesktop/login1/session/*
+       interface=org.freedesktop.login1.Session member=Lock
+       peer=(label=unconfined),
+  dbus receive bus=system path=/org/freedesktop/login1/session/*
+       interface=org.freedesktop.DBus.Properties member=PropertiesChanged
+       peer=(label=unconfined),
+  # The property changes of the manager, the users and the seats reach the Agent too, because its
+  # match rules take every signal under logind's path. It never acts on them: refuse them without a
+  # line in the log (#619, #665).
+  deny dbus receive bus=system path=/org/freedesktop/login1{,/user/*,/seat/*}
+       interface=org.freedesktop.DBus.Properties member=PropertiesChanged
+       peer=(label=unconfined),
+  # So do the manager's signals about users, seats and a shutdown. It acts on sessions only (#743).
+  deny dbus receive bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager
+       member={UserNew,UserRemoved,SeatNew,SeatRemoved,PrepareForShutdown,PrepareForShutdownWithMetadata}
+       peer=(label=unconfined),
+  # The virtual key (ADR-0025, decision 3; #533): the Agent keeps a user's virtual key only while
+  # that user's session is in front and unlocked. Besides the signals above it hears logind's
+  # SessionNew and Unlock (a session that comes in front, a session that unlocks), again by logind's
+  # label; systemd-logind runs unconfined on Ubuntu (an assumption until the test VM's run checks
+  # it). It asks the CTAP helper to create and to remove a key, and calls nothing else of it; the bus
+  # policy io.github.Eggkeep.Ctap1.conf lets only the Agent's account make these calls (#552).
+  dbus receive bus=system path=/org/freedesktop/login1
+       interface=org.freedesktop.login1.Manager member=SessionNew
+       peer=(label=unconfined),
+  dbus receive bus=system path=/org/freedesktop/login1/session/*
+       interface=org.freedesktop.login1.Session member=Unlock
+       peer=(label=unconfined),
+  dbus send bus=system path=/io/github/Eggkeep/Ctap1
+       interface=io.github.Eggkeep.Ctap1 member=CreateKey
+       peer=(name=io.github.Eggkeep.Ctap1),
+  dbus send bus=system path=/io/github/Eggkeep/Ctap1
+       interface=io.github.Eggkeep.Ctap1 member=RemoveKey
+       peer=(name=io.github.Eggkeep.Ctap1),
+  # The inhibitor is the write end of a FIFO that logind made; the Agent holds it and closes it.
+  /run/systemd/inhibit/*.ref w,
+
+  # The reset after a forgotten PIN (ADR-0027): the Agent asks polkit whether the caller may do it,
+  # and polkit's agent asks the person for the account password. One method, nothing else.
+  dbus send bus=system path=/org/freedesktop/PolicyKit1/Authority
+       interface=org.freedesktop.PolicyKit1.Authority member=CheckAuthorization
+       peer=(name=org.freedesktop.PolicyKit1),
+
+  # The face method (ADR-0023, amendment of 2026-12-01; #272): the Agent never starts Howdy. It
+  # connects to the face helper's socket, sends an account name and reads a one-byte answer; systemd
+  # runs the helper and Howdy in a unit and a profile of their own (eggkeep-face-helper). So the
+  # Agent has no interpreter, no camera and none of Howdy's files, and Howdy none of the Agent's.
+  # The second socket records and deletes face models for the settings page (amendment of
+  # 2026-12-02; #315), in a unit and profile of their own (eggkeep-face-enrol), the only ones
+  # that may write Howdy's models. The unix stream rule above covers connecting.
+  /run/eggkeep-face/face.sock rw,
+  /run/eggkeep-face/enrol.sock rw,
+
+  # The TPM device is not here: the Agent reaches the TPM only through the provider's socket
+  # (below) and never opens the device (R-09, #351).
+
+  # The prompt window (ADR-0034, point 2): the Agent asks systemd to start and stop its unit. A
+  # profile cannot name the unit; the polkit rule 51-eggkeep-prompt.rules allows this account
+  # eggkeep-prompt@<uid>.service of a person's uid and nothing else, and 52-eggkeep-kpxc-bridge.rules
+  # the bridge's socket of a person's uid. GetUnit only reads: a window
+  # that has ended without an answer refuses its request (#668). The Agent also asks which
+  # unit a caller's process is in, because its sandbox hides that process (amendment of 2026-12-22).
+  dbus send bus=system path=/org/freedesktop/systemd1
+       interface=org.freedesktop.systemd1.Manager member={StartUnit,StopUnit,GetUnit,GetUnitByPID,GetUnitByPIDFD}
+       peer=(name=org.freedesktop.systemd1),
+
+  # State: root-key blobs and prompt data.
+  /var/lib/eggkeep/ rw,
+  /var/lib/eggkeep/** rwk,
+
+  # The PIN socket (ADR-0021): the runtime directory the unit creates, and a stream socket file in
+  # it. Writing covers making the socket file; the unix stream rule above covers
+  # listening, accepting and reading the peer's credentials (SO_PEERCRED).
+  /run/eggkeep/ rw,
+  /run/eggkeep/pin.sock rw,
+
+  # The login screen's line (ADR-0016, amendment of 2026-12-28): one fixed setting, readable by everyone.
+  /run/eggkeep/login.conf w,
+
+  # The TPM provider's socket (ADR-0021): the Agent reaches the TPM through it and opens no TPM
+  # library. The unix stream rule above covers connecting.
+  /run/eggkeep-tpm/tpm.sock rw,
+
+  # The sockets of the KeePassXC bridge, one per person (ADR-0035; #700): the Agent sends the bridge the
+  # password of the person's passkey file and one request. It never opens that file itself. systemd
+  # makes the sockets; the polkit rule 52-eggkeep-kpxc-bridge.rules lets the Agent start them.
+  /run/eggkeep-kpxc/*.sock rw,
+
+  # The admin policy layer, read-only.
+  /etc/eggkeep/policy.d/ r,
+  /etc/eggkeep/policy.d/** r,
+
+  # Its own confinement, which the Agent checks when it starts (P-24).
+  @{PROC}/@{pid}/attr/{,apparmor/}current r,
+
+  # No tracing of or by the Agent, and no reading of other processes' memory.
+  deny ptrace,
+  deny @{PROC}/*/mem rw,
+  deny @{PROC}/kcore r,
+
+  # No network but the unix socket above, and no capability.
+  deny network inet,
+  deny network inet6,
+  deny capability,
+
+  # No home directories.
+  deny /home/** rwklx,
+  deny /root/** rwklx,
+}

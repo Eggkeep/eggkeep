@@ -1,0 +1,37 @@
+#!/bin/sh
+# Writes eight colours of the person's Plasma desktop where the passkey window can read them (ADR-0034,
+# amendment of 2026-12-28). That window is confined and may not read the home directory. Run in the person's
+# session by eggkeep-colours.service, at the start and whenever Plasma changes its settings. The window
+# trusts nothing here: it checks the file itself and keeps its own colours when anything is wrong.
+#
+#   eggkeep-colours        reads ~/.config/kdeglobals, writes $XDG_RUNTIME_DIR/eggkeep-colours
+set -eu
+
+from="${XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals"
+to="$XDG_RUNTIME_DIR/eggkeep-colours"
+umask 077
+new=$(mktemp "$to.XXXXXX")
+trap 'rm -f "$new"' EXIT
+
+# Plasma writes a colour as "239,240,241". Without all eight there is no file.
+if [ -r "$from" ] && awk -F= '
+  BEGIN {
+    want["[Colors:Window]BackgroundNormal"] = "window";       want["[Colors:Window]ForegroundNormal"] = "windowText"
+    want["[Colors:View]BackgroundNormal"] = "base";           want["[Colors:View]ForegroundNormal"] = "text"
+    want["[Colors:Button]BackgroundNormal"] = "button";       want["[Colors:Button]ForegroundNormal"] = "buttonText"
+    want["[Colors:Selection]BackgroundNormal"] = "highlight"; want["[Colors:Selection]ForegroundNormal"] = "highlightedText"
+  }
+  /^\[/ { group = $0; next }
+  (group $1) in want && $2 ~ /^[0-9]+,[0-9]+,[0-9]+$/ {
+    split($2, part, ",")
+    if (part[1] > 255 || part[2] > 255 || part[3] > 255) next
+    name = want[group $1]
+    if (!(name in found)) count++
+    found[name] = sprintf("#%02x%02x%02x", part[1], part[2], part[3])
+  }
+  END { if (count != 8) exit 1; for (name in found) print name "=" found[name] }
+' "$from" > "$new"; then
+  mv "$new" "$to"
+else
+  rm -f "$to"
+fi

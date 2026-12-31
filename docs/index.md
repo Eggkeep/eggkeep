@@ -1,6 +1,6 @@
 ---
 type: index
-subject: Linux Hello documentation map
+subject: Eggkeep documentation map
 artifact: index
 status: active
 owner: "@atterdag"
@@ -10,15 +10,15 @@ sources: []
 date: 2026-11-01
 ---
 
-# Linux Hello documentation
+# Eggkeep documentation
 
 This folder is an Obsidian vault and renders on GitHub. Links are standard relative Markdown links, never `[[wikilinks]]`, so both work.
 
 | Area | Start here |
 | :-- | :-- |
-| Architecture | [Arc42 sections](https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/README.md), [Policy semantics](architecture/policy-semantics.md), [C4 workspace](https://github.com/LinuxHello/linux-hello-architecture/blob/main/workspace.dsl) |
-| Decisions | [ADR index](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/README.md), in the architecture repository; also at `architecture/adr/` in the submodule |
-| Spikes (Milestone 0) | [Spikes](https://github.com/LinuxHello/linux-hello-architecture/blob/main/spikes/README.md) |
+| Architecture | [Arc42 sections](https://github.com/Eggkeep/eggkeep-architecture/blob/main/arc42/README.md), [Policy semantics](architecture/policy-semantics.md), [C4 workspace](https://github.com/Eggkeep/eggkeep-architecture/blob/main/workspace.dsl) |
+| Decisions | [ADR index](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/README.md), in the architecture repository; also at `architecture/adr/` in the submodule |
+| Spikes (Milestone 0) | [Spikes](https://github.com/Eggkeep/eggkeep-architecture/blob/main/spikes/README.md) |
 | Guides | [Trying the first prototype](prototype.md), [Building and installing the packages](packages.md), [Your passkey file](passkey-file.md): the file that holds the passkeys you can copy to another computer, and [Rules for everybody on a computer](policy-files.md): policy files, for administrators |
 | Security | [Threat model and properties](security/) |
 | Governance | [GOVERNANCE.md](../GOVERNANCE.md), [SECURITY.md](../SECURITY.md), [CONTRIBUTING.md](../CONTRIBUTING.md) |

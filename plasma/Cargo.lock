@@ -348,6 +348,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "eggkeep-dbus"
+version = "0.0.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "eggkeep-greeter"
+version = "0.0.0"
+dependencies = [
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "eggkeep-window",
+]
+
+[[package]]
+name = "eggkeep-plasma"
+version = "0.0.0"
+dependencies = [
+ "async-io",
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "eggkeep-dbus",
+ "futures-lite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "eggkeep-prompt"
+version = "0.0.0"
+dependencies = [
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "eggkeep-dbus",
+ "eggkeep-window",
+ "rustix",
+]
+
+[[package]]
+name = "eggkeep-setup"
+version = "0.0.0"
+dependencies = [
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "eggkeep-window",
+ "rustix",
+]
+
+[[package]]
+name = "eggkeep-window"
+version = "0.0.0"
+dependencies = [
+ "cxx-qt-lib",
+]
+
+[[package]]
 name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -534,69 +597,6 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
-
-[[package]]
-name = "linuxhello-dbus"
-version = "0.0.0"
-dependencies = [
- "sha2",
-]
-
-[[package]]
-name = "linuxhello-greeter"
-version = "0.0.0"
-dependencies = [
- "cxx-qt-build",
- "cxx-qt-lib",
- "linuxhello-window",
-]
-
-[[package]]
-name = "linuxhello-plasma"
-version = "0.0.0"
-dependencies = [
- "async-io",
- "cxx",
- "cxx-qt",
- "cxx-qt-build",
- "cxx-qt-lib",
- "futures-lite",
- "linuxhello-dbus",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "zbus",
- "zeroize",
-]
-
-[[package]]
-name = "linuxhello-prompt"
-version = "0.0.0"
-dependencies = [
- "cxx-qt-build",
- "cxx-qt-lib",
- "linuxhello-dbus",
- "linuxhello-window",
- "rustix",
-]
-
-[[package]]
-name = "linuxhello-setup"
-version = "0.0.0"
-dependencies = [
- "cxx-qt-build",
- "cxx-qt-lib",
- "linuxhello-window",
- "rustix",
-]
-
-[[package]]
-name = "linuxhello-window"
-version = "0.0.0"
-dependencies = [
- "cxx-qt-lib",
-]
 
 [[package]]
 name = "memchr"

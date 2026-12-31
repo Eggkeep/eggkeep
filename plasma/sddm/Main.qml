@@ -1,4 +1,4 @@
-// Linux Hello's layer over the theme of SDDM, KDE's login screen (ADR-0016, amendment of 2026-12-28; #836).
+// Eggkeep's layer over the theme of SDDM, KDE's login screen (ADR-0016, amendment of 2026-12-28; #836).
 //
 // SDDM starts this theme, which loads the theme the person chose and lays one line on top of it after a
 // restart: a finger and the face count only once the PIN was typed, and the login screen is where people
@@ -16,7 +16,7 @@ Item {
 
     readonly property string themes: "file:///usr/share/sddm/themes/"
     readonly property string builtIn: "qrc:/theme"
-    readonly property string own: "linuxhello"
+    readonly property string own: "eggkeep"
     // The theme below; set once, before it is loaded.
     property string below: "breeze"
     // The directory of the theme that is loaded.
@@ -64,12 +64,12 @@ Item {
 
     // Where KDE's system settings write the theme that the person chose.
     Settings { id: chosen; location: "file:///etc/sddm.conf.d/kde_settings.conf" }
-    // What linuxhello-pam found when it switched the layer on.
+    // What eggkeep-pam found when it switched the layer on.
     Settings { id: found; location: root.themes + root.own + "/theme.conf.user" }
     Settings { id: shipped; location: root.directory + "/theme.conf" }
     Settings { id: changed; location: root.directory + "/theme.conf.user" }
     // What the Agent says.
-    Settings { id: agent; location: "file:///run/linuxhello/login.conf" }
+    Settings { id: agent; location: "file:///run/eggkeep/login.conf" }
 
     Loader {
         id: inner
@@ -77,7 +77,7 @@ Item {
         focus: true
         onStatusChanged: {
             if (status === Loader.Error && root.directory !== root.builtIn) {
-                console.warn("Linux Hello: the theme", root.below, "cannot be loaded; using SDDM's own");
+                console.warn("Eggkeep: the theme", root.below, "cannot be loaded; using SDDM's own");
                 root.directory = root.builtIn;
                 source = root.directory + "/Main.qml";
             }

@@ -82,7 +82,7 @@ cat >"$out/index.html" <<EOF
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Linux Hello: code documentation</title>
+<title>Eggkeep: code documentation</title>
 <style>
 body { font-family: sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
 table { border-collapse: collapse; width: 100%; }
@@ -91,8 +91,8 @@ code { font-size: .95em; }
 </style>
 </head>
 <body>
-<h1>Linux Hello: code documentation</h1>
-<p>The code level (C4 level 4) of <a href="https://github.com/Eggkeep/eggkeep">linux-hello</a> at commit
+<h1>Eggkeep: code documentation</h1>
+<p>The code level (C4 level 4) of <a href="https://github.com/Eggkeep/eggkeep">eggkeep</a> at commit
 <a href="https://github.com/Eggkeep/eggkeep/commit/$commit"><code>${commit:0:7}</code></a>.
 Everything here is generated from that commit: rustdoc with private items, and for every crate target a dependency graph
 (modules, types and traits; solid edges "owns", dashed "uses") and a structure tree, made with cargo-modules $cargo_modules_version

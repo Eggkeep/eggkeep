@@ -1,0 +1,80 @@
+# AppArmor profile of the Eggkeep face helper (ADR-0023, amendment of 2026-12-01; #272, review
+# finding R-08). Install as /etc/apparmor.d/eggkeep-face-helper and load in enforce mode; the
+# unit eggkeep-face@.service refuses to start otherwise, and the helper checks it again
+# (AGENTS.md invariant 3).
+#
+# The helper reads an account name from the connection systemd gives it, runs Howdy's compare
+# script with Python for that account, and writes back one byte. Howdy inherits this profile (ix):
+# the helper's unit is started by systemd itself, so there is no NoNewPrivileges boundary between
+# the two to cross. The profile grants the camera, Howdy's own files and Python. It grants no
+# network, no capability, no ptrace, no bus, nothing of the Agent's (its state, its sockets, the
+# TPM provider's socket) and no home directory.
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile eggkeep-face-helper /usr/libexec/eggkeep/eggkeep-face-helper flags=(attach_disconnected) {
+  include <abstractions/base>
+
+  # The binary itself, and its own confinement, which it checks when it starts.
+  /usr/libexec/eggkeep/eggkeep-face-helper mr,
+  @{PROC}/@{pid}/attr/{,apparmor/}current r,
+
+  # The connection from the Agent, passed by systemd as standard input and output. No socket is
+  # made or connected to: only reading and writing the one passed in.
+  network unix stream,
+  deny unix (connect, send) peer=(addr=@**),
+  deny unix (listen) addr=@**,
+
+  # Howdy: its compare script run by Python (-E -s), which inherits this profile.
+  /usr/bin/python3{,.[0-9]*} ix,
+  include <abstractions/python>
+  /{usr/,}lib/security/howdy/ r,
+  /{usr/,}lib/security/howdy/** mr,
+  # The face check writes no face model: recording and deleting are eggkeep-face-enrol's.
+  deny /{usr/,}lib/security/howdy/models/** wl,
+  # Howdy 3 keeps them in /etc/howdy/models.
+  deny /etc/howdy/models/** wl,
+  /etc/howdy/ r,
+  /etc/howdy/** r,
+  /etc/nsswitch.conf r,
+  /etc/passwd r,
+
+  # The camera, and what Howdy reads to find it.
+  /dev/video[0-9]* rw,
+  /sys/class/video4linux/ r,
+  /sys/class/video4linux/** r,
+  /sys/devices/** r,
+
+  # Nothing of the Agent's, and no bus.
+  deny /var/lib/eggkeep/** rwklx,
+  deny /run/eggkeep/** rwklx,
+  deny /run/eggkeep-tpm/** rwklx,
+  deny /run/dbus/** rwklx,
+  deny dbus,
+
+  # Ending Howdy when the Agent leaves, so that the camera goes dark at once (#806). Where the kernel
+  # stacks this profile onto the service (Ubuntu 26.04), Howdy's label is the profile's name followed
+  # by "//&unconfined", which the rule for a program's own label in abstractions/base does not match.
+  signal (send) set=(kill) peer=@{profile_name}{,//&unconfined},
+
+  # No tracing of or by the helper, and no reading of other processes' memory.
+  deny ptrace,
+  deny @{PROC}/*/mem rw,
+  deny @{PROC}/kcore r,
+  # Howdy's Python libraries read the process's control group (to size a thread pool); Howdy works
+  # without it, and it would name the unit. Denied without a log line, so that a denial in the log
+  # is one that matters (#273).
+  deny @{PROC}/@{pid}/cgroup r,
+
+  # No network and no capability.
+  deny network inet,
+  deny network inet6,
+  deny capability,
+
+  # No home directories, and nothing secret of the system's.
+  deny /home/** rwklx,
+  deny /root/** rwklx,
+  deny /etc/shadow* rwklx,
+  deny /etc/gshadow* rwklx,
+}

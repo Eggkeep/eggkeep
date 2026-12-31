@@ -1,7 +1,7 @@
 // The passkey section (#762; ADR-0027, amendment of 2026-12-26): the websites that have a passkey in the
 // TPM, and after the PIN each passkey with its account and a button to delete it. The Agent keeps the list
 // open for this page alone, for five minutes at most and until the screen locks; the names leave the page
-// when it closes. The PIN is typed in Linux Hello's own window, never here (#879).
+// when it closes. The PIN is typed in Eggkeep's own window, never here (#879).
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts

@@ -1,13 +1,13 @@
 [SddmGreeterTheme]
-Name=Linux Hello
-Description=The theme in use, with one line of Linux Hello on top after a restart
-Author=The Linux Hello maintainers
+Name=Eggkeep
+Description=The theme in use, with one line of Eggkeep on top after a restart
+Author=The Eggkeep maintainers
 License=LGPL-3.0-or-later
 Type=sddm-theme
 Version=1.0
-Website=https://linuxhello.github.io/
+Website=https://eggkeep.github.io/
 MainScript=Main.qml
 ConfigFile=theme.conf
-Theme-Id=linuxhello
+Theme-Id=eggkeep
 Theme-API=2.0
 QtVersion=6

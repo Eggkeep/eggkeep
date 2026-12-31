@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# eggkeep-pam: adds Eggkeep to, or removes it from, the PAM files of sudo, the Plasma lock
+# screen, the console login and the login screen SDDM. Installed as /usr/sbin/eggkeep-pam by the package
+# libpam-eggkeep, which never changes a PAM file by itself: the administrator chooses.
+#
+#   eggkeep-pam enable sudo|unlock|login|sddm ...   add Eggkeep (once per file)
+#   eggkeep-pam disable sudo|unlock|login|sddm ...  remove it
+#   eggkeep-pam disable --all                       remove it from every file that has it
+#   eggkeep-pam complete                            bring what an earlier version turned on up to date
+#   eggkeep-pam status                              show which files have it
+#
+# The contexts are the ones the Agent knows (ADR-0023): sudo is /etc/pam.d/sudo,
+# where there is one /etc/pam.d/sudo-i, which "sudo -i" uses, and on Ubuntu 26.04 and later
+# /etc/pam.d/polkit-1, KDE's window "Authentication Required" (ADR-0027); unlock is the
+# Plasma lock screen's /etc/pam.d/kde and, on Plasma 6, /etc/pam.d/kde-fingerprint, where a finger or
+# the face opens the screen without Enter; login is the text console's /etc/pam.d/login, which greetd's
+# PAM file includes on Ubuntu; sddm is SDDM's /etc/pam.d/sddm, which uses the Agent's context login.
+#
+# The line goes directly before "@include common-auth" (pam-insert.awk), so /etc/nologin and the
+# delay after a failure still apply. Its controls let the account password work when Eggkeep
+# fails or its module cannot be loaded (#359). The first change of a file keeps the original as
+# <file>.eggkeep-orig; disable removes that copy when the file equals it again. What the lock
+# screen needs besides the line is in lock-screen-pam.sh, which the prototype installer uses too.
+#
+# At SDDM on Qt 6 it also puts a layer over the login screen's theme, which says after a restart that the
+# PIN is needed first (ADR-0016, amendment of 2026-12-28; #836). A file of its own switches that on:
+# /etc/sddm.conf.d/zz-eggkeep.conf. Without the file SDDM looks as before.
+set -euo pipefail
+
+SHARE=${EGGKEEP_SHARE:-/usr/share/eggkeep/pam}
+PAMDIR=${EK_PAM_ETC:-/etc/pam.d}
+MARK="# eggkeep"
+# The unit in which polkit starts its helper from Ubuntu 26.04 on. An older polkit starts it in another way, which
+# nobody has tried with Eggkeep, so there the administrator's window keeps asking for the password (#799).
+POLKIT_HELPER_UNIT=${EK_POLKIT_HELPER_UNIT:-/usr/lib/systemd/system/polkit-agent-helper@.service}
+EK_SUDO=
+# shellcheck source=scripts/prototype/lock-screen-pam.sh
+source "$SHARE/lock-screen-pam.sh"
+
+# The line of Eggkeep for the Agent's context $1.
+hello_line() { echo "auth [success=done authinfo_unavail=ignore module_unknown=ignore default=die] pam_eggkeep.so context=$1 $MARK"; }
+
+# SDDM answers every question of a PAM module with the text the person typed before, so it cannot ask
+# for a PIN and then for a password. The text is tried as the account password first (ADR-0023,
+# amendment of 2026-12-26, third part). A right password skips the next two lines and goes through the
+# file as if Eggkeep were not there, so KDE Wallet gets it too. pam_localuser keeps accounts of
+# another directory (LDAP, systemd-homed), whose password pam_unix cannot check, away from Eggkeep,
+# which would refuse it as a wrong PIN. awk turns \n into a new line.
+sddm_lines() {
+  echo "auth [success=2 default=ignore] pam_unix.so nullok $MARK\\nauth [success=ignore default=1] pam_localuser.so $MARK\\n$(hello_line login)"
+}
+
+# The layer over SDDM's theme, its switch, and SDDM's login screen for Qt 6, the only one that it is for.
+SDDM_THEMES=${EK_SDDM_THEMES:-/usr/share/sddm/themes}
+SDDM_ETC=${EK_SDDM_ETC:-/etc/sddm.conf.d}
+SDDM_VENDOR=${EK_SDDM_VENDOR:-/usr/lib/sddm/sddm.conf.d}
+SDDM_GREETER=${EK_SDDM_GREETER:-/usr/bin/sddm-greeter-qt6}
+SDDM_SWITCH=$SDDM_ETC/zz-eggkeep.conf
+
+# The theme that SDDM uses without the layer: the last one named in SDDM's files, in the order SDDM reads them.
+sddm_theme() {
+  local file
+  for file in "$SDDM_VENDOR"/*.conf "$SDDM_ETC"/*.conf "${SDDM_ETC%.d}"; do
+    [[ -f $file && $file != "$SDDM_SWITCH" ]] || continue
+    awk '/^[ \t]*\[/ { theme = ($0 ~ /^[ \t]*\[Theme\]/) }
+      theme && /^[ \t]*Current[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t]+$/, ""); print }' "$file"
+  done | tail -n 1
+}
+
+# Puts the layer over the theme in use. /etc/sddm.conf is read after every other file: a theme named there
+# wins over the switch, and then nothing is said at the login screen.
+sddm_layer_on() {
+  local below
+  [[ -x $SDDM_GREETER && -f $SDDM_THEMES/eggkeep/Main.qml ]] || return 0
+  if [[ -f $SDDM_SWITCH ]] && ! grep -qF "$MARK" "$SDDM_SWITCH"; then
+    echo "eggkeep-pam: $SDDM_SWITCH was written by somebody else; the login screen stays as it is" >&2
+    return 0
+  fi
+  below=$(sddm_theme)
+  if [[ -n $below && $below != eggkeep ]]; then
+    printf '%s\n[General]\nbelow=%s\n' "$MARK" "$below" > "$SDDM_THEMES/eggkeep/theme.conf.user"
+  fi
+  mkdir -p "$SDDM_ETC"
+  printf '%s\n[Theme]\nCurrent=eggkeep\n' "$MARK" > "$SDDM_SWITCH"
+  chmod 644 "$SDDM_SWITCH"
+}
+
+# Takes the layer away again.
+sddm_layer_off() {
+  if [[ -f $SDDM_SWITCH ]] && grep -qF "$MARK" "$SDDM_SWITCH"; then rm -f "$SDDM_SWITCH"; fi
+  rm -f "$SDDM_THEMES/eggkeep/theme.conf.user"
+}
+
+die() { echo "eggkeep-pam: $*" >&2; exit 1; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+
+file_of() {
+  case "$1" in
+    sudo) echo "$PAMDIR/sudo" ;;
+    unlock) echo "$PAMDIR/kde" ;;
+    login) echo "$PAMDIR/login" ;;
+    sddm) echo "$PAMDIR/sddm" ;;
+    *) die "unknown context '$1' (sudo, unlock, login or sddm)" ;;
+  esac
+}
+
+# Puts $2 in place of the file $1 in one step, with the mode a PAM file has.
+replace() { chmod 644 "$2"; mv "$2" "$1"; }
+
+# Whether KDE's window "Authentication Required" can use Eggkeep: polkit is there and starts its helper in the
+# way that was tried.
+has_admin_window() {
+  [[ -f $POLKIT_HELPER_UNIT ]] && [[ -f $PAMDIR/polkit-1 || -f $EK_PAM_VENDOR/polkit-1 ]]
+}
+
+# The files of context $1 besides its main one: people take "sudo -i" for the same as "sudo", and the rules of the
+# administrator's window are those of sudo (ADR-0027, amendment of 2026-12-29, second part).
+more_files() {
+  [[ $1 == sudo ]] || return 0
+  if [[ -f $PAMDIR/sudo-i ]]; then echo "$PAMDIR/sudo-i"; fi
+  if has_admin_window; then echo "$PAMDIR/polkit-1"; fi
+}
+
+# Makes sure that /etc/pam.d/polkit-1 exists: Ubuntu ships the file in /usr/lib/pam.d only, and one in /etc/pam.d
+# takes its place. The mark <file>.eggkeep-copied tells disable_file to remove the copy again.
+prepare_admin_window() {
+  local file=$PAMDIR/polkit-1
+  [[ -f $file ]] && return 0
+  : > "$file.eggkeep-copied"
+  cp -p "$EK_PAM_VENDOR/polkit-1" "$file"
+}
+
+# Whether file $1 has the line of this command.
+has_line() { [[ -f $1 ]] && grep -qF "$MARK" "$1"; }
+
+# Whether the lock screen has Eggkeep in "kde" alone although it has a service for the reader: it was
+# turned on by a version that did not use that service, or before an upgrade to Plasma 6 (#789).
+unlock_needs_enter() {
+  lock_screen_has_sensor_service && has_line "$PAMDIR/kde" && ! grep -qF "context=$(lock_screen_context) $MARK" "$PAMDIR/kde"
+}
+
+# The files that belong to sudo and do not have Eggkeep although sudo has it: it was turned on by a version that
+# did not know them, or before an upgrade of Ubuntu.
+left_out_of_sudo() {
+  local file
+  has_line "$PAMDIR/sudo" || return 0
+  for file in $(more_files sudo); do has_line "$file" || echo "$file"; done
+}
+
+# What the files on standard input are called for a person.
+names_of_files() {
+  local file sep=
+  while read -r file; do
+    case "$file" in
+      */sudo-i) printf '%s"sudo -i"' "$sep" ;;
+      */polkit-1) printf "%sKDE's administrator window" "$sep" ;;
+    esac
+    sep=" and "
+  done
+}
+
+# What context $1 is called for a person.
+name_of() {
+  case "$1" in
+    sudo) if has_admin_window; then echo "sudo and KDE's administrator window"; else echo "sudo"; fi ;;
+    unlock) echo "the lock screen" ;;
+    login) echo "the text console" ;;
+    sddm) echo "the login screen" ;;
+  esac
+}
+
+enable_context() {
+  local file
+  for file in "$(file_of "$1")" $(more_files "$1"); do enable_file "$1" "$file"; done
+  echo "Eggkeep is on for $(name_of "$1")."
+}
+
+# Adds the line of context $1 to its file $2.
+enable_file() {
+  local file=$2 tmp line status=0
+  if [[ $1 == unlock ]]; then
+    lock_screen_prepare_kde || die "no PAM service kde: is Plasma's lock screen installed?"
+  fi
+  if [[ $file == "$PAMDIR/polkit-1" ]]; then prepare_admin_window; fi
+  [[ -f $file ]] || die "$file not found: is the program that uses it installed?"
+  case "$1" in
+    sddm) line=$(sddm_lines) ;;
+    unlock) line=$(hello_line "$(lock_screen_context)") ;;
+    *) if [[ $file == "$PAMDIR/polkit-1" ]]; then line=$(hello_line admin-window); else line=$(hello_line "$1"); fi ;;
+  esac
+  tmp=$(mktemp "$file.XXXXXX")
+  awk -v mark="$MARK" -f "$SHARE/pam-insert.awk" -v line="$line" "$file" > "$tmp" || status=$?
+  if [[ $status -ne 0 ]]; then
+    rm -f "$tmp"
+    [[ $status -ne 4 ]] || die "$file already loads pam_eggkeep.so from a line this command did not write; take that line out first"
+    die "$file has no auth line to put Eggkeep before"
+  fi
+  [[ -f $file.eggkeep-orig ]] || cp -p "$file" "$file.eggkeep-orig"
+  replace "$file" "$tmp"
+  if [[ $1 == unlock ]]; then
+    lock_screen_install_kde_services "$SHARE/kde-unavailable" "$SHARE/kde-sensors"
+    lock_screen_show_prompt
+  fi
+  if [[ $1 == sddm ]]; then sddm_layer_on; fi
+}
+
+disable_file() {
+  local file=$1 tmp
+  if [[ -f $file ]] && grep -qF "$MARK" "$file"; then
+    tmp=$(mktemp "$file.XXXXXX")
+    grep -vF "$MARK" "$file" > "$tmp" || true
+    replace "$file" "$tmp"
+  fi
+  if [[ -f $file.eggkeep-orig ]] && cmp -s "$file" "$file.eggkeep-orig"; then rm -f "$file.eggkeep-orig"; fi
+  if [[ $file == "$PAMDIR/kde" ]]; then lock_screen_uninstall; fi
+  if [[ $file == "$PAMDIR/sddm" ]]; then sddm_layer_off; fi
+  # A copy that the administrator changed meanwhile stays.
+  if [[ $file == "$PAMDIR/polkit-1" && -f $file.eggkeep-copied ]]; then
+    if [[ ! -f $file ]] || cmp -s "$file" "$EK_PAM_VENDOR/polkit-1"; then rm -f "$file" "$file.eggkeep-copied"; fi
+  fi
+}
+
+[[ $# -ge 1 ]] || { usage; exit 2; }
+command=$1; shift
+case "$command" in
+  enable|disable|complete)
+    [[ $EUID -eq 0 || -n ${EK_PAM_ETC_TEST:-} ]] || die "run as root (sudo eggkeep-pam $command ...)"
+    [[ $command == complete || $# -ge 1 ]] || die "name at least one context: sudo, unlock, login or sddm"
+    ;;
+esac
+case "$command" in
+  enable)
+    for context in "$@"; do file_of "$context" >/dev/null; done
+    for context in "$@"; do enable_context "$context"; done
+    ;;
+  disable)
+    if [[ $1 == --all ]]; then
+      for file in sudo sudo-i polkit-1 kde login greetd sddm; do disable_file "$PAMDIR/$file"; done
+      echo "Eggkeep is off everywhere. Your account password works as before."
+    else
+      for context in "$@"; do
+        name=$(name_of "$context")
+        for file in "$(file_of "$context")" $(more_files "$context"); do disable_file "$file"; done
+        echo "Eggkeep is off for $name. Your account password works as before."
+      done
+    fi
+    ;;
+  complete)
+    for file in $(left_out_of_sudo); do enable_file sudo "$file"; done
+    if unlock_needs_enter; then enable_file unlock "$PAMDIR/kde"; fi
+    if has_line "$PAMDIR/sddm" && [[ ! -f $SDDM_SWITCH ]]; then sddm_layer_on; fi
+    ;;
+  status)
+    for context in sudo unlock login sddm; do
+      file=$(file_of "$context")
+      left_out=
+      if [[ $context == sudo ]]; then left_out=$(left_out_of_sudo | names_of_files); fi
+      if [[ -n $left_out ]]; then
+        # The second word stays "enabled": the package eggkeep-desktop reads it.
+        state="enabled (not for $left_out; to add it: sudo eggkeep-pam enable sudo)"
+      elif has_line "$file"; then state=enabled
+      elif [[ -f $file ]]; then state=disabled
+      else state="no $file"; fi
+      printf '%-7s %s\n' "$context" "$state"
+    done
+    ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac

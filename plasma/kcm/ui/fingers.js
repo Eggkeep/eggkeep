@@ -1,6 +1,6 @@
 // The finger section's logic (#323, ADR-0027 point 2): the fingers in words, which ones can still
 // be added, the words for each step of a recording, and how an action ended. A finger is recorded
-// only after the person typed their PIN in Linux Hello's own window, never on the
+// only after the person typed their PIN in Eggkeep's own window, never on the
 // bus; the page starts no program (not fprintd-enroll).
 .pragma library
 
@@ -30,7 +30,7 @@ function unavailable(fingersJson) {
 // Why no finger can be recorded on this computer, and what to do about it. The Agent does not tell
 // a missing reader from a missing fprintd, so the words name both.
 function unavailableText() {
-    return "Linux Hello cannot use your fingers on this computer. It needs a fingerprint reader and fprintd, the service that reads it. If this computer has a reader, check that fprintd is installed and supports the reader; then open this page again.";
+    return "Eggkeep cannot use your fingers on this computer. It needs a fingerprint reader and fprintd, the service that reads it. If this computer has a reader, check that fprintd is installed and supports the reader; then open this page again.";
 }
 
 // What a person with a recorded finger must know before it is refused after a start (ADR-0029).
@@ -92,9 +92,9 @@ function resultText(fingerResult) {
     case "failure: duplicate": return "That finger is already recorded, for you or for someone else.";
     case "failure: storage-full": return "The sensor has no room for another finger.";
     case "failure: device-gone": return "The fingerprint sensor went away. Nothing was recorded.";
-    case "Unavailable": case "NoAnswer": return "Linux Hello could not reach the fingerprint sensor. Nothing was changed.";
+    case "Unavailable": case "NoAnswer": return "Eggkeep could not reach the fingerprint sensor. Nothing was changed.";
     case "failure: ": case "failure": return "The fingerprint reader could not do that. Try again; if it stays so, restart the computer.";
-    case "Refused": case "InvalidArgument": return "Linux Hello refused that. Set a PIN first; nothing was changed.";
+    case "Refused": case "InvalidArgument": return "Eggkeep refused that. Set a PIN first; nothing was changed.";
     default: return "That did not work (" + fingerResult + ").";
     }
 }
@@ -104,8 +104,8 @@ function resultText(fingerResult) {
 function testText(fingerResult, fresh) {
     switch (fingerResult) {
     case "testing": return fresh ? "Now try it out: touch the sensor once more with this finger." : "Touch the sensor with the finger you want to test.";
-    case "recognised": return "It works. Linux Hello recognised your finger.";
-    case "failure: not-recognised": return "Linux Hello did not recognise that touch. Test it again. If it stays so, delete the finger and record it once more.";
+    case "recognised": return "It works. Eggkeep recognised your finger.";
+    case "failure: not-recognised": return "Eggkeep did not recognise that touch. Test it again. If it stays so, delete the finger and record it once more.";
     case "failure: timeout": case "cancelled: ": return fresh ? "The finger is recorded, but not tested." : "Stopped. Nothing was changed.";
     default: return "The fingerprint sensor could not test your finger now. It is still recorded.";
     }

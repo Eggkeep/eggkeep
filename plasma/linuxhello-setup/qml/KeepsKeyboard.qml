@@ -1,1 +1,0 @@
-../../linuxhello-prompt/qml/KeepsKeyboard.qml

@@ -1,5 +1,5 @@
 // The PIN section's logic: the rules in words, the checks made before the Agent is asked, and the
-// words for how a change ended (#455). The checks are the same as linuxhello-ctl's, so a PIN refused
+// words for how a change ended (#455). The checks are the same as eggkeep-ctl's, so a PIN refused
 // here would be refused by the Agent too. No PIN is ever written to a log.
 .pragma library
 
@@ -73,8 +73,8 @@ function resultText(pinResult, first) {
     if (pinResult.indexOf("failure: not-recognised") === 0) return "The current PIN is not right. Nothing was changed.";
     if (pinResult.indexOf("failure: software-tpm") === 0) return "No PIN was set. The security chip (TPM) of this computer is only software, as in a virtual machine, and the rules here ask for a real one. An administrator can allow it.";
     if (pinResult.indexOf("locked") === 0 || pinResult.indexOf("failure: locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
-    if (pinResult === "Unavailable" || pinResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
-    if (pinResult === "Refused" || pinResult === "InvalidArgument") return "Linux Hello refused the PIN. Nothing was changed.";
+    if (pinResult === "Unavailable" || pinResult === "NoAnswer") return "Eggkeep did not answer. Nothing was changed.";
+    if (pinResult === "Refused" || pinResult === "InvalidArgument") return "Eggkeep refused the PIN. Nothing was changed.";
     return "The PIN was not changed (" + pinResult + ").";
 }
 
@@ -109,5 +109,5 @@ function lockText(lockResult) {
     if (lockResult === "LimitReached") return "This works only once, and you have used it. Please wait until the time is over; your account password works meanwhile.";
     if (lockResult === "InvalidArgument") return "Your PIN is not locked any more.";
     if (lockResult.indexOf("failure: not-recognised") === 0) return "The account password was not right. Your PIN is still locked.";
-    return "Linux Hello could not do that. Your PIN is still locked.";
+    return "Eggkeep could not do that. Your PIN is still locked.";
 }

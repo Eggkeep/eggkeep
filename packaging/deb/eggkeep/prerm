@@ -1,0 +1,27 @@
+#!/bin/sh
+# Stops the services before their files go. On an upgrade they keep running until postinst
+# restarts them with the new programs.
+set -e
+
+if [ "$1" = remove ]; then
+  eggkeep-face restore || true
+  rm -f /var/lib/eggkeep-face/set-up
+fi
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl disable --now eggkeep-face.socket eggkeep-face-enrol.socket >/dev/null 2>&1 || true
+  systemctl stop 'eggkeep-face@*.service' 'eggkeep-face-enrol@*.service' \
+    'eggkeep-kpxc-bridge@*.socket' 'eggkeep-kpxc-bridge@*.service' >/dev/null 2>&1 || true
+  deb-systemd-invoke stop eggkeep-agent.service eggkeep-tpm-provider.service >/dev/null || true
+  # Never take a profile from a program that still runs: it would go on without confinement.
+  if [ -n "$(systemctl list-units --state=active,activating,deactivating --no-legend --plain 'eggkeep-*')" ]; then
+    echo "eggkeep: an Eggkeep service is still running; its AppArmor profile stays loaded until the next start" >&2
+    exit 0
+  fi
+  if aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -R /etc/apparmor.d/eggkeep-agent /etc/apparmor.d/eggkeep-tpm-provider /etc/apparmor.d/eggkeep-kpxc-bridge \
+      /etc/apparmor.d/eggkeep-face-helper /etc/apparmor.d/eggkeep-face-enrol 2>/dev/null || true
+  fi
+fi
+
+exit 0

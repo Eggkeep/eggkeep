@@ -1,0 +1,51 @@
+# Fuzz targets for the passkey database of `eggkeep-kpxc-bridge` (P-23, ADR-0035): any bytes as a
+# file, any names in a passkey that is written and read back, and any bytes as a message on the socket. A separate workspace on a pinned
+# nightly toolchain (rust-toolchain.toml here), because cargo-fuzz needs nightly sanitizer flags.
+# Run with `make fuzz` from the repository root.
+[package]
+name = "eggkeep-kpxc-bridge-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+# TEMPORARY: the same patched keepass as in the Cargo.toml of the repository root, which says why
+# and when it goes (#660). A workspace does not take over the patches of another one.
+[patch.crates-io]
+keepass = { git = "https://github.com/atterdag/keepass-rs", rev = "77be46d7a53a4a0198e414c084bf6e46735e76dc" }
+
+[dependencies]
+getrandom = "0.4"
+keepass = { version = "0.18.9", default-features = false, features = ["save_kdbx4"] }
+libfuzzer-sys = "0.4"
+tempfile = "3.27.0"
+zeroize = "1.9"
+
+[dependencies.eggkeep-kpxc-bridge]
+path = ".."
+
+[[bin]]
+name = "open_file"
+path = "fuzz_targets/open_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "round_trip"
+path = "fuzz_targets/round_trip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "messages"
+path = "fuzz_targets/messages.rs"
+test = false
+doc = false
+bench = false

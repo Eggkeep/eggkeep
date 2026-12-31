@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds Linux Hello's System Settings pages and checks what System Settings does with them, without a
+# Builds Eggkeep's System Settings pages and checks what System Settings does with them, without a
 # display: kcmshell6 lists each page by its id, no plugin's metadata states an Id (KCoreAddons warns
-# about one; the file name is the id), each names the category "Linux Hello" and is found by that name,
+# about one; the file name is the id), each names the category "Eggkeep" and is found by that name,
 # and each page's QML loads with the Agent Link and stays up.
 #
 #   plasma/kcm/tests/kcm-loads.sh
@@ -17,12 +17,12 @@ bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
 out=$(bash "$here/build-kcm.sh") || { echo "FAIL the_pages_build"; exit 1; }
 ok the_pages_build
 plugins="$out/plasma/kcms/systemsettings"
-link=$(bash "$here/../linuxhello-plasma/build-plugin.sh" "$@" | tail -1) || { echo "FAIL the_agent_link_builds"; exit 1; }
-qml=${link%/io/github/LinuxHello/AgentLink}
+link=$(bash "$here/../eggkeep-plasma/build-plugin.sh" "$@" | tail -1) || { echo "FAIL the_agent_link_builds"; exit 1; }
+qml=${link%/io/github/Eggkeep/AgentLink}
 export QT_PLUGIN_PATH="$out" QML_IMPORT_PATH="$qml" QT_QPA_PLATFORM=offscreen
 
 listed=$(kcmshell6 --list 2>/dev/null)
-category=$(sed -n 's/^X-KDE-System-Settings-Category=//p' "$here/settings-linuxhello.desktop")
+category=$(sed -n 's/^X-KDE-System-Settings-Category=//p' "$here/settings-eggkeep.desktop")
 # Opens one page for eight seconds; prints what went wrong.
 opens() {
   local log status
@@ -32,12 +32,12 @@ opens() {
 }
 logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT
 unlisted=''; ids=''; elsewhere=''; unfound=''
-for description in "$here"/kcm_linuxhello*.json; do
+for description in "$here"/kcm_eggkeep*.json; do
   page=$(basename "$description" .json)
   grep -q "^$page " <<<"$listed" || unlisted+=" $page"
   ! strings "$plugins/$page.so" | grep -q '"Id"' || ids+=" $page"
   grep -q "\"X-KDE-System-Settings-Parent-Category\": \"$category\"" "$description" || elsewhere+=" $page"
-  grep -q '"X-KDE-Keywords": "Linux Hello,' "$description" || unfound+=" $page"
+  grep -q '"X-KDE-Keywords": "Eggkeep,' "$description" || unfound+=" $page"
   opens "$page" > "$logs/$page" &
 done
 wait
@@ -46,7 +46,7 @@ check() { if [[ -z $2 ]]; then ok "$1"; else bad "$1" "$2"; fi; }
 check system_settings_lists_every_page "$unlisted"
 check no_page_states_an_id "$ids"
 check every_page_names_the_category "$elsewhere"
-check every_page_is_found_by_the_name_linux_hello "$unfound"
+check every_page_is_found_by_the_name_eggkeep "$unfound"
 check every_page_opens_and_stays_up "$unopened"
 
 echo "$pass passed, $fail failed"

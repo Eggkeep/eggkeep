@@ -31,11 +31,11 @@ TestCase {
         section.take();
         verify(command.visible);
         verify(command.readOnly);
-        compare(command.text, "sudo linuxhello-face install");
+        compare(command.text, "sudo eggkeep-face install");
         findChild(section, "copy-face-command").clicked();
         compare(command.selectedText, command.text);
         paste.text = ""; paste.paste();
-        compare(paste.text, "sudo linuxhello-face install");
+        compare(paste.text, "sudo eggkeep-face install");
         settings.faceJson = '{"has":false}';
         verify(!command.visible, "the face can be used");
     }

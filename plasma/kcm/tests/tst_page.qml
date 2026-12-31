@@ -24,13 +24,13 @@ TestCase {
         return page;
     }
 
-    // The person answers Linux Hello's own window: "open" for the right PIN, or how it ended.
+    // The person answers Eggkeep's own window: "open" for the right PIN, or how it ended.
     function answer(page, result) {
         if (result === "open") page.settings.roundOpen = true;
         page.settings.roundResult = result;
     }
 
-    function test_a_page_says_when_linux_hello_is_not_running() {
+    function test_a_page_says_when_eggkeep_is_not_running() {
         var page = createTemporaryObject(framed, test);
         var state = findChild(page, "state");
         verify(state.visible);
@@ -51,7 +51,7 @@ TestCase {
     }
 
     function test_wrong_pins_stay_on_the_overview_until_the_person_has_seen_them() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["wrong-pins: 8,1766700000,1766703600","info",""],["tpm-dictionary-limit-low","warning",""]]' });
+        var page = open("kcm_eggkeep", { pinJson: '{"set":true}', statusJson: '[["wrong-pins: 8,1766700000,1766703600","info",""],["tpm-dictionary-limit-low","warning",""]]' });
         var found = messages(page);
         compare(found.length, 2);
         compare(found[0].actions.length, 0, "only wrong PINs can be seen away");
@@ -59,34 +59,34 @@ TestCase {
         compare(found[1].actions.map(function (a) { return a.text; }), ["Choose a new PIN", "It was me"]);
         found[1].actions[0].trigger();
         found[1].actions[1].trigger();
-        compare(page.settings.calls, ["openPage kcm_linuxhello_pin", "wrongPinsSeen"]);
+        compare(page.settings.calls, ["openPage kcm_eggkeep_pin", "wrongPinsSeen"]);
         page.settings.statusJson = "[]";
         compare(messages(page).length, 0);
     }
 
     function test_an_expired_pin_is_what_the_overview_says_first_with_the_way_out() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', statusJson: '[["pin-expired","warning",""],["wrong-pins: 8,1766700000,1766703600","warning",""]]' });
+        var page = open("kcm_eggkeep", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', statusJson: '[["pin-expired","warning",""],["wrong-pins: 8,1766700000,1766703600","warning",""]]' });
         var state = findChild(page, "state");
         compare([state.mood, state.headline, state.picture], ["todo", "Your PIN has expired", "pin"]);
         compare(messages(page).length, 1, "the box says it, and no line says it again");
         findChild(state, "act").clicked();
-        compare(page.settings.calls, ["openPage kcm_linuxhello_pin"]);
+        compare(page.settings.calls, ["openPage kcm_eggkeep_pin"]);
     }
 
     function test_every_line_of_the_overview_opens_its_page() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null", websitesJson: '["bank.example"]' });
+        var page = open("kcm_eggkeep", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null", websitesJson: '["bank.example"]' });
         for (var way of [["pin", "pin"], ["fingerprint", "fingerprint"], ["face", "face"], ["passkey", "passkeys"]]) {
             page.settings.calls = [];
             findChild(page, "way-" + way[0]).clicked();
-            compare(page.settings.calls, ["openPage kcm_linuxhello_" + way[1]]);
+            compare(page.settings.calls, ["openPage kcm_eggkeep_" + way[1]]);
         }
         verify(!findChild(page, "not-opened").visible);
-        page.settings.pageNotOpened = "kcm_linuxhello_face";
+        page.settings.pageNotOpened = "kcm_eggkeep_face";
         verify(findChild(page, "not-opened").visible && findChild(page, "not-opened").text.indexOf("Choose Face in") > 0);
     }
 
     function test_the_table_has_no_box_that_changes_nothing_and_names_all_that_sudo_rules() {
-        var page = open("kcm_linuxhello_methods", { fingersJson: "null", faceJson: '{"has":true}', policyJson: JSON.stringify({ toml: 'context.sudo.methods = ["pin"]\ncontext.session.methods = ["pin", "face"]\ncontext.login.methods = ["pin"]', managed: [] }) });
+        var page = open("kcm_eggkeep_methods", { fingersJson: "null", faceJson: '{"has":true}', policyJson: JSON.stringify({ toml: 'context.sudo.methods = ["pin"]\ncontext.session.methods = ["pin", "face"]\ncontext.login.methods = ["pin"]', managed: [] }) });
         compare(findChild(page, "place-sudo").text, "Administrator tasks");
         verify(/sudo.*KDE's password window/.test(findChild(page, "also-sudo").text));
         verify(!findChild(page, "also-login").visible);
@@ -119,7 +119,7 @@ TestCase {
     readonly property string policy: JSON.stringify({ toml: ["login", "unlock", "sudo", "session"].map(function (c) { return "context." + c + ".methods = [\"pin\", \"fingerprint\"]"; }).join("\n"), managed: [] })
 
     function test_every_page_loads_and_says_something() {
-        for (var name of ["kcm_linuxhello", "kcm_linuxhello_pin", "kcm_linuxhello_fingerprint", "kcm_linuxhello_face", "kcm_linuxhello_passkeys", "kcm_linuxhello_methods"]) {
+        for (var name of ["kcm_eggkeep", "kcm_eggkeep_pin", "kcm_eggkeep_fingerprint", "kcm_eggkeep_face", "kcm_eggkeep_passkeys", "kcm_eggkeep_methods"]) {
             var page = open(name, { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}', policyJson: policy, websitesJson: '["bank.example"]' });
             wait(20);
             verify(findChild(page, "own").height > 20, name);
@@ -127,8 +127,8 @@ TestCase {
     }
 
     function test_the_overview_says_what_is_set_up() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null" });
-        compare(findChild(page, "state").headline, "Linux Hello is working");
+        var page = open("kcm_eggkeep", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null" });
+        compare(findChild(page, "state").headline, "Eggkeep is working");
         compare(findChild(page, "way-pin").detail, "Your PIN is set and working.");
         compare(findChild(page, "way-fingerprint").mood, "good");
         compare(findChild(page, "way-face").mood, "none", "a computer without a camera has no fault");
@@ -139,11 +139,11 @@ TestCase {
     }
 
     function test_a_page_for_something_missing_stays_and_says_what_is_missing() {
-        verify(findChild(open("kcm_linuxhello_fingerprint", { fingersJson: "null" }), "no-reader").visible);
+        verify(findChild(open("kcm_eggkeep_fingerprint", { fingersJson: "null" }), "no-reader").visible);
     }
 
     function test_the_passkey_page_asks_for_a_pin_first() {
-        var page = open("kcm_linuxhello_passkeys", { pinJson: '{"set":false}' });
+        var page = open("kcm_eggkeep_passkeys", { pinJson: '{"set":false}' });
         compare(findChild(page, "state").headline, "Passkeys need a PIN first");
         verify(!findChild(page, "on-this-computer").visible && !findChild(page, "to-copy").visible);
         page.settings.pinJson = '{"set":true}';
@@ -153,7 +153,7 @@ TestCase {
     }
 
     function test_a_locked_pin_can_be_unlocked_on_its_page() {
-        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}' });
+        var page = open("kcm_eggkeep_pin", { pinJson: '{"set":true}' });
         verify(!findChild(page, "unlock").visible);
         page.settings.statusJson = '[["pin-locked","warning","Your PIN is locked for 3 minutes."]]';
         compare(findChild(page, "state").headline, "Your PIN is locked for 3 minutes");
@@ -168,7 +168,7 @@ TestCase {
     }
 
     function test_a_paused_pin_can_be_unlocked_on_its_page() {
-        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', statusJson: '[["pin-paused: 120","warning","x"]]' });
+        var page = open("kcm_eggkeep_pin", { pinJson: '{"set":true}', statusJson: '[["pin-paused: 120","warning","x"]]' });
         compare(findChild(page, "state").headline, "Your PIN is paused");
         verify(findChild(page, "what-works").text.indexOf("three wrong tries") > 0);
         findChild(page, "unlock").clicked();
@@ -179,7 +179,7 @@ TestCase {
     }
 
     function test_the_overview_says_large_that_the_pin_is_locked_and_counts_down() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."],["pin-expired","warning",""]]' });
+        var page = open("kcm_eggkeep", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."],["pin-expired","warning",""]]' });
         verify(findChild(page, "banner").visible);
         verify(!findChild(page, "state").visible, "the large box says it");
         compare(findChild(page, "minutes").text, "3");
@@ -196,13 +196,13 @@ TestCase {
     }
 
     function test_the_overview_says_where_each_method_may_be_used() {
-        var page = open("kcm_linuxhello", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', policyJson: policy });
+        var page = open("kcm_eggkeep", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', policyJson: policy });
         compare(findChild(page, "way-pin").where, "Allowed for: logging in, unlocking the screen, administrator tasks, passkeys.");
         verify(findChild(page, "way-fingerprint").where !== "");
     }
 
     function test_a_recording_says_when_no_touch_gets_through_and_can_be_cancelled() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
         verify(!findChild(page, "cancel").visible);
         page.settings.fingerProgress = '{"step":"waiting","done":0,"needed":0}';
         page.settings.fingerResult = "recording";
@@ -219,11 +219,11 @@ TestCase {
     }
 
     function test_no_page_but_the_one_for_the_pin_has_a_field_for_it() {
-        for (var name of ["kcm_linuxhello", "kcm_linuxhello_fingerprint", "kcm_linuxhello_face", "kcm_linuxhello_methods"]) {
+        for (var name of ["kcm_eggkeep", "kcm_eggkeep_fingerprint", "kcm_eggkeep_face", "kcm_eggkeep_methods"]) {
             var page = open(name, { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}', policyJson: policy });
             compare(fields(page), 0, name);
         }
-        verify(fields(open("kcm_linuxhello_pin", { pinJson: '{"set":true}' })) > 0, "the count finds one");
+        verify(fields(open("kcm_eggkeep_pin", { pinJson: '{"set":true}' })) > 0, "the count finds one");
     }
     function fields(item) {
         var found = item.echoMode === TextInput.Password ? 1 : 0;
@@ -232,7 +232,7 @@ TestCase {
     }
 
     function test_the_face_page_waits_for_the_pin_in_the_window() {
-        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var page = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         var countdown = findChild(page, "countdown");
         countdown.second = 1;
         verify(!findChild(page, "pin-asked").visible);
@@ -245,7 +245,7 @@ TestCase {
         tryVerify(function () { return page.settings.calls.length === 2; });
         compare(page.settings.calls[1], "enrolFace");
 
-        page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        page = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         findChild(page, "delete-face").clicked();
         compare(page.settings.calls, [], "it asks first whether to delete");
         compare(findChild(page, "question").text, "Delete your face?");
@@ -257,7 +257,7 @@ TestCase {
         answer(page, "open");
         compare(page.settings.calls, ["openRound", "deleteFace"]);
 
-        var tested = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var tested = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         findChild(tested, "act").clicked();
         compare(tested.settings.calls, ["testFace"], "a test needs no PIN");
         findChild(tested, "cancel-face").clicked();
@@ -266,7 +266,7 @@ TestCase {
 
     function test_nothing_is_changed_when_the_window_is_closed_or_the_pin_is_locked() {
         for (var end of [["cancelled: ", "Nothing was changed."], ["locked-out: ", "locked or paused"], ["LimitReached", "Another window"], ["failure: ", "did not open"], ["Unavailable", "did not answer"]]) {
-            var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+            var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
             findChild(page, "record").clicked();
             verify(!findChild(page, "form").visible && !findChild(page, "print").visible, "nobody is told to touch the sensor yet");
             answer(page, end[0]);
@@ -279,14 +279,14 @@ TestCase {
     }
 
     function test_the_wait_for_the_window_can_be_cancelled_on_the_page() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
         findChild(page, "record").clicked();
         findChild(page, "stop-asking").clicked();
         verify(page.settings.cancelled);
     }
 
     function test_one_pin_is_enough_for_a_round_of_changes_until_done() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
         verify(!findChild(page, "round").visible);
         findChild(page, "record").clicked();
         answer(page, "open");
@@ -319,7 +319,7 @@ TestCase {
     }
 
     function test_while_the_pin_counts_every_further_picture_starts_at_the_button() {
-        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var page = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         findChild(page, "record-face").clicked();
         verify(findChild(page, "pin-asked").visible, "the first one asks for the PIN");
         verify(!findChild(page, "round").visible);
@@ -344,7 +344,7 @@ TestCase {
     }
 
     function test_a_change_that_comes_too_late_asks_for_the_pin_and_says_why() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
         findChild(page, "record").clicked();
         page.settings.roundOpen = false;
         page.settings.fingerResult = "round-closed";
@@ -353,7 +353,7 @@ TestCase {
         verify(findChild(page, "pin-asked").text.indexOf("the screen was locked") > 0);
         answer(page, "open");
         compare(page.settings.calls[2], "enrolFinger right-index-finger", "the same finger");
-        var face = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}', roundOpen: true });
+        var face = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}', roundOpen: true });
         findChild(face, "delete-face").clicked();
         findChild(face, "confirm").clicked();
         compare(face.settings.calls, ["deleteFace"]);
@@ -366,7 +366,7 @@ TestCase {
     }
 
     function test_the_rules_are_applied_after_the_pin_in_the_window() {
-        var page = open("kcm_linuxhello_methods", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null", policyJson: policy });
+        var page = open("kcm_eggkeep_methods", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: "null", policyJson: policy });
         var section = findChild(page, "apply").parent.parent;
         section.changes = [{ context: "sudo", method: "fingerprint", on: false }];
         findChild(page, "apply").clicked();
@@ -380,7 +380,7 @@ TestCase {
     }
 
     function test_the_print_is_grey_until_a_tested_finger_is_recognised() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', fingerProgress: '{"step":"passed","done":8,"needed":8}' });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', fingerProgress: '{"step":"passed","done":8,"needed":8}' });
         var print = findChild(page, "finger-print");
         page.settings.fingerResult = "recording";
         verify(!print.complete);
@@ -402,7 +402,7 @@ TestCase {
     }
 
     function test_done_after_the_last_finger_goes_back_to_the_list() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', roundOpen: true });
         verify(findChild(page, "round").visible);
         findChild(page, "record").clicked();
         page.settings.fingerResult = "recorded";
@@ -424,7 +424,7 @@ TestCase {
     }
 
     function test_a_finger_can_be_tested_at_any_time_without_the_pin() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["left-thumb"]' });
         findChild(page, "act").clicked();
         compare(page.settings.calls, ["testFinger"]);
         compare(findChild(page, "finger-step").text, "Touch the sensor with the finger you want to test.");
@@ -438,7 +438,7 @@ TestCase {
     }
 
     function test_the_countdown_before_a_picture_can_be_cancelled() {
-        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var page = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         var countdown = findChild(page, "countdown");
         countdown.second = 50;
         findChild(page, "record-face").clicked();
@@ -456,8 +456,8 @@ TestCase {
         policyJson: JSON.stringify({ toml: 'context.sudo.methods = ["pin"]\ncontext.session.methods = ["pin", "face"]', managed: [] }) })
 
     function test_a_link_names_its_answer_and_no_address() {
-        for (var way of [["kcm_linuxhello_pin", "pin-locked"], ["kcm_linuxhello_passkeys", "other-computers"], ["kcm_linuxhello_passkeys", "chrome-two-windows"],
-                         ["kcm_linuxhello_methods", "sudo-face"], ["kcm_linuxhello_methods", "no-face"], ["kcm_linuxhello_pin", "forgot-pin"]]) {
+        for (var way of [["kcm_eggkeep_pin", "pin-locked"], ["kcm_eggkeep_passkeys", "other-computers"], ["kcm_eggkeep_passkeys", "chrome-two-windows"],
+                         ["kcm_eggkeep_methods", "sudo-face"], ["kcm_eggkeep_methods", "no-face"], ["kcm_eggkeep_pin", "forgot-pin"]]) {
             var page = open(way[0], everything);
             var link = findChild(page, "answer-" + way[1]);
             verify(link, way[1]);
@@ -471,18 +471,18 @@ TestCase {
     }
 
     function test_the_address_is_shown_only_when_the_browser_did_not_open() {
-        var page = open("kcm_linuxhello_passkeys", everything);
+        var page = open("kcm_eggkeep_passkeys", everything);
         var address = findChild(page, "address-other-computers");
         verify(!address.visible);
         findChild(page, "answer-other-computers").clicked(null);
         verify(!address.visible, "nothing is known yet");
-        page.settings.answerAddress = "https://linuxhello.github.io/questions.html#other-computers";
+        page.settings.answerAddress = "https://eggkeep.github.io/questions.html#other-computers";
         verify(address.visible && address.text.indexOf(page.settings.answerAddress) > 0);
         verify(!findChild(page, "address-chrome-two-windows").visible, "it stands below its own link");
     }
 
     function test_the_link_about_a_locked_pin_goes_away_with_the_lock() {
-        var page = open("kcm_linuxhello_pin", everything);
+        var page = open("kcm_eggkeep_pin", everything);
         page.settings.statusJson = "[]";
         verify(!findChild(page, "answer-pin-locked").visible);
         // A paused PIN has an answer of its own, and only one link is shown.
@@ -496,19 +496,19 @@ TestCase {
     function test_the_box_at_the_top_offers_what_most_people_came_for() {
         var all = { pinJson: '{"set":true}', fingersJson: '["left-thumb"]', faceJson: '{"has":true}', policyJson: policy };
         for (var way of [["pin", "Change PIN…"], ["fingerprint", "Test a finger"], ["face", "Test"]]) {
-            var page = open("kcm_linuxhello_" + way[0], all);
+            var page = open("kcm_eggkeep_" + way[0], all);
             compare(findChild(page, "state").mood, "good", way[0]);
             verify(findChild(page, "state").detail !== "", way[0]);
             verify(findChild(page, "act").visible, way[0]);
             compare(findChild(page, "act").text, way[1]);
         }
-        compare(findChild(open("kcm_linuxhello_face", { faceJson: '{"has":false}' }), "act").text, "Record");
-        verify(!findChild(open("kcm_linuxhello_fingerprint", { fingersJson: "[]" }), "act").visible, "the hands are right below");
-        verify(!findChild(open("kcm_linuxhello_fingerprint", { fingersJson: "null" }), "act").visible);
+        compare(findChild(open("kcm_eggkeep_face", { faceJson: '{"has":false}' }), "act").text, "Record");
+        verify(!findChild(open("kcm_eggkeep_fingerprint", { fingersJson: "[]" }), "act").visible, "the hands are right below");
+        verify(!findChild(open("kcm_eggkeep_fingerprint", { fingersJson: "null" }), "act").visible);
     }
 
     function test_the_fields_for_a_new_pin_show_only_when_somebody_wants_one() {
-        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', rulesJson: '{"min":6,"max":127,"required":["digits"],"disallowed":[]}' });
+        var page = open("kcm_eggkeep_pin", { pinJson: '{"set":true}', rulesJson: '{"min":6,"max":127,"required":["digits"],"disallowed":[]}' });
         var form = findChild(page, "pin-form");
         verify(!form.visible);
         findChild(page, "act").clicked();
@@ -533,7 +533,7 @@ TestCase {
     }
 
     function test_without_a_pin_the_fields_are_there_at_once() {
-        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":false}' });
+        var page = open("kcm_eggkeep_pin", { pinJson: '{"set":false}' });
         verify(findChild(page, "pin-form").visible && !findChild(page, "current-pin").visible && !findChild(page, "keep-pin").visible);
         verify(!findChild(page, "act").visible && !findChild(page, "forgot").visible);
         findChild(page, "new-pin").text = "246810"; findChild(page, "new-pin-again").text = "246810";
@@ -542,18 +542,18 @@ TestCase {
     }
 
     function test_an_expired_pin_is_changed_here_and_a_locked_one_is_not() {
-        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', statusJson: '[["pin-expired","warning",""]]' });
+        var page = open("kcm_eggkeep_pin", { pinJson: '{"set":true}', statusJson: '[["pin-expired","warning",""]]' });
         compare(findChild(page, "act").text, "Choose a new PIN");
         findChild(page, "act").clicked();
         compare(page.settings.calls, [], "no other page opens");
         verify(findChild(page, "pin-form").visible);
-        page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."]]' });
+        page = open("kcm_eggkeep_pin", { pinJson: '{"set":true}', statusJson: '[["pin-locked","warning","Your PIN is locked for 3 minutes."]]' });
         verify(!findChild(page, "act").visible && !findChild(page, "pin-form").visible);
         verify(findChild(page, "forgot").visible, "starting over is still possible");
     }
 
     function test_nobody_starts_over_by_accident() {
-        var page = open("kcm_linuxhello_pin", { pinJson: '{"set":true}', websitesJson: '["bank.example"]' });
+        var page = open("kcm_eggkeep_pin", { pinJson: '{"set":true}', websitesJson: '["bank.example"]' });
         verify(!findChild(page, "really-start-over").visible);
         findChild(page, "forgot-my-pin").clicked();
         verify(findChild(page, "really-start-over").visible);
@@ -572,7 +572,7 @@ TestCase {
     }
 
     function test_the_hands_are_the_list_of_fingers() {
-        var page = open("kcm_linuxhello_fingerprint", { pinJson: '{"set":true}', fingersJson: '["right-index-finger"]' });
+        var page = open("kcm_eggkeep_fingerprint", { pinJson: '{"set":true}', fingersJson: '["right-index-finger"]' });
         var hands = findChild(page, "hands"), row = findChild(page, "chosen-finger");
         tryCompare(hands, "chosen", "left-index-finger", 1000, "the next finger");
         compare([row.title, row.words, row.action], ["Left index finger", "Not recorded.", "Record"]);
@@ -588,10 +588,10 @@ TestCase {
     }
 
     function test_the_face_page_keeps_deleting_apart_and_says_how_to_begin_only_when_asked() {
-        var page = open("kcm_linuxhello_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
+        var page = open("kcm_eggkeep_face", { pinJson: '{"set":true}', faceJson: '{"has":true}' });
         verify(!findChild(page, "face-state").visible, "no advice for a face that works");
         verify(findChild(page, "record-face").mapToItem(page, 0, 0).y < findChild(page, "delete-face").mapToItem(page, 0, 0).y);
-        page = open("kcm_linuxhello_face", { faceJson: "null" });
+        page = open("kcm_eggkeep_face", { faceJson: "null" });
         compare(findChild(page, "state").mood, "none");
         verify(!findChild(page, "face-command").visible && !findChild(page, "face-tasks").visible);
         findChild(page, "act").clicked();

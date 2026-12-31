@@ -1,0 +1,19 @@
+Package: eggkeep-qml
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Eggkeep maintainers <https://github.com/Eggkeep/eggkeep/issues>
+Section: libs
+Priority: optional
+Depends: @SHLIBS@, eggkeep (= @VERSION@)
+Breaks: eggkeep-passkeys (<< @VERSION@)
+Replaces: eggkeep-passkeys (<< @VERSION@)
+Homepage: https://eggkeep.github.io/
+Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (Qt module)
+ Eggkeep lets you prove who you are with a PIN, a fingerprint or your face
+ instead of the account password.
+ .
+ This package holds the Agent Link, the Qt Quick module through which the
+ passkey window, the login screen, the setup wizard and the page in System
+ Settings talk to the Eggkeep Agent, and Eggkeep's icon. It is installed with them; you need not choose it.
+ .
+ Pre-alpha software that has not been audited.

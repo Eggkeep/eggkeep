@@ -6,32 +6,32 @@ This file is the single source of agent rules. Tool-specific files ([CLAUDE.md](
 
 ## What this is
 
-Linux Hello is a session credential broker for the Linux desktop. The user unlocks once with face, fingerprint or PIN; passkeys then work in browsers, native and Electron apps through a virtual CTAP authenticator that presents Linux Hello as a security key ([ADR-0005](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0005-provider-path.md)); a routing policy decides per relying party whether a key is device-bound (TPM) or portable (KeePassXC).
+Eggkeep is a session credential broker for the Linux desktop. The user unlocks once with face, fingerprint or PIN; passkeys then work in browsers, native and Electron apps through a virtual CTAP authenticator that presents Eggkeep as a security key ([ADR-0005](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0005-provider-path.md)); a routing policy decides per relying party whether a key is device-bound (TPM) or portable (KeePassXC).
 
 The maintainer (@atterdag) owns the architecture, the threat model and every merge, and reviews **behaviour, tests and test results**, not Rust. Write code that can be trusted without being read: the tests and their names are the review surface.
 
 | Path | Container | C4 element in `workspace.dsl` |
 | :-- | :-- | :-- |
-| `crates/linuxhello-dbus` | Shared D-Bus names and types; the only coupling between containers | component `dbusApi` |
-| `crates/linuxhello-agent` | Agent: unlock and auth state, routing policy, PIN, enrolment, reset | container `agent` |
-| `crates/pam-linuxhello` | PAM module: a thin synchronous client of the Agent; the Agent runs face, fingerprint and PIN in parallel ([ADR-0023](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0023-pam-module-and-login-failure.md)) | container `pamModule` |
-| `crates/linuxhello-face-helper` | Face helper: runs Howdy for the Agent in systemd units and AppArmor profiles of its own, started per request through two sockets: one checks a face and writes nothing, one records and deletes face models | container `faceHelper` |
-| `crates/linuxhello-tpm-provider` | Provider for device-bound passkeys, behind the virtual CTAP authenticator | container `tpmProvider` |
-| `crates/linuxhello-kpxc-bridge` | Provider for portable passkeys from KeePassXC, behind the virtual CTAP authenticator | container `kpxcBridge` |
-| `crates/linuxhello-ctap` | Virtual CTAP authenticator with its privileged `uhid` helper ([ADR-0005](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0005-provider-path.md), option B) | container `ctapHelper` |
-| `crates/linuxhello-ctl` | CLI | container `cli` |
+| `crates/eggkeep-dbus` | Shared D-Bus names and types; the only coupling between containers | component `dbusApi` |
+| `crates/eggkeep-agent` | Agent: unlock and auth state, routing policy, PIN, enrolment, reset | container `agent` |
+| `crates/pam-eggkeep` | PAM module: a thin synchronous client of the Agent; the Agent runs face, fingerprint and PIN in parallel ([ADR-0023](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0023-pam-module-and-login-failure.md)) | container `pamModule` |
+| `crates/eggkeep-face-helper` | Face helper: runs Howdy for the Agent in systemd units and AppArmor profiles of its own, started per request through two sockets: one checks a face and writes nothing, one records and deletes face models | container `faceHelper` |
+| `crates/eggkeep-tpm-provider` | Provider for device-bound passkeys, behind the virtual CTAP authenticator | container `tpmProvider` |
+| `crates/eggkeep-kpxc-bridge` | Provider for portable passkeys from KeePassXC, behind the virtual CTAP authenticator | container `kpxcBridge` |
+| `crates/eggkeep-ctap` | Virtual CTAP authenticator with its privileged `uhid` helper ([ADR-0005](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0005-provider-path.md), option B) | container `ctapHelper` |
+| `crates/eggkeep-ctl` | CLI | container `cli` |
 | `plasma/`, `security/`, `policy/` | Plasma integration; AppArmor, Tetragon, alerts; policy schema | `plasma`, `secProfiles`, `policyStore` |
-| `architecture/` | Submodule pinning [`LinuxHello/linux-hello-architecture`](https://github.com/LinuxHello/linux-hello-architecture): Arc42 sections, the C4 model `workspace.dsl`, ADRs, spikes ([ADR-0011](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0011-architecture-repository.md)) | — |
+| `architecture/` | Submodule pinning [`Eggkeep/eggkeep-architecture`](https://github.com/Eggkeep/eggkeep-architecture): Arc42 sections, the C4 model `workspace.dsl`, ADRs, spikes ([ADR-0011](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0011-architecture-repository.md)) | — |
 | `docs/` | Obsidian vault for what stays with the code: threat model and security properties, policy semantics, backlog | — |
 
 ## Roles and workflow
 
-Roles are fixed by [ADR-0004](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0004-agent-roles.md). Know which one you are playing.
+Roles are fixed by [ADR-0004](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0004-agent-roles.md). Know which one you are playing.
 
 | Role | Agent | Does | Does not |
 | :-- | :-- | :-- | :-- |
 | **Implementer** | Local model via Claude Code | Implements one issue from its brief: tests first, then code; runs `make fix` and `make gates`; opens a pull request | Pick issues without a brief; change scope; touch files the brief does not list; edit ADRs or CI |
-| **Lead** | Claude | Writes briefs; keeps labels, milestones, `docs/` and `LinuxHello/linux-hello-architecture` current; reviews and fixes pull requests, pushing to their branches; opens pull requests; runs spikes; squash-merges green pull requests (`make lead-merge`, [ADR-0032](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0032-lead-merges-maintainer-certifies-after-review.md)) | Push to `main` directly; tag or release; certify (`make certify`); change repository settings; sign off a commit |
+| **Lead** | Claude | Writes briefs; keeps labels, milestones, `docs/` and `Eggkeep/eggkeep-architecture` current; reviews and fixes pull requests, pushing to their branches; opens pull requests; runs spikes; squash-merges green pull requests (`make lead-merge`, [ADR-0032](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0032-lead-merges-maintainer-certifies-after-review.md)) | Push to `main` directly; tag or release; certify (`make certify`); change repository settings; sign off a commit |
 | **Assistant** | GitHub Copilot | Pull request summaries; commit messages for hand-made commits; review comments with suggested changes | Push commits unless the maintainer asks it to |
 | **Maintainer** | @atterdag | Decides; merges; reviews what the lead merged and certifies it (`make certify`); releases | — |
 
@@ -80,7 +80,7 @@ Small faults the lead fixes by pushing to the pull request branch; larger ones g
 
 ### Certification under the DCO
 
-Every commit is certified under the [DCO](https://developercertificate.org/), in one of three ways ([ADR-0031](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0031-lead-works-under-standing-rules.md), [ADR-0032](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0032-lead-merges-maintainer-certifies-after-review.md)):
+Every commit is certified under the [DCO](https://developercertificate.org/), in one of three ways ([ADR-0031](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0031-lead-works-under-standing-rules.md), [ADR-0032](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0032-lead-merges-maintainer-certifies-after-review.md)):
 
 - **A person's commit** carries that person's own `Signed-off-by:` (`git commit -s`). This includes "Commit suggestion" on a review comment: it creates a commit by the maintainer through the web interface, and the organisation requires sign-off on web commits.
 - **An agent's or a bot's commit** (the lead, the implementer loop, the Copilot coding agent, Dependabot) carries no sign-off on the branch. It is marked by an `Assisted-by:` trailer or a bot author. The maintainer certifies the whole pull request once, when he squash-merges it, with his `Signed-off-by:` at the end of the squash commit message (`make merge PR=<n>` in the workstation repository writes it). This holds only on a branch of this repository; a pull request from a fork needs its author's own sign-off on every commit.
@@ -95,10 +95,10 @@ When a pull request falls behind `main`, the lead merges `main` into the branch;
 Resolve conflicts in this order, and say which source you used:
 
 1. `main`: code, tests, CI results
-2. Accepted ADRs in [`LinuxHello/linux-hello-architecture`](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/README.md)
-3. The architecture documentation in [`LinuxHello/linux-hello-architecture`](https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/README.md), structured by Arc42 ([ADR-0010](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0010-arc42-architecture-documentation.md)), and its `workspace.dsl`
+2. Accepted ADRs in [`Eggkeep/eggkeep-architecture`](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/README.md)
+3. The architecture documentation in [`Eggkeep/eggkeep-architecture`](https://github.com/Eggkeep/eggkeep-architecture/blob/main/arc42/README.md), structured by Arc42 ([ADR-0010](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0010-arc42-architecture-documentation.md)), and its `workspace.dsl`
 
-Items 2 and 3 count at the commit this repository pins in `architecture/` ([ADR-0011](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0011-architecture-repository.md)). A newer commit of `LinuxHello/linux-hello-architecture` is a proposal until the pin moves.
+Items 2 and 3 count at the commit this repository pins in `architecture/` ([ADR-0011](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0011-architecture-repository.md)). A newer commit of `Eggkeep/eggkeep-architecture` is a proposal until the pin moves.
 4. Upstream documentation and source (libwebauthn, the kernel `uhid` and CTAP HID documentation, Howdy, fprintd, KeePassXC, tss-esapi, zbus, KDE) at the version in `Cargo.lock`
 
 Upstream behaviour you have not checked in source or docs is an assumption. Say so.
@@ -107,23 +107,23 @@ Upstream behaviour you have not checked in source or docs is an assumption. Say 
 
 Never propose or write anything that breaks these. If a task seems to need it, stop and say so.
 
-1. **The PIN is the root.** Keys hang off a TPM root key whose password is the PIN. A fingerprint or face match opens it only through a TPM policy that holds while the user's session is unlocked, and only once the PIN was entered since the last start; every use needs a fresh signature by the Agent's TPM key. After every reboot only the PIN unlocks, and from then on a match at the login or lock screen does what the PIN does. A compromised Agent, fprintd or Howdy can still approve uses while the window is open ([ADR-0029](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0029-biometric-unlock-tpm-policy.md)).
-2. **Keys sign, never leave.** The private key of a device-bound passkey never leaves the TPM. The private key of a portable passkey is stored only in the person's KeePassXC passkey database and is used only inside the KeePassXC Provider Bridge ([ADR-0035](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0035-portable-passkeys-in-a-separate-database.md)). The Secret Service stores tokens, never passkey private keys.
+1. **The PIN is the root.** Keys hang off a TPM root key whose password is the PIN. A fingerprint or face match opens it only through a TPM policy that holds while the user's session is unlocked, and only once the PIN was entered since the last start; every use needs a fresh signature by the Agent's TPM key. After every reboot only the PIN unlocks, and from then on a match at the login or lock screen does what the PIN does. A compromised Agent, fprintd or Howdy can still approve uses while the window is open ([ADR-0029](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0029-biometric-unlock-tpm-policy.md)).
+2. **Keys sign, never leave.** The private key of a device-bound passkey never leaves the TPM. The private key of a portable passkey is stored only in the person's KeePassXC passkey database and is used only inside the KeePassXC Provider Bridge ([ADR-0035](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0035-portable-passkeys-in-a-separate-database.md)). The Secret Service stores tokens, never passkey private keys.
 3. **Fail closed.** Unparseable policy denies everything except the PIN. A daemon whose AppArmor profile is not loaded in enforce mode refuses to start. No fallback silently weakens authentication.
-4. **No `unsafe`**, except in one small, audited module each in the PAM module, the Agent Link (`plasma/linuxhello-plasma/src/bridge.rs`, which holds only the cxx-qt bridge declaration, [ADR-0028](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0028-plasma-agent-backend.md)) and the face helper (`crates/linuxhello-face-helper/src/camera.rs`, which holds only the one `ioctl` that asks a camera for its picture formats, so that the policy setting `face_requires_ir` can be enforced; [ADR-0023](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0023-pam-module-and-login-failure.md), amendment of 2026-12-04). The workspace denies `unsafe_code`; every other crate root, the TPM provider's included (it has no `unsafe` of its own), sets `#![forbid(unsafe_code)]`, and the roots of the Agent Link and of the face helper's library set `#![deny(unsafe_code)]`; no Rust file outside the allow-list may contain an `unsafe` block or function or name `unsafe_code` in any other way. A module may carry `#[allow(unsafe_code)]` only if it is listed in `scripts/ci/unsafe-allowlist.txt`, and adding it needs the maintainer's review. The `unsafe-policy` CI job enforces this.
-5. **Licence boundaries.** Link only to LGPL or permissive code. Reach GPL components (KeePassXC, fprintd) across a process boundary only. All code here is LGPL-3.0-or-later ([ADR-0002](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0002-licence-lgpl-3-or-later.md)).
+4. **No `unsafe`**, except in one small, audited module each in the PAM module, the Agent Link (`plasma/eggkeep-plasma/src/bridge.rs`, which holds only the cxx-qt bridge declaration, [ADR-0028](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0028-plasma-agent-backend.md)) and the face helper (`crates/eggkeep-face-helper/src/camera.rs`, which holds only the one `ioctl` that asks a camera for its picture formats, so that the policy setting `face_requires_ir` can be enforced; [ADR-0023](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0023-pam-module-and-login-failure.md), amendment of 2026-12-04). The workspace denies `unsafe_code`; every other crate root, the TPM provider's included (it has no `unsafe` of its own), sets `#![forbid(unsafe_code)]`, and the roots of the Agent Link and of the face helper's library set `#![deny(unsafe_code)]`; no Rust file outside the allow-list may contain an `unsafe` block or function or name `unsafe_code` in any other way. A module may carry `#[allow(unsafe_code)]` only if it is listed in `scripts/ci/unsafe-allowlist.txt`, and adding it needs the maintainer's review. The `unsafe-policy` CI job enforces this.
+5. **Licence boundaries.** Link only to LGPL or permissive code. Reach GPL components (KeePassXC, fprintd) across a process boundary only. All code here is LGPL-3.0-or-later ([ADR-0002](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0002-licence-lgpl-3-or-later.md)).
 6. **Upstream first, without waiting.** Changes to upstream projects go upstream as contributions, not into forks or vendored patches. Work here does not wait for them: with each upstream request, fill the gap in our own code, within these invariants, and say what replaces that part once upstream has the change.
-7. **One-way doors need an ADR:** licence, names, D-Bus names (`io.github.LinuxHello.*`), crate and package names, the reset model ([ADR-0003](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0003-destructive-reset.md)), repository topology.
+7. **One-way doors need an ADR:** licence, names, D-Bus names (`io.github.Eggkeep.*`), crate and package names, the reset model ([ADR-0003](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0003-destructive-reset.md)), repository topology.
 8. **Public repository.** Never write secrets, tokens, personal data, or details of anyone's machines (hostnames, home paths, hardware, local endpoints, model names) into code, docs, issues, commit messages or PR descriptions.
-9. **No secrets in the loop.** Never ask for, read, print or store a token or key. The lead works in GitHub through the Claude GitHub App, whose credential the session injects unseen ([ADR-0004](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0004-agent-roles.md#amendment-2026-11-03-the-lead-works-in-github-directly)); every other GitHub operation runs through `gh` on the maintainer's machine. Produce scripts, not requests for credentials.
+9. **No secrets in the loop.** Never ask for, read, print or store a token or key. The lead works in GitHub through the Claude GitHub App, whose credential the session injects unseen ([ADR-0004](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0004-agent-roles.md#amendment-2026-11-03-the-lead-works-in-github-directly)); every other GitHub operation runs through `gh` on the maintainer's machine. Produce scripts, not requests for credentials.
 
 ## How to work
 
-- **Spikes before code.** Milestone 0 answers the unverified assumptions in the [spikes](https://github.com/LinuxHello/linux-hello-architecture/blob/main/spikes/README.md). Do not write implementation that depends on an open spike; name the spike that blocks it.
+- **Spikes before code.** Milestone 0 answers the unverified assumptions in the [spikes](https://github.com/Eggkeep/eggkeep-architecture/blob/main/spikes/README.md). Do not write implementation that depends on an open spike; name the spike that blocks it.
 - **Security properties first.** Every security behaviour is a plain-language property in `docs/security/` with a test whose name states it, e.g. `caller_without_peer_credentials_is_refused`. Write the property and the failing test before the code.
 - **Small PRs, one container where possible.** Each PR states intent, affected containers, tests added, how to verify, and rollback.
 - **Document every item, and name its C4 element.** See [Code documentation](#code-documentation).
-- **Docs change with code.** A change inside a component updates its doc comments, and `docs/security/` or `policy-semantics.md` where they apply, in the same PR. A change to a container, component, interface or decision has a pull request in `LinuxHello/linux-hello-architecture` (the Arc42 notes, `workspace.dsl` or an ADR); it merges first, and the code PR bumps the `architecture` pin and links it. Flag drift when you see it.
+- **Docs change with code.** A change inside a component updates its doc comments, and `docs/security/` or `policy-semantics.md` where they apply, in the same PR. A change to a container, component, interface or decision has a pull request in `Eggkeep/eggkeep-architecture` (the Arc42 notes, `workspace.dsl` or an ADR); it merges first, and the code PR bumps the `architecture` pin and links it. Flag drift when you see it.
 - **Check versions before trusting an API.** tss-esapi, zbus, cxx-qt, libwebauthn and the PAM crates change between versions. Read `Cargo.lock`, then the docs for that version.
 - **Automate.** Prefer Makefile targets and scripts that check their own prerequisites over sequences of manual commands. Scripts are idempotent and fail closed.
 - **Dependencies** must pass `cargo-deny` (licences, advisories, sources). Do not add one to work around a missing feature without saying why.
@@ -148,7 +148,7 @@ bash scripts/ci/agent-links-no-tpm.sh   # the Agent links no TPM library (it rea
 
 **Stage files by path.** `git add <path> ...`, never `git add -A` or `git add .`, and read `git status --short` and `git diff --cached --stat` before every commit. A new fuzz crate once went into `main` with its `target/` and `corpus/` (35 MiB of build output) because of `git add -A`; every new cargo-fuzz crate gets the `.gitignore` of the others (`target`, `corpus`, `artifacts`, `coverage`) when it is created. `repo-hygiene.sh` refuses tracked build output and files over 1 MiB (list one that belongs in `scripts/ci/large-files-allowed.txt`).
 
-The `quality-gate` check passes only when every job in [`scripts/ci/quality-gates.txt`](scripts/ci/quality-gates.txt) passed: `fmt`, `clippy`, `test`, `cargo-deny`, `cargo-audit`, `unsafe-policy`, `fuzz` and `docs` (the `docs` job runs the documentation build and the C4 check). It then signs a Sigstore attestation for the commit ([ADR-0006](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md)), and `make verify-gate SHA=<commit>` checks the attestation for a commit on `main`.
+The `quality-gate` check passes only when every job in [`scripts/ci/quality-gates.txt`](scripts/ci/quality-gates.txt) passed: `fmt`, `clippy`, `test`, `cargo-deny`, `cargo-audit`, `unsafe-policy`, `fuzz` and `docs` (the `docs` job runs the documentation build and the C4 check). It then signs a Sigstore attestation for the commit ([ADR-0006](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md)), and `make verify-gate SHA=<commit>` checks the attestation for a commit on `main`.
 
 What blocks a merge is the ruleset of `main`, not this list: at the time of writing (2026-11-23) it requires `fmt`, `clippy`, `test`, `cargo-deny`, `cargo-audit`, `fuzz`, `dco` and `quality-gate`. `repo-hygiene` (no tracked build output, no file over 1 MiB), `agent-links-no-tpm`, `confinement` and the Plasma jobs also run on every pull request and report a failure, but they do not block a merge and the attestation does not cover them; `make gates` runs the first two. Adding a job to `quality-gates.txt` changes what the attestation claims, so that is the maintainer's decision, and so is a change to the ruleset.
 
@@ -160,16 +160,16 @@ CI also runs CodeQL (security), dependency review (new vulnerable or disallowed 
 
 ## Code documentation
 
-Every item is documented, and the code names the C4 element it implements ([ADR-0008](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0008-code-documentation-mapped-to-c4.md)). Clippy and the `docs` gate enforce it.
+Every item is documented, and the code names the C4 element it implements ([ADR-0008](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0008-code-documentation-mapped-to-c4.md)). Clippy and the `docs` gate enforce it.
 
 | C4 level | Rust | Rule |
 | :-- | :-- | :-- |
-| 1 System context | — | `workspace.dsl` in `LinuxHello/linux-hello-architecture` and [Arc42 section 3](https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/03-context-and-scope.md); never in code |
+| 1 System context | — | `workspace.dsl` in `Eggkeep/eggkeep-architecture` and [Arc42 section 3](https://github.com/Eggkeep/eggkeep-architecture/blob/main/arc42/03-context-and-scope.md); never in code |
 | 2 Container | crate | The crate root (`lib.rs`, `main.rs`) opens with `//!` docs: what the container does, then ``//! C4 container: `<id>` `` |
 | 3 Component | module declared in the crate root | Its own file, opening with `//!` docs: responsibility, collaborators, then ``//! C4 component: `<id>` ``, a component of the crate's container |
 | 4 Code | nested modules, structs, enums, traits, fields, variants, functions, methods, constants | `///` on every one, private ones included |
 
-`<id>` is the identifier in `workspace.dsl`. A new top-level module needs its component in `workspace.dsl` first: add it in a `LinuxHello/linux-hello-architecture` pull request, then bump the `architecture` pin in the code pull request. The `docs` gate reads the model at the pin. Diagrams stay in `workspace.dsl`; do not draw C4 diagrams in doc comments.
+`<id>` is the identifier in `workspace.dsl`. A new top-level module needs its component in `workspace.dsl` first: add it in an `Eggkeep/eggkeep-architecture` pull request, then bump the `architecture` pin in the code pull request. The `docs` gate reads the model at the pin. Diagrams stay in `workspace.dsl`; do not draw C4 diagrams in doc comments.
 
 What a doc comment says:
 
@@ -180,7 +180,7 @@ What a doc comment says:
 
 Test code is exempt: a test's name is its documentation.
 
-The code level is published from `main` at <https://linuxhello.github.io/linux-hello/>: rustdoc with private items, and per crate target a dependency graph and a structure tree generated by `cargo-modules` ([ADR-0008, amendment 2026-11-05](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0008-code-documentation-mapped-to-c4.md)). Never draw a code diagram by hand or commit one. `make docs-site` builds the same site locally.
+The code level is published from `main` at <https://eggkeep.github.io/eggkeep/>: rustdoc with private items, and per crate target a dependency graph and a structure tree generated by `cargo-modules` ([ADR-0008, amendment 2026-11-05](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0008-code-documentation-mapped-to-c4.md)). Never draw a code diagram by hand or commit one. `make docs-site` builds the same site locally.
 
 ## Commits and pull requests
 
@@ -201,13 +201,13 @@ The code level is published from `main` at <https://linuxhello.github.io/linux-h
 
   Name a local model by family and size at most; never by host or endpoint (invariant 8).
 
-## Documentation (`docs/` and `LinuxHello/linux-hello-architecture`)
+## Documentation (`docs/` and `Eggkeep/eggkeep-architecture`)
 
-- Architecture at C4 levels 1 to 3, the ADRs and the spikes live in [`LinuxHello/linux-hello-architecture`](https://github.com/LinuxHello/linux-hello-architecture), with its own checks and no Rust gates. `docs/` here keeps what tests and code quote: security properties, policy semantics, the backlog.
+- Architecture at C4 levels 1 to 3, the ADRs and the spikes live in [`Eggkeep/eggkeep-architecture`](https://github.com/Eggkeep/eggkeep-architecture), with its own checks and no Rust gates. `docs/` here keeps what tests and code quote: security properties, policy semantics, the backlog.
 - Clone with `git clone --recurse-submodules`, or run `git submodule update --init`; the `docs` gate needs the model.
-- Frontmatter on every note: `type`, `subject`, `artifact`, `status`, `owner`, `concepts`, `tags`, `sources`, `date`. Templates in [docs/templates/](docs/templates/) and in `LinuxHello/linux-hello-architecture`.
+- Frontmatter on every note: `type`, `subject`, `artifact`, `status`, `owner`, `concepts`, `tags`, `sources`, `date`. Templates in [docs/templates/](docs/templates/) and in `Eggkeep/eggkeep-architecture`.
 - Standard relative Markdown links, never `[[wikilinks]]`, so notes render on GitHub and in Obsidian.
-- Diagrams in Mermaid; C4 in Structurizr DSL (`workspace.dsl` in `LinuxHello/linux-hello-architecture`).
+- Diagrams in Mermaid; C4 in Structurizr DSL (`workspace.dsl` in `Eggkeep/eggkeep-architecture`).
 - ADRs: Title, Status, Context, Decision, Consequences (what becomes easier and what becomes harder).
 - No preamble, closing offers or unfalsifiable superlatives ("bulletproof", "fully secure").
 - Write for a reader who is new to the subject; the next section says how.
@@ -216,13 +216,13 @@ The code level is published from `main` at <https://linuxhello.github.io/linux-h
 
 The maintainer's rule: a person with no earlier knowledge of the subject must be able to read a document and understand what is going on.
 
-**Where it applies.** Every note in `docs/` and in `LinuxHello/linux-hello-architecture` (the Arc42 sections, the ADRs, the spikes), every README and every guide. It does not apply to implementation briefs, doc comments, commit messages or pull request descriptions, which have their own rules above.
+**Where it applies.** Every note in `docs/` and in `Eggkeep/eggkeep-architecture` (the Arc42 sections, the ADRs, the spikes), every README and every guide. It does not apply to implementation briefs, doc comments, commit messages or pull request descriptions, which have their own rules above.
 
 **The reader to write for.** Someone who uses Linux and has programmed, but has never worked with passkeys, a TPM, PAM, D-Bus or the inside of KDE, and has not read any other page of the project. They arrive on this page from a link or a search and read it once, from the top.
 
 1. **Start with what and why.** The first paragraph of a note says in everyday words what the note is about, which problem it deals with and what the reader knows after reading it. It comes before any table, diagram or identifier.
-2. **Explain a term where it first appears in the note.** Give one clause or one sentence, and link the [glossary](https://github.com/LinuxHello/linux-hello-architecture/blob/main/arc42/12-glossary.md). Spell an abbreviation out the first time: "the Trusted Platform Module (TPM), a chip that keeps keys so that no software can copy them". Do this in every note, because the reader may start on any page.
-3. **Say what an outside program or standard is, and what Linux Hello uses it for,** the first time the note names it: "fprintd, the Linux service that reads fingerprint sensors".
+2. **Explain a term where it first appears in the note.** Give one clause or one sentence, and link the [glossary](https://github.com/Eggkeep/eggkeep-architecture/blob/main/arc42/12-glossary.md). Spell an abbreviation out the first time: "the Trusted Platform Module (TPM), a chip that keeps keys so that no software can copy them". Do this in every note, because the reader may start on any page.
+3. **Say what an outside program or standard is, and what Eggkeep uses it for,** the first time the note names it: "fprintd, the Linux service that reads fingerprint sensors".
 4. **Give every identifier its meaning in words.** Never write a bare `P-12`, `M2`, `UX3`, `L1`, `#139`, "spike 0120", "ADR-0020" or "option B" as if it explained itself. Say what it states, then give the identifier as the reference: "a malicious program running as the same user (actor M2 in the threat model)".
 5. **Give the reason and an example.** For every rule and decision say why it exists and what goes wrong without it. Show each new idea once with a concrete case: a real site, a real command, a real prompt.
 6. **Write full sentences.** Use a table for things the reader compares or looks up, and prose for reasoning. No fragments, no arrows (`→`) in place of verbs, and no brackets holding three references in a row.
@@ -240,7 +240,7 @@ Before:
 
 After:
 
-> A website can ask for *user verification*: proof that the person was checked just now, with a fingerprint, the face or the PIN, and is not merely sitting at the machine. Linux Hello answers "verified" (the UV flag of the CTAP protocol, the language a browser speaks to a security key) only when that check was made for this request, or at most 60 seconds before it. Without the limit a website would be told "verified" hours after the user last proved who they are ([ADR-0020](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0020-presence-and-verification.md)).
+> A website can ask for *user verification*: proof that the person was checked just now, with a fingerprint, the face or the PIN, and is not merely sitting at the machine. Eggkeep answers "verified" (the UV flag of the CTAP protocol, the language a browser speaks to a security key) only when that check was made for this request, or at most 60 seconds before it. Without the limit a website would be told "verified" hours after the user last proved who they are ([ADR-0020](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0020-presence-and-verification.md)).
 
 **Before you call a document done,** read it as that reader. For every term, identifier and name, ask: is it explained on this page, or one link away? If a paragraph can only be understood by someone who took part in the work that led to it, rewrite the paragraph.
 

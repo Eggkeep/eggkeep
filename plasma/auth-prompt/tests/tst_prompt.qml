@@ -2,9 +2,9 @@
 // of the UI proposals. Run with tests/run.sh (qmltestrunner, Qt 6).
 import QtQuick
 import QtTest
-import io.github.LinuxHello.AuthPrompt
+import io.github.Eggkeep.AuthPrompt
 import "../demo/states.js" as States
-import "../io/github/LinuxHello/AuthPrompt/prompt.js" as Prompt
+import "../io/github/Eggkeep/AuthPrompt/prompt.js" as Prompt
 
 TestCase {
     id: test
@@ -65,7 +65,7 @@ TestCase {
 
     function test_an_agent_that_does_not_answer_greys_every_tile_and_asks_for_the_password() {
         compare(details(stateOf(6)), { pin: "Unavailable/disabled", fingerprint: "Unavailable/disabled", face: "Unavailable/disabled" });
-        compare(cardTexts(stateOf(6)), ["warning: Linux Hello is not running. Unlock with your account password. Your passkeys stay locked until it works again."]);
+        compare(cardTexts(stateOf(6)), ["warning: Eggkeep is not running. Unlock with your account password. Your passkeys stay locked until it works again."]);
         compare(Prompt.placeholder(stateOf(6)), "Password");
         var login = stateOf(6); login.purpose = "login";
         verify(cardTexts(login)[0].indexOf("Sign in with your account password") !== -1);

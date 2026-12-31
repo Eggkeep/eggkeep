@@ -1,6 +1,6 @@
 // The face section (#323, ADR-0027 point 3; #911): recording the face, another picture for a person who is not always
 // recognised, and the deletion, each on a line of its own. The first picture and the test start in the box at the top of the
-// page. Where the Agent cannot reach Howdy it says what is missing instead (#773). The PIN is typed in Linux Hello's own window, never here (#879); the page
+// page. Where the Agent cannot reach Howdy it says what is missing instead (#773). The PIN is typed in Eggkeep's own window, never here (#879); the page
 // starts no program and shows no camera picture (ADR-0015).
 import QtQuick
 import QtQuick.Controls as QQC2
@@ -33,7 +33,7 @@ ColumnLayout {
     onResultChanged: if (result === "round-closed") Qt.callLater(last === "delete" ? remove : record, true)
 
     PinFirst { id: pinFirst; settings: section.settings }
-    // The PIN is asked for once, in Linux Hello's own window. While it still counts, every further picture starts at the
+    // The PIN is asked for once, in Eggkeep's own window. While it still counts, every further picture starts at the
     // button, with the reminder about glasses beside the countdown, which can be cancelled (#872, #879).
     function record(again) { last = "record"; pinFirst.run(countdown.start, again); }
     function remove(again) { last = "delete"; pinFirst.run(settings.deleteFace, again); }

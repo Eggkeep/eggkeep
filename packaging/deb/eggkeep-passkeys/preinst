@@ -1,0 +1,16 @@
+#!/bin/sh
+# On the first install, sets aside what the prototype installer left under /etc, as the package
+# eggkeep does for its own files.
+set -e
+
+if [ "$1" = install ] && [ -z "$2" ]; then
+  for file in /etc/apparmor.d/eggkeep-ctap /etc/apparmor.d/eggkeep-prompt \
+      /etc/polkit-1/rules.d/51-eggkeep-prompt.rules; do
+    if [ -e "$file" ] && ! dpkg-query -S "$file" >/dev/null 2>&1; then
+      mv "$file" "$file.eggkeep-prototype"
+      echo "eggkeep-passkeys: $file was left by the prototype installer; kept as $file.eggkeep-prototype"
+    fi
+  done
+fi
+
+exit 0

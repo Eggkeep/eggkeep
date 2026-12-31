@@ -81,10 +81,10 @@ function saveResultText(policyResult) {
     if (policyResult === "saving") return PinWindow.askingText();
     if (policyResult === "saved") return "Saved.";
     if (policyResult === "LimitReached" || policyResult === "failure: timeout" || policyResult.indexOf("locked") === 0 || policyResult.indexOf("cancelled") === 0) return PinWindow.endedText(policyResult);
-    if (policyResult === "Unavailable" || policyResult === "NoAnswer") return "Linux Hello did not answer. Nothing was changed.";
+    if (policyResult === "Unavailable" || policyResult === "NoAnswer") return "Eggkeep did not answer. Nothing was changed.";
     if (policyResult === "InvalidPolicy") return "That change is not allowed by the policy; nothing was saved.";
     if (policyResult === "InvalidArgument") return "Set a PIN first: changing where each method works needs your PIN.";
-    if (policyResult.indexOf("failure") === 0) return "Linux Hello did not save that change, and does not know why. Nothing was changed.";
+    if (policyResult.indexOf("failure") === 0) return "Eggkeep did not save that change, and does not know why. Nothing was changed.";
     return "The change was not saved (" + policyResult + ").";
 }
 
@@ -147,15 +147,15 @@ function explainsFaceForSudo(policyJson, offered) {
 
 // Why the face is off for sudo, and that an administrator can allow it (#774).
 function faceForSudoText() {
-    return "sudo does not take your face unless the administrator of this computer allows it, at their own risk: whoever gets a picture of you accepted by the camera could then control the whole computer. An infrared camera should make that harder, but nobody has tested how much, and Linux Hello cannot tell a living person from a picture.";
+    return "sudo does not take your face unless the administrator of this computer allows it, at their own risk: whoever gets a picture of you accepted by the camera could then control the whole computer. An infrared camera should make that harder, but nobody has tested how much, and Eggkeep cannot tell a living person from a picture.";
 }
 
 // How the administrator allows it. The administrator's file decides alone; the row then shows a padlock.
 function faceForSudoSteps() {
     return "As administrator, run these two lines in a terminal:\n"
-        + "sudo mkdir -p /etc/linuxhello/policy.d\n"
-        + "printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/linuxhello/policy.d/50-sudo-face.toml\n"
-        + "To undo it: sudo rm /etc/linuxhello/policy.d/50-sudo-face.toml";
+        + "sudo mkdir -p /etc/eggkeep/policy.d\n"
+        + "printf '[context.sudo]\\nmethods = [\"pin\", \"fingerprint\", \"face\"]\\n' | sudo tee /etc/eggkeep/policy.d/50-sudo-face.toml\n"
+        + "To undo it: sudo rm /etc/eggkeep/policy.d/50-sudo-face.toml";
 }
 
 // Where `method` may be used, for the overview: "Allowed for: logging in, unlocking the screen, sudo." from policyJson; empty

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Sets up the Eggkeep services after the files are in place: the system users, the AppArmor
+# profiles (the Agent refuses to start unless its profile is enforced), the bus and polkit, then
+# enables and (re)starts the Agent and the provider. The face method stays off until
+# eggkeep-face enable, which eggkeep-desktop runs where Howdy is installed (#773).
+set -e
+
+if [ "$1" = configure ]; then
+  systemd-sysusers /usr/lib/sysusers.d/eggkeep.conf
+  # The prototype installer once put the Agent's user in the TPM device's group; sysusers never
+  # removes a member, and the Agent must reach the TPM only through the provider (R-09, #351).
+  if id -nG eggkeep 2>/dev/null | tr ' ' '\n' | grep -qx tss; then gpasswd -d eggkeep tss >/dev/null; fi
+
+  if aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -r -T -W /etc/apparmor.d/eggkeep-agent /etc/apparmor.d/eggkeep-tpm-provider /etc/apparmor.d/eggkeep-kpxc-bridge \
+      /etc/apparmor.d/eggkeep-face-helper /etc/apparmor.d/eggkeep-face-enrol
+  else
+    echo "eggkeep: AppArmor is not enabled; the Agent will refuse to start without its profile" >&2
+  fi
+
+  if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+    systemctl reload dbus >/dev/null 2>&1 || true
+    systemctl try-restart polkit >/dev/null 2>&1 || true
+  fi
+  # Enabled on the first install; on an upgrade only if the administrator had not disabled them.
+  for unit in eggkeep-tpm-provider.service eggkeep-agent.service; do
+    deb-systemd-helper unmask "$unit" >/dev/null || true
+    if [ -z "$2" ] || deb-systemd-helper --quiet was-enabled "$unit"; then
+      deb-systemd-helper enable "$unit" >/dev/null || true
+    else
+      deb-systemd-helper update-state "$unit" >/dev/null || true
+    fi
+  done
+  if [ -d /run/systemd/system ]; then
+    # The provider first: the Agent asks it for every TPM command.
+    deb-systemd-invoke restart eggkeep-tpm-provider.service >/dev/null || true
+    deb-systemd-invoke restart eggkeep-agent.service >/dev/null || true
+  fi
+fi
+
+exit 0

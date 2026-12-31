@@ -1,4 +1,4 @@
-// Says on a page that the PIN is asked for in Linux Hello's own window, and afterwards why nothing was changed (#879).
+// Says on a page that the PIN is asked for in Eggkeep's own window, and afterwards why nothing was changed (#879).
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts

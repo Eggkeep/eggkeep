@@ -396,6 +396,99 @@ dependencies = [
 ]
 
 [[package]]
+name = "eggkeep-agent"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "async-io",
+ "ciborium",
+ "eggkeep-ctap",
+ "eggkeep-dbus",
+ "eggkeep-kpxc-bridge",
+ "eggkeep-tpm-provider",
+ "futures-lite",
+ "rustix",
+ "serde",
+ "sha2",
+ "signal-hook",
+ "tempfile",
+ "toml",
+ "unicode-normalization",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "eggkeep-ctap"
+version = "0.0.0"
+dependencies = [
+ "async-io",
+ "ciborium",
+ "eggkeep-dbus",
+ "futures-lite",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
+name = "eggkeep-ctl"
+version = "0.0.0"
+dependencies = [
+ "async-io",
+ "eggkeep-agent",
+ "eggkeep-dbus",
+ "eggkeep-tpm-provider",
+ "futures-lite",
+ "rustix",
+ "serde",
+ "tempfile",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "eggkeep-dbus"
+version = "0.0.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "eggkeep-face-helper"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
+name = "eggkeep-kpxc-bridge"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "eggkeep-dbus",
+ "getrandom",
+ "keepass",
+ "p256",
+ "rustix",
+ "sha2",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "eggkeep-tpm-provider"
+version = "0.0.0"
+dependencies = [
+ "eggkeep-dbus",
+ "eggkeep-tpm-provider",
+ "rustix",
+ "tempfile",
+ "tss-esapi",
+ "zeroize",
+]
+
+[[package]]
 name = "elliptic-curve"
 version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -728,99 +821,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "linuxhello-agent"
-version = "0.0.0"
-dependencies = [
- "argon2",
- "async-io",
- "ciborium",
- "futures-lite",
- "linuxhello-ctap",
- "linuxhello-dbus",
- "linuxhello-kpxc-bridge",
- "linuxhello-tpm-provider",
- "rustix",
- "serde",
- "sha2",
- "signal-hook",
- "tempfile",
- "toml",
- "unicode-normalization",
- "zbus",
- "zeroize",
-]
-
-[[package]]
-name = "linuxhello-ctap"
-version = "0.0.0"
-dependencies = [
- "async-io",
- "ciborium",
- "futures-lite",
- "linuxhello-dbus",
- "tempfile",
- "zbus",
-]
-
-[[package]]
-name = "linuxhello-ctl"
-version = "0.0.0"
-dependencies = [
- "async-io",
- "futures-lite",
- "linuxhello-agent",
- "linuxhello-dbus",
- "linuxhello-tpm-provider",
- "rustix",
- "serde",
- "tempfile",
- "zbus",
- "zeroize",
-]
-
-[[package]]
-name = "linuxhello-dbus"
-version = "0.0.0"
-dependencies = [
- "sha2",
-]
-
-[[package]]
-name = "linuxhello-face-helper"
-version = "0.0.0"
-dependencies = [
- "rustix",
- "tempfile",
-]
-
-[[package]]
-name = "linuxhello-kpxc-bridge"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "getrandom",
- "keepass",
- "linuxhello-dbus",
- "p256",
- "rustix",
- "sha2",
- "tempfile",
- "zeroize",
-]
-
-[[package]]
-name = "linuxhello-tpm-provider"
-version = "0.0.0"
-dependencies = [
- "linuxhello-dbus",
- "linuxhello-tpm-provider",
- "rustix",
- "tempfile",
- "tss-esapi",
- "zeroize",
-]
-
-[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -931,11 +931,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "pam-linuxhello"
+name = "pam-eggkeep"
 version = "0.0.0"
 dependencies = [
+ "eggkeep-dbus",
  "libc",
- "linuxhello-dbus",
  "rustix",
  "tempfile",
  "zeroize",

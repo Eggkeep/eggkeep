@@ -1,0 +1,8 @@
+# Runs eggkeep-colours.service again when Plasma changes the person's colours.
+[Unit]
+Description=Eggkeep: watches the desktop's colours
+Documentation=https://github.com/Eggkeep/eggkeep
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=%h/.config/kdeglobals

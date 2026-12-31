@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Name": "Overview",
+        "Description": "Whether Eggkeep runs, and what is set up",
+        "Icon": "eggkeep",
+        "License": "LGPL-3.0-or-later"
+    },
+    "X-KDE-Keywords": "Eggkeep,sign in,unlock,TPM,status",
+    "X-KDE-System-Settings-Parent-Category": "eggkeep",
+    "X-KDE-Weight": 10
+}

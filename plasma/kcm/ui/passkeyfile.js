@@ -32,7 +32,7 @@ function problem(password, again, fileJson) {
 }
 
 // Where the database is, as people type it (docs/passkey-file.md).
-var PLACE = "~/.local/share/linuxhello/passkeys.kdbx";
+var PLACE = "~/.local/share/eggkeep/passkeys.kdbx";
 
 // What the section says before anything is typed: what this is, and that it is encrypted.
 function introduction(fileJson) {
@@ -45,22 +45,22 @@ function websites() {
 // What the password is for: a new database, or one that is there.
 function passwordWords(fileJson) {
     return exists(fileJson) === true
-        ? "If Linux Hello cannot open the database any more, for example after you started over or copied it from another computer, type its password here once."
+        ? "If Eggkeep cannot open the database any more, for example after you started over or copied it from another computer, type its password here once."
         : "Choose a password for the database and keep it somewhere safe: without it nobody can open the database elsewhere, not even with your PIN.";
 }
 // What the person can do with the database that is there.
 function nextSteps() {
-    return "To look inside, install the password manager KeePassXC, choose Open Database there and use the password of the database. To use the passkeys on another computer, copy the file to the same place there. Keep passwords out of this database: Linux Hello only opens it while it holds nothing but passkeys.";
+    return "To look inside, install the password manager KeePassXC, choose Open Database there and use the password of the database. To use the passkeys on another computer, copy the file to the same place there. Keep passwords out of this database: Eggkeep only opens it while it holds nothing but passkeys.";
 }
 
 // The words for passkeyFileResult: how the last set-up ended.
 function resultText(result) {
     if (result === "") return "";
     if (result === "running") return "Setting up the database…";
-    if (result === "ready") return "Your passkey database is ready. Linux Hello opens it with your PIN.";
+    if (result === "ready") return "Your passkey database is ready. Eggkeep opens it with your PIN.";
     if (result.indexOf("failure: not-recognised") === 0) return "The PIN is not right. Nothing was changed.";
     if (result.indexOf("locked") === 0) return "The PIN is locked after too many wrong tries. Try again later.";
-    if (result === "failure: timeout" || result === "NoAnswer" || result === "Unavailable") return "Linux Hello did not answer. Nothing was changed.";
+    if (result === "failure: timeout" || result === "NoAnswer" || result === "Unavailable") return "Eggkeep did not answer. Nothing was changed.";
     if (result.indexOf("failure") === 0) return "The database was not set up. Your PIN was right, so either the password does not open the database, it holds something besides passkeys, or the program that opens it did not run.";
     return "The database was not set up (" + result + ").";
 }

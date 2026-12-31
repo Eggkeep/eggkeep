@@ -1,0 +1,126 @@
+#!/bin/sh
+# On the first installation, and on one after a removal: asks in a dialog (debconf) where to use Eggkeep: sudo and, where they are
+# installed, the Plasma lock screen and the login screen SDDM. All are ticked, and without a person to ask
+# all are turned on. Where Google Chrome is installed it also asks whether Chrome should leave new passkeys to
+# Eggkeep. "dpkg-reconfigure eggkeep-desktop" asks again. Nothing is asked or changed on an upgrade, so that what the administrator turned off
+# stays off. The one exception is an upgrade from a version that could not do SDDM yet: there SDDM
+# follows sudo and the lock screen. A failure is said and is no failure of the installation: the
+# account password works as before.
+# The face is made ready where Howdy is installed. Howdy may also come later: dpkg then calls this script
+# with "triggered" (file triggers). eggkeep-face remembers what an administrator switched off.
+# What to do next is said by the trigger eggkeep-next-step, which dpkg runs when every package is set
+# up, so that it does not stand in the middle of other packages' lines (#774).
+set -e
+
+# The first version with "eggkeep-pam enable sddm" is newer than this one.
+before_sddm=0.0.0+git20261226220445
+
+next_step() {
+  line="**********************************************************************"
+  printf '\n%s\n\n' "$line"
+  if [ -c /dev/tpmrm0 ]; then
+    echo '  Eggkeep is installed. Next step: choose your PIN.'
+    echo
+    echo '  Open "Set up Eggkeep" from the application menu,'
+    echo '  or log out and in again: then it opens by itself.'
+    on=$(eggkeep-pam status | awk '$2 == "enabled" {
+      name = $1; if (name == "unlock") name = "the lock screen"; if (name == "sddm") name = "the login screen"
+      printf "%s%s", sep, name; sep = ", " }') || on=""
+    if [ -n "$on" ]; then printf '\n  Already turned on for: %s.\n' "$on"; fi
+    case "$on" in *sudo*|*"lock screen"*)
+      echo
+      echo '  IMPORTANT, once you have a PIN: sudo and the lock screen then want your PIN,'
+      echo '  NOT your password. To use your password there, type the word'
+      echo '  password and press Enter. Then type your password.' ;;
+    esac
+  else
+    echo '  Eggkeep is installed, but cannot be used yet.'
+    echo
+    echo '  This computer shows no TPM 2.0, the chip that keeps your PIN.'
+    echo '  Look for "TPM" in the firmware settings and turn it on.'
+  fi
+  printf '\n%s\n\n' "$line"
+}
+
+sddm() {
+  [ -e /etc/pam.d/sddm ] || return 0
+  eggkeep-pam enable sddm || echo "eggkeep-desktop: SDDM stays as it was" >&2
+}
+
+# Asks where to use Eggkeep, and turns it on there and off elsewhere.
+ask() {
+  values="sudo"; names="administrator commands (sudo)"
+  if ls /usr/lib/*/libexec/kscreenlocker_greet >/dev/null 2>&1; then
+    values="$values, unlock"; names="$names, the lock screen"
+  fi
+  if [ -e /etc/pam.d/sddm ]; then values="$values, sddm"; names="$names, the login screen"; fi
+  db_subst eggkeep-desktop/use-for values "$values"
+  db_subst eggkeep-desktop/use-for names "$names"
+  # On a reconfiguration the ticks show what is on now, also after a change with eggkeep-pam.
+  if [ "$1" = again ]; then
+    db_set eggkeep-desktop/use-for "$(eggkeep-pam status | awk '$2 == "enabled" && $1 != "login" { printf "%s%s", sep, $1; sep = ", " }')"
+  fi
+  db_input high eggkeep-desktop/use-for || true
+  # Another program's setting is changed only for somebody who says yes: without a person to ask it stays (#804).
+  chrome=no
+  if [ -d "${EK_CHROME:-/opt/google/chrome}" ]; then
+    if [ "$1" = again ]; then
+      case "$(eggkeep-chrome status)" in "Chrome does not save"*) now=true ;; *) now=false ;; esac
+      db_set eggkeep-desktop/chrome-passkeys "$now"
+    fi
+    db_input high eggkeep-desktop/chrome-passkeys || true
+    chrome=asked
+  fi
+  db_go || true
+  db_get eggkeep-desktop/use-for
+  chosen=$RET
+  if [ $chrome = asked ]; then db_get eggkeep-desktop/chrome-passkeys; chrome=$RET; fi
+  db_stop
+  for context in $(echo "$values" | tr -d ,); do
+    case ", $chosen, " in
+      *", $context, "*) eggkeep-pam enable "$context" || echo "eggkeep-desktop: $context stays as it was" >&2 ;;
+      *) eggkeep-pam disable "$context" || echo "eggkeep-desktop: $context stays as it was" >&2 ;;
+    esac
+  done
+  case "$chrome" in
+    true) eggkeep-chrome enable || echo "eggkeep-desktop: Chrome stays as it was" >&2 ;;
+    # A "no" at the first installation leaves alone what somebody set by hand.
+    false) if [ "$1" = again ]; then eggkeep-chrome disable || true; fi ;;
+  esac
+}
+
+# Tests point the two paths at files of their own.
+note=${EK_RUN:-/run}/eggkeep-desktop.install
+# Installed for the first time, or again after a removal (see the preinst).
+new=no
+if [ "$1" = configure ] && { [ -z "$2" ] || [ -e "$note" ]; }; then new=yes; fi
+
+asked=no
+if [ "$1" = configure ] && { [ $new = yes ] || [ -n "$DEBCONF_RECONFIGURE" ]; }; then
+  # From here on the output goes to stderr: debconf talks over stdout.
+  . "${EK_DEBCONF:-/usr/share/debconf/confmodule}"
+  asked=yes
+fi
+
+if [ "$1" = configure ] && [ -n "$DEBCONF_RECONFIGURE" ]; then
+  ask again
+elif [ $new = yes ]; then
+  ask first
+  rm -f "$note"
+  dpkg-trigger --no-await eggkeep-next-step
+elif [ "$1" = configure ] && dpkg --compare-versions "$2" lt "$before_sddm"; then
+  if eggkeep-pam status | grep -Eq '^(sudo|unlock) +enabled$'; then sddm; fi
+fi
+
+# Not in the run that asked: eggkeep-face may call pam-auth-update, which uses debconf too, and the two would
+# wait for each other for ever. The trigger eggkeep-next-step does it then, in a run of its own.
+if [ "$1" = triggered ] || { [ "$1" = configure ] && [ $asked = no ]; }; then
+  eggkeep-face auto || echo "eggkeep-desktop: the face is not ready; eggkeep-face status says why" >&2
+fi
+
+# $2 of "triggered" is the list of triggers, separated by spaces.
+if [ "$1" = triggered ]; then
+  case " $2 " in *" eggkeep-next-step "*) next_step ;; esac
+fi
+
+exit 0

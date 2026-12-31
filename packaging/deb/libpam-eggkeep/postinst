@@ -1,0 +1,29 @@
+#!/bin/sh
+# Says once, on the first install, how to turn Eggkeep on. Says nothing when eggkeep-desktop comes
+# with it, which turns Eggkeep on itself. A first install changes no PAM file. An upgrade changes only
+# files of something that is on: early versions left out "sudo -i", which has a file of its own, and KDE's
+# administrator window, and asked for Enter after a finger at the lock screen.
+set -e
+
+desktop() { dpkg-query -W -f='${db:Status-Status}' eggkeep-desktop 2>/dev/null | grep -qE '^(unpacked|half-configured|triggers|installed)'; }
+
+if [ "$1" = configure ] && [ -z "$2" ]; then
+  if ! grep -qsF "pam_eggkeep.so" /etc/pam.d/sudo /etc/pam.d/kde /etc/pam.d/login /etc/pam.d/sddm && ! desktop; then
+    line="**********************************************************************"
+    printf '\n%s\n\n' "$line"
+    echo '  Eggkeep is installed, but not turned on yet.'
+    echo
+    echo '  Next step, to use it for sudo:  sudo eggkeep-pam enable sudo'
+    printf '\n%s\n\n' "$line"
+  fi
+fi
+
+# Versions before this one may have left something out. The number needs all 14 digits of a version's time: dpkg compares
+# the digits as one number, so every version is newer than a date of 8 digits, and the step below was never done (#799).
+complete_before=0.0.0+git20270101000000
+
+if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt "$complete_before"; then
+  /usr/sbin/eggkeep-pam complete || echo 'eggkeep: "sudo -i" or the lock screen was left as it is' >&2
+fi
+
+exit 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turns Linux Hello's .deb files into a signed apt repository: a directory of static files that any web
+# Turns Eggkeep's .deb files into a signed apt repository: a directory of static files that any web
 # server can serve and that apt can install from. It publishes nothing.
 #
 #   packaging/deb/build-apt-repo.sh --key FINGERPRINT --out DIR SUITE=DIR_WITH_DEBS...
@@ -13,7 +13,7 @@
 # DIR gets pool/SUITE/ with the packages, and dists/SUITE/ with the index and the signed release file.
 # The index is also there under its checksum (by-hash): a cache can serve a new release file next to an
 # old index, and apt would then stop with "Hash Sum mismatch". If a suite has the package with the key
-# (build-keyring-deb.sh), DIR also gets a copy of it as linuxhello-archive-keyring_SUITE.deb: a computer
+# (build-keyring-deb.sh), DIR also gets a copy of it as eggkeep-archive-keyring_SUITE.deb: a computer
 # that does not know the repository yet needs an address for it that has no version in it.
 #
 # Fails closed: DIR must not exist yet, and it appears only when every suite is complete and every
@@ -86,7 +86,7 @@ take() {
     file="$repo/pool/$suite/${name}_${version//:/%3a}_$for_arch.deb"
     [[ ! -e "$file" ]] || die "$name $version is there twice for $suite"
     install -m644 "$deb" "$file"
-    if [[ "$name" == linuxhello-archive-keyring ]]; then
+    if [[ "$name" == eggkeep-archive-keyring ]]; then
       [[ ! -e "$repo/${name}_$suite.deb" ]] || die "$name is there in two versions for $suite"
       install -m644 "$deb" "$repo/${name}_$suite.deb"
     fi
@@ -109,7 +109,7 @@ index() {
 release() {
   local dist="$repo/dists/$1" file
   {
-    printf 'Origin: Linux Hello\nLabel: Linux Hello\nSuite: %s\nCodename: %s\n' "$1" "$1"
+    printf 'Origin: Eggkeep\nLabel: Eggkeep\nSuite: %s\nCodename: %s\n' "$1" "$1"
     printf 'Date: %s\n' "$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S UTC')"
     printf 'Architectures: %s\nComponents: main\nAcquire-By-Hash: yes\nSHA256:\n' "$arch"
     for file in "main/binary-$arch/Packages" "main/binary-$arch/Packages.gz"; do

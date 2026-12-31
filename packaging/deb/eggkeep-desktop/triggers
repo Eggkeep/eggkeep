@@ -1,0 +1,6 @@
+# Howdy, which recognises the face, is installed from outside Ubuntu and may come after Eggkeep: the
+# postinst then makes the face ready (eggkeep-face auto, #773).
+interest-noawait /lib/security/howdy
+interest-noawait /usr/lib/security/howdy
+# The postinst sets this one off itself at the first installation: it says the next step after everything else.
+interest-noawait eggkeep-next-step
