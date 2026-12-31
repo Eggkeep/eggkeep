@@ -20,6 +20,8 @@ Three pictures show the ways to sign in: the PIN, a finger and the face. One tha
 
 **The buttons "Restart" and "Shut down"** at the bottom right work without signing in, as on other login screens. The first press only asks, and the button then says "Press again" for five seconds, because somebody else may still be signed in and would lose what they have not saved. systemd-logind, the service that knows the sessions, does both; the greeter starts no program for it. A button is there only when logind says that it would do it.
 
+**"Caps Lock is on."** stands above the field while the answer is hidden and Caps Lock is on, because a password would then be refused without a reason that anybody could see. The greeter learns it from the lamp of the key, which Linux shows as a file in `/sys/class/leds`, and looks five times a second. With a keyboard that has no such lamp it says nothing. Which keyboard layout is used is not said yet ([#974](https://github.com/Eggkeep/eggkeep/issues/974)).
+
 **The person's picture** is the one that KDE's page *Users* sets. Ubuntu's service for accounts keeps it in `/var/lib/AccountsService/icons`. Without one the first letter of the name is shown.
 
 **Size and colours.** Every size follows the height and width of the screen, because cage enlarges nothing: on a laptop with many small pixels fixed sizes gave letters of less than two millimetres. The colours stand in one place in `Greeter.qml`, and a test measures that text has a contrast of at least 4.5 to its ground, and pictures, borders and the field at least 3, as the [Web Content Accessibility Guidelines](https://www.w3.org/TR/WCAG21/#contrast-minimum) ask. They are fixed, because nobody has signed in yet whose colour scheme could be asked.

@@ -515,6 +515,7 @@ TestCase {
                 screen.width = size[0];
                 screen.height = size[1];
                 screen.attemptJson = JSON.stringify(States.STATES[state].attempt || {});
+                screen.keyboard = createTemporaryObject(fakeKeyboard, test, { capsLock: true, lamp: true }); // one card more
                 waitForRendering(screen);
                 var restart = findChild(screen, "restart"), shutDown = findChild(screen, "shutDown");
                 if (!restart.visible) continue;
@@ -530,6 +531,65 @@ TestCase {
                 });
             }
         });
+    }
+
+    // A stand-in for the Keyboard object of the Agent Link: `lamp` is the lamp, which the screen sees when it looks.
+    Component {
+        id: fakeKeyboard
+        QtObject {
+            property bool capsLock: false
+            property bool lamp: false
+            function look() { capsLock = lamp; }
+        }
+    }
+
+    // A screen in state `index` with that stand-in and its lamp lit.
+    function screenWithCapsLock(index) {
+        var screen = screenIn(index);
+        screen.lampWait = 20;
+        screen.keyboard = createTemporaryObject(fakeKeyboard, test, { lamp: true });
+        return screen;
+    }
+
+    readonly property var capsCard: ({ severity: "warning", text: "Caps Lock is on." })
+
+    // Whether the screen says that Caps Lock is on.
+    function saysCapsLock(screen) {
+        return G.cards(screen.view).some(function (c) { return c.text === capsCard.text; });
+    }
+
+    function test_caps_lock_is_said_while_a_hidden_answer_is_asked() {
+        var pin = screenWithCapsLock(0);
+        tryVerify(function () { return saysCapsLock(pin); });
+        compare(G.cards(pin.view), [capsCard]);
+        var password = screenWithCapsLock(6);
+        tryVerify(function () { return saysCapsLock(password); });
+        compare(G.cards(password.view).pop(), capsCard, "beside the field, below the other cards");
+    }
+
+    function test_caps_lock_is_not_said_otherwise() {
+        verify(!saysCapsLock(screenIn(0)), "nobody to ask");
+        var screen = screenWithCapsLock(0);
+        tryVerify(function () { return saysCapsLock(screen); });
+        screen.greetd.secret = false;
+        verify(!saysCapsLock(screen), "the letters can be seen");
+        screen.greetd.secret = true;
+        verify(saysCapsLock(screen));
+        ["waiting", "refused", "signed-in", "started"].forEach(function (phase) {
+            screen.greetd.state = { phase: phase, lines: [] };
+            verify(!saysCapsLock(screen), phase);
+        });
+    }
+
+    function test_caps_lock_is_looked_at_again_and_again() {
+        var screen = screenWithCapsLock(0);
+        screen.keyboard.lamp = false;
+        wait(100);
+        verify(!saysCapsLock(screen));
+        screen.keyboard.lamp = true;
+        tryVerify(function () { return saysCapsLock(screen); });
+        screen.keyboard.lamp = false;
+        tryVerify(function () { return !saysCapsLock(screen); });
     }
 
     function test_signed_in_starts_the_chosen_desktop() {
