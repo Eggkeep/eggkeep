@@ -165,7 +165,7 @@ sudo eggkeep-pam enable login
 sudo eggkeep-greetd switch
 ```
 
-Nothing changes until you restart the computer.
+Nothing changes until you restart the computer. The login screen uses the keyboard layout of the computer, the one in `/etc/default/keyboard`, which Ubuntu asked for when it was installed. A layout that you chose only in your desktop's own settings does not count here.
 
 **Know another way in before you restart.** If the login screen does not work, press Ctrl+Alt+F3 for a text console and type your user name. It asks for your PIN; type the word `password` instead, and it asks for your account password. From there, or whenever you want your old login screen back:
 

@@ -223,6 +223,7 @@ finish $p
 p=eggkeep-greeter
 put $p 755 "$plasma/eggkeep-greeter" /usr/bin/eggkeep-greeter
 put $p 755 "$here/eggkeep-greetd" /usr/sbin/eggkeep-greetd
+put $p 755 "$here/eggkeep-login-screen" /usr/libexec/eggkeep/eggkeep-login-screen
 for f in "$root"/plasma/auth-prompt/io/github/Eggkeep/AuthPrompt/*; do put $p 644 "$f" "/usr/lib/eggkeep/qml/io/github/Eggkeep/AuthPrompt/$(basename "$f")"; done
 for f in "$root"/plasma/eggkeep-greeter/qml/*; do put $p 644 "$f" "/usr/share/eggkeep/greeter/$(basename "$f")"; done
 finish $p

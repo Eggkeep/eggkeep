@@ -2,13 +2,13 @@
 
 The Eggkeep Greeter is Eggkeep's own login screen: the screen where a person picks their account, signs in with a PIN, a fingerprint or their face, and the desktop starts. Most login screens (SDDM on KDE Plasma, GDM on GNOME) answer the sign-in questions themselves and show at most one line of what Eggkeep says, so a person cannot see that Eggkeep asks for a PIN, that the PIN was wrong, or that Eggkeep is locked for 12 minutes. This greeter shows all of it. This page says what the greeter shows, how it is built, and how to install and test it.
 
-**State:** built and tested in the desktop test VM of the workstation repository, with Eggkeep's PAM module, Plasma and Weston (see *Tests*). It is part of the prototype; no package ships it yet.
+**State:** built and tested in the desktop test VM of the workstation repository, with Eggkeep's PAM module, Plasma and Weston (see *Tests*). The package `eggkeep-greeter` ships it ([how to use it](../../docs/packages.md#use-the-login-screen)).
 
 ## How it fits together
 
 The greeter works with *greetd*, a small login service. greetd runs PAM (Pluggable Authentication Modules, the Linux system that asks modules such as Eggkeep's `pam_eggkeep` whether a person may sign in) and starts the chosen desktop as that person. It leaves the screen to a separate program, the *greeter*, and talks to it over a socket: it passes each of PAM's questions and lines with its kind (a visible or a hidden question, an information line or an error line) and waits for the answer ([greetd-ipc(7)](https://man.archlinux.org/man/greetd-ipc.7.en)). Eggkeep writes only that greeter. Because greetd starts the desktop from its session file, the greeter starts Plasma, GNOME, Weston or any other installed desktop. The decision is [ADR-0016's amendment of 2026-11-21](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0016-prompt-hosts.md), and how it is built is [ADR-0028's amendment of 2026-11-22](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0028-plasma-agent-backend.md).
 
-greetd runs the greeter under *cage*, a compositor that shows one program on the whole screen, as greetd's own user `_greetd`. Its configuration, `/etc/greetd/config.toml`, says so in one line: `command = "cage -s -- eggkeep-greeter"`.
+greetd runs the greeter under *cage*, a compositor that shows one program on the whole screen, as greetd's own user `_greetd`. Its configuration, `/etc/greetd/config.toml`, says so in one line. With the package that line is `command = "/usr/libexec/eggkeep/eggkeep-login-screen"`, a short script that gives cage the keyboard layout of the computer from `/etc/default/keyboard` and then runs `cage -s -- eggkeep-greeter`. Without it cage has an American keyboard, and an account password with other letters or signs could not be typed. The prototype's installer writes the `cage` line itself and still has that keyboard.
 
 The greeter has three parts:
 
