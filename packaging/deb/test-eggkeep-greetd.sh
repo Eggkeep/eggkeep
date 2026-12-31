@@ -77,7 +77,10 @@ unset XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIO
 mkdir "$dir/bin"; printf '#!/bin/sh\necho "$XKB_DEFAULT_MODEL|$XKB_DEFAULT_LAYOUT|$XKB_DEFAULT_VARIANT|$XKB_DEFAULT_OPTIONS|$*"\n' > "$dir/bin/cage"; chmod 755 "$dir/bin/cage"
 starts() { printf "$1" > "$dir/keyboard"; PATH="$dir/bin:$PATH" EGGKEEP_KEYBOARD="$dir/keyboard" "$here/eggkeep-login-screen"; }
 check "the login screen has the keyboard of the computer" '[ "$(starts "# a comment\nXKBMODEL=\"pc105\"\nXKBLAYOUT=\"dk\"\nXKBVARIANT=\"\"\nXKBOPTIONS=\"\"\n")" = "pc105|dk|||-s -- eggkeep-greeter" ]'
-check "several layouts, a variant and options are passed on" '[ "$(starts "XKBLAYOUT=us,de\nXKBVARIANT=,nodeadkeys\nXKBOPTIONS=grp:alt_shift_toggle\n")" = "|us,de|,nodeadkeys|grp:alt_shift_toggle|-s -- eggkeep-greeter" ]'
+check "several layouts, a variant and options are passed on" '[ "$(starts "XKBLAYOUT=us,de\nXKBVARIANT=,nodeadkeys\nXKBOPTIONS=grp:alt_shift_toggle\n")" = "|us,de|,nodeadkeys|grp:alt_shift_toggle,grp_led:scroll|-s -- eggkeep-greeter" ]'
+check "one layout changes no option" '[ "$(starts "XKBLAYOUT=dk\nXKBOPTIONS=compose:ralt\n")" = "|dk||compose:ralt|-s -- eggkeep-greeter" ]'
+check "with two layouts there is a way to change and a lamp" '[ "$(starts "XKBLAYOUT=us,dk\n")" = "|us,dk||grp:alt_shift_toggle,grp_led:scroll|-s -- eggkeep-greeter" ]'
+check "the way to change and the lamp of the computer stay" '[ "$(starts "XKBLAYOUT=us,dk\nXKBOPTIONS=grp:win_space_toggle,grp_led:num\n")" = "|us,dk||grp:win_space_toggle,grp_led:num|-s -- eggkeep-greeter" ]'
 check "a broken keyboard file still gives a login screen, and nothing in it is run" '[ "$(starts "XKBLAYOUT=\"\$(touch $dir/ran)\"\nif (\n")" = "||||-s -- eggkeep-greeter" ] && [ ! -e "$dir/ran" ]'
 rm "$dir/keyboard"
 check "without the file there is a login screen too" '[ "$(PATH="$dir/bin:$PATH" EGGKEEP_KEYBOARD="$dir/keyboard" "$here/eggkeep-login-screen")" = "||||-s -- eggkeep-greeter" ]'

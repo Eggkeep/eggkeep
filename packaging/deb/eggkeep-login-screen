@@ -17,4 +17,15 @@ for name in MODEL LAYOUT VARIANT OPTIONS; do
   value=$(setting "XKB$name")
   [ -z "$value" ] || export "XKB_DEFAULT_$name=$value"
 done
+
+# With several layouts: a way to change between them, and the Scroll Lock lamp to say that another than the first is in
+# use, because the login screen cannot learn it otherwise. What the computer has set for either stays.
+case ${XKB_DEFAULT_LAYOUT:-} in
+  *,*)
+    options=${XKB_DEFAULT_OPTIONS:-}
+    case ,$options in *,grp:*) ;; *) options=${options:+$options,}grp:alt_shift_toggle ;; esac
+    case ,$options in *,grp_led:*) ;; *) options=$options,grp_led:scroll ;; esac
+    export "XKB_DEFAULT_OPTIONS=$options"
+    ;;
+esac
 exec cage -s -- eggkeep-greeter

@@ -71,7 +71,7 @@ These are the things we would like to hear about most, because they depend on th
 - **Hardware:** Eggkeep has run on one real laptop so far. Every other computer, reader, camera and security chip is new.
 - **Other desktops** than KDE Plasma. The PIN works in `sudo`. The lock screens of GNOME and others were not tried.
 - **Ubuntu 24.04** on a real computer. It was tried in virtual machines only.
-- **Eggkeep's own login screen** does not show whether Caps Lock is on ([#966](https://github.com/Eggkeep/eggkeep/issues/966)) and has no screen reader ([#967](https://github.com/Eggkeep/eggkeep/issues/967)). If it recognises your face, any movement of the mouse signs you in, also one towards *Shut down*. SDDM, Kubuntu's login screen, stays possible.
+- **Eggkeep's own login screen** does not show in `0.1.0-alpha.1` whether Caps Lock is on ([#966](https://github.com/Eggkeep/eggkeep/issues/966), built since) and has no screen reader ([#967](https://github.com/Eggkeep/eggkeep/issues/967)). If it recognises your face, any movement of the mouse signs you in, also one towards *Shut down*. SDDM, Kubuntu's login screen, stays possible.
 - **KDE Wallet** stays closed after a sign-in with the PIN, a finger or your face, and asks for your password when a program needs it.
 - **Websites that accept only a built-in authenticator** do not offer Eggkeep, because it looks to them like a security key ([why](../README.md#websites-see-eggkeep-as-a-security-key)).
 - **Accounts from a company directory** sign in with their password only.

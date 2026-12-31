@@ -28,6 +28,9 @@ Window {
     // Restarts the computer and shuts it down, through logind.
     Power { id: power }
 
+    // Says whether Caps Lock is on.
+    Keyboard { id: keyboard }
+
     // Asks again now and then, so the warning goes once the Agent runs.
     Timer {
         interval: 5000
@@ -42,6 +45,7 @@ Window {
         reachable: agent.reachable
         attemptJson: attempt.stateJson
         power: power
+        keyboard: keyboard
         Component.onCompleted: {
             greetd.load();
             agent.ping();
