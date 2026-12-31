@@ -1,6 +1,7 @@
 //! The Agent asks logind, about the process the bus names, whether a `sudo` or `session` caller is
 //! at this machine before it starts a sensor (ADR-0023, amendments of 2026-11-23 and 2026-12-24; review
-//! finding R-04, #347). The bus is a real private `dbus-daemon` and logind is a fake on it that answers by process
+//! finding R-04, #347), and for the lock screen whether the person's session here is locked (amendment of
+//! 2026-12-30; R-37, #929). The bus is a real private `dbus-daemon` and logind is a fake on it that answers by process
 //! id. Needs the `dbus-daemon` binary (package `dbus-daemon`).
 
 mod common;
@@ -530,21 +531,177 @@ fn the_question_is_asked_about_the_process_the_bus_names() {
 }
 
 #[test]
-fn the_login_and_unlock_contexts_are_not_asked_about_a_session() {
-    // Decided so in the amendment: the login screen has no session of the person yet, and the lock
-    // screen is left for later. Nothing is asked, and nothing is refused.
-    let remote = Facts {
-        remote: true,
-        ..LOCAL
-    };
-    for context in ["login", "unlock"] {
-        let (methods, refusals, asked) = offered(context, Some(Mode::Session(remote)), LIMIT);
-        assert!(
-            methods.contains(&"fingerprint".to_string()),
-            "{context}: {methods:?}"
-        );
-        assert!(refusals.is_empty() && asked.is_empty(), "{context}");
+fn the_login_context_is_not_asked_about_a_session() {
+    // Decided so in the amendment: the login screen has no session of the person yet. Nothing is
+    // asked, and nothing is refused.
+    let (methods, refusals, asked) = offered("login", Some(Mode::Session(REMOTE)), LIMIT);
+    assert!(methods.contains(&"fingerprint".to_string()), "{methods:?}");
+    assert!(refusals.is_empty() && asked.is_empty());
+}
+
+/// The person's session at this computer while its screen is locked.
+const LOCKED: Facts = Facts {
+    locked: true,
+    ..LOCAL
+};
+
+/// What the whole lock screen and its part for the sensors are offered, and why the sensors are refused.
+fn at_the_lock_screen(logind: Option<Mode>, limit: Duration) -> [(Vec<String>, Vec<String>); 2] {
+    ["unlock", "unlock:sensors"].map(|context| {
+        let (methods, refusals, _) = offered(context, logind, limit);
+        let why = refusals.into_iter().map(|(_, reason)| reason).collect();
+        (sorted(methods), why)
+    })
+}
+
+/// Asserts that no sensor starts, for the one `reason`, and that the PIN stays where it was asked for.
+fn the_lock_screen_has_the_pin_only(
+    what: &str,
+    logind: Option<Mode>,
+    limit: Duration,
+    reason: &str,
+) {
+    let [whole, sensors] = at_the_lock_screen(logind, limit);
+    assert_eq!(whole.0, ["pin"], "{what}");
+    assert!(sensors.0.is_empty(), "{what}: {:?}", sensors.0);
+    assert_eq!(whole.1, [reason], "{what}");
+    assert_eq!(sensors.1, [reason], "{what}");
+}
+
+/// Asserts that the finger and the face start, and that nothing is recorded as refused.
+fn the_lock_screen_has_its_sensors(what: &str, logind: Mode) {
+    let [whole, sensors] = at_the_lock_screen(Some(logind), LIMIT);
+    assert_eq!(whole.0, ["face", "fingerprint", "pin"], "{what}");
+    assert_eq!(sensors.0, ["face", "fingerprint"], "{what}");
+    assert!(whole.1.is_empty() && sensors.1.is_empty(), "{what}");
+}
+
+/// P-105 (R-37, #929): see `docs/security/properties.md`.
+#[test]
+fn a_shell_over_ssh_gets_no_sensor_as_the_lock_screen() {
+    // The shell is in its own remote session. That the person's screen is locked does not help it.
+    for (what, facts) in [
+        ("a remote session", REMOTE),
+        (
+            "one that calls itself locked",
+            Facts {
+                locked: true,
+                ..REMOTE
+            },
+        ),
+        (
+            "one that names a seat",
+            Facts {
+                remote: true,
+                ..LOCKED
+            },
+        ),
+    ] {
+        the_lock_screen_has_the_pin_only(what, Some(Mode::Session(facts)), LIMIT, "remote");
     }
+}
+
+/// P-105: see `docs/security/properties.md`.
+#[test]
+fn the_lock_screen_gets_its_sensors_while_the_session_is_locked() {
+    for (what, logind) in [
+        (
+            "in no session, as Plasma's",
+            Mode::Managed(my_uid(), &[LOCKED]),
+        ),
+        (
+            "in the manager's session",
+            Mode::ManagerSession(my_uid(), &[LOCKED]),
+        ),
+        ("in the locked session itself", Mode::Session(LOCKED)),
+    ] {
+        the_lock_screen_has_its_sensors(what, logind);
+    }
+}
+
+/// P-105: see `docs/security/properties.md`.
+#[test]
+fn an_open_ssh_session_does_not_take_the_finger_from_the_lock_screen() {
+    for sessions in [&[LOCKED, REMOTE] as &[Facts], &[REMOTE, LOCKED]] {
+        the_lock_screen_has_its_sensors("no session", Mode::Managed(my_uid(), sessions));
+        the_lock_screen_has_its_sensors("the manager's", Mode::ManagerSession(my_uid(), sessions));
+    }
+}
+
+/// P-105: see `docs/security/properties.md`.
+#[test]
+fn no_sensor_for_unlock_while_the_screen_is_open() {
+    const BEHIND: Facts = Facts {
+        active: false,
+        ..LOCKED
+    };
+    const GREETER: Facts = Facts {
+        class: "greeter",
+        ..LOCKED
+    };
+    const FOREIGN: Facts = Facts {
+        foreign: true,
+        ..LOCKED
+    };
+    const FAR: Facts = Facts {
+        locked: true,
+        ..REMOTE
+    };
+    let me = my_uid();
+    for (what, logind, reason) in [
+        ("an open screen", Mode::Session(LOCAL), "inactive"),
+        (
+            "an open screen, asked from outside",
+            Mode::Managed(me, &[LOCAL]),
+            "inactive",
+        ),
+        (
+            "a session behind another one",
+            Mode::Session(BEHIND),
+            "inactive",
+        ),
+        (
+            "the same, asked from outside",
+            Mode::Managed(me, &[BEHIND]),
+            "inactive",
+        ),
+        ("a login screen", Mode::Managed(me, &[GREETER]), "no-seat"),
+        (
+            "another user's locked session",
+            Mode::Managed(me, &[FOREIGN]),
+            "no-seat",
+        ),
+        (
+            "only a remote session",
+            Mode::Managed(me, &[FAR]),
+            "no-seat",
+        ),
+        ("no session at all", Mode::Managed(me, &[]), "no-seat"),
+        (
+            "another user's program",
+            Mode::Managed(me + 1, &[LOCKED]),
+            "no-seat",
+        ),
+        ("a program of nobody", Mode::NoSession, "no-seat"),
+    ] {
+        the_lock_screen_has_the_pin_only(what, Some(logind), LIMIT, reason);
+    }
+}
+
+/// P-105: see `docs/security/properties.md`.
+#[test]
+fn a_logind_that_does_not_answer_leaves_the_lock_screen_the_pin() {
+    the_lock_screen_has_the_pin_only("not there", None, LIMIT, "unknown");
+    let short = Duration::from_millis(300);
+    the_lock_screen_has_the_pin_only("silent", Some(Mode::Silent), short, "unknown");
+}
+
+#[test]
+fn the_pin_part_of_the_lock_screen_asks_logind_nothing() {
+    // It starts no sensor, so there is nothing to refuse and nothing to record.
+    let (methods, refusals, asked) = offered("unlock:pin", Some(Mode::Session(REMOTE)), LIMIT);
+    assert_eq!(methods, ["pin"]);
+    assert!(refusals.is_empty() && asked.is_empty());
 }
 
 #[test]
