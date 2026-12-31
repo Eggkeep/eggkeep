@@ -194,18 +194,14 @@ function pictures(s) {
 // A line of pam_eggkeep that says that a finger and a face count only after the PIN.
 var PIN_FIRST = /PIN (first|once)|started again/i;
 
-// What stands above the field. The pictures say which methods there are, and nobody has to press Enter after a finger
-// or a face, so the greeter has a shorter sentence than PAM's question for Eggkeep's own questions.
+// What stands above the field: PAM's question, but nothing for Eggkeep's own questions about the PIN, because the
+// pictures say what to do and the field says that it takes the PIN. While the PIN is locked the field takes something
+// else, so that is said.
 function prompt(s) {
+    // The field says "Password" itself.
+    if (/^password:?\s*$/i.test(s.question || "")) return "";
     if (!eggkeepWaits(s)) return s.question || "";
-    var can = usable(s);
-    var ways = [];
-    if ((s.question || "").indexOf("PIN") === 0) ways.push("type your PIN");
-    else ways.push("type your account password");
-    if (can.indexOf("fingerprint") >= 0) ways.push("touch the fingerprint reader");
-    if (can.indexOf("face") >= 0) ways.push("look at the camera");
-    var text = ways.length === 1 ? ways[0] : ways.slice(0, -1).join(", ") + " or " + ways[ways.length - 1];
-    return text.charAt(0).toUpperCase() + text.slice(1) + ".";
+    return s.question.indexOf("PIN") === 0 ? "" : "Your PIN is locked. Type your account password.";
 }
 
 // Which sensor recognised the person in the sign-in that runs: "fingerprint", "face" or "".

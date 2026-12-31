@@ -69,7 +69,7 @@ Rectangle {
         present: present
     })
 
-    color: "#1d2433"
+    color: colours.ground
     width: 1024
     height: 640
 
@@ -85,7 +85,47 @@ Rectangle {
         asynchronous: true
         visible: status === Image.Ready
         // Darker, so that white text can be read on any picture.
-        Rectangle { anchors.fill: parent; color: "#1d2433"; opacity: 0.55 }
+        Rectangle { anchors.fill: parent; color: screen.colours.ground; opacity: 0.45 }
+    }
+
+    // Every size on this screen is a multiple of this one, so that the text is as easy to read on a laptop with many small
+    // pixels as on a large monitor: cage, unlike a desktop, does not enlarge anything.
+    property real u: Math.max(0.8, Math.min(width / 1100, height / 720))
+    // The date under the clock; the demo fixes it.
+    property string today: Qt.formatDate(new Date(), "dddd d MMMM")
+
+    // The colours, in one place; tests/tst_greeter.qml measures whether they can be told apart. They are fixed, because
+    // nobody has signed in yet whose colour scheme could be asked.
+    readonly property QtObject colours: QtObject {
+        readonly property color ground: "#1d2433"
+        readonly property color panel: "#121824"      // behind everything in the middle
+        readonly property color text: "#fcfcfc"
+        readonly property color quiet: "#c8cdd2"      // the second line of something
+        readonly property color off: "#98a2b0"        // a method that cannot be used now
+        readonly property color ready: "#f8982a"
+        readonly property color done: "#3ccf7e"
+        readonly property color failed: "#ff7b72"
+        readonly property color field: "#fcfcfc"      // white, so that nobody has to look for it
+        readonly property color fieldText: "#1d2433"
+        readonly property color fieldHint: "#5a6472"
+        readonly property color act: "#1b6fb5"        // the ground of white text
+        readonly property color line: "#8a94a3"       // the border of a button
+        readonly property color focus: "#8fc3da"
+    }
+
+    // A button beside the main thing: a border says that it is one, and a thicker one that the keyboard is there.
+    component Quiet: Button {
+        id: quiet
+        font.pixelSize: 16 * screen.u
+        leftPadding: 18 * screen.u
+        rightPadding: leftPadding
+        implicitHeight: 44 * screen.u
+        contentItem: Text { text: quiet.text; font: quiet.font; color: screen.colours.text; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter }
+        background: Rectangle {
+            radius: 6 * screen.u
+            color: quiet.down ? "#3a465a" : quiet.hovered ? "#2c3647" : screen.colours.panel
+            border { width: quiet.visualFocus ? 3 : 1; color: quiet.visualFocus ? screen.colours.focus : screen.colours.line }
+        }
     }
 
     // Starts a sign-in for the chosen person.
@@ -217,51 +257,105 @@ Rectangle {
         onTriggered: screen.greetd.start(screen.desktop)
     }
 
-    Text {
-        objectName: "clock"
-        text: screen.clock
-        color: "#fcfcfc"
-        font.pixelSize: 14
+    // Darker towards the top, so that the logo's line and the clock can be read on a light wallpaper too.
+    Rectangle {
+        objectName: "top"
+        visible: back.visible
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: 190 * screen.u
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.alpha(screen.colours.ground, 0.9) }
+            GradientStop { position: 0.55; color: Qt.alpha(screen.colours.ground, 0.7) }
+            GradientStop { position: 1; color: Qt.alpha(screen.colours.ground, 0) }
+        }
+    }
+
+    // Whose screen this is. The tile, because it is the one drawing of the logo that may stand on any picture (brand guide).
+    Row {
+        objectName: "brand"
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: 24 * screen.u
+        spacing: 14 * screen.u
+        Image {
+            objectName: "logo"
+            source: "eggkeep.svg"
+            width: 56 * screen.u; height: width
+            sourceSize.width: 256
+            sourceSize.height: 256
+            Accessible.role: Accessible.Graphic
+            Accessible.name: "The Eggkeep logo, a waving penguin with an egg on its feet"
+        }
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            Text { text: "Eggkeep"; color: screen.colours.text; font.pixelSize: 24 * screen.u; font.bold: true }
+            Text { objectName: "motto"; text: "Your secret never leaves the nest."; color: screen.colours.quiet; font.pixelSize: 16 * screen.u }
+        }
+    }
+
+    Column {
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.margins: 18
+        anchors.margins: 24 * screen.u
+        Text { objectName: "clock"; text: screen.clock; color: screen.colours.text; font.pixelSize: 28 * screen.u; anchors.right: parent.right }
+        Text { objectName: "today"; text: screen.today; color: screen.colours.quiet; font.pixelSize: 16 * screen.u; anchors.right: parent.right }
     }
     Timer {
         interval: 10000
         running: true
         repeat: true
-        onTriggered: screen.clock = Qt.formatTime(new Date(), "hh:mm")
+        onTriggered: { screen.clock = Qt.formatTime(new Date(), "hh:mm"); screen.today = Qt.formatDate(new Date(), "dddd d MMMM"); }
+    }
+
+    // One dark ground under everything in the middle, so that it can be read on every wallpaper and is seen as one thing.
+    Rectangle {
+        objectName: "panel"
+        anchors.centerIn: middle
+        width: middle.width + 72 * screen.u
+        height: middle.height + 56 * screen.u
+        radius: 16 * screen.u
+        color: screen.colours.panel
+        opacity: 0.86
+        border { width: 1; color: "#3a465a" }
     }
 
     Column {
         id: middle
-        width: Math.min(parent.width - 40, 560)
+        width: Math.min(parent.width - 112 * screen.u, 480 * screen.u)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: -20
-        spacing: 14
+        spacing: 16 * screen.u
 
-        // The other people, small, when there is more than one.
+        // The people, when there is more than one, with their names: a letter alone says too little.
         Row {
             visible: screen.people.length > 1
-            spacing: 10
+            spacing: 10 * screen.u
             anchors.horizontalCenter: parent.horizontalCenter
             Repeater {
                 model: screen.people
-                delegate: Rectangle {
+                delegate: Quiet {
+                    id: who
                     required property var modelData
                     required property int index
-                    width: 30; height: 30; radius: 15
-                    color: index === screen.person ? "#3daee9" : "#4d5459"
-                    Text { anchors.centerIn: parent; text: G.initial(modelData.name); color: "#fcfcfc"; font.bold: true }
-                    MouseArea { anchors.fill: parent; onClicked: screen.choose(index) }
+                    readonly property bool chosen: index === screen.person
+                    objectName: "person-" + modelData.account
+                    text: modelData.name
+                    implicitHeight: 40 * screen.u
+                    font.bold: chosen
+                    onClicked: screen.choose(index)
+                    Accessible.checked: chosen
+                    background: Rectangle {
+                        radius: height / 2
+                        color: who.chosen ? screen.colours.act : who.hovered ? "#2c3647" : "transparent"
+                        border { width: who.visualFocus ? 3 : 1; color: who.visualFocus ? screen.colours.focus : who.chosen ? screen.colours.act : screen.colours.line }
+                    }
                 }
             }
         }
 
         // The picture with the ring.
         Item {
-            width: 92; height: 92
+            width: 116 * screen.u; height: width
             anchors.horizontalCenter: parent.horizontalCenter
             Canvas {
                 id: ring
@@ -269,26 +363,28 @@ Rectangle {
                 property string tone: G.ring(screen.view)
                 anchors.fill: parent
                 onToneChanged: requestPaint()
+                onWidthChanged: requestPaint()
                 onPaint: {
                     var c = getContext("2d");
                     c.reset();
-                    c.lineWidth = 3;
-                    c.strokeStyle = tone === "success" ? "#27ae60" : tone === "error" ? "#ed1515"
-                        : tone === "off" ? "#6e7680" : "#3daee9";
+                    c.lineWidth = 4 * screen.u;
+                    c.strokeStyle = tone === "success" ? screen.colours.done : tone === "error" ? screen.colours.failed
+                        : tone === "off" ? screen.colours.off : screen.colours.focus;
                     c.setLineDash(tone === "busy" ? [4, 4] : []);
                     c.beginPath();
-                    c.arc(width / 2, height / 2, width / 2 - 3, 0, 2 * Math.PI);
+                    c.arc(width / 2, height / 2, width / 2 - 3 * screen.u, 0, 2 * Math.PI);
                     c.stroke();
                 }
             }
             Rectangle {
-                width: 72; height: 72; radius: 36
+                id: face
+                width: 92 * screen.u; height: width; radius: width / 2
                 anchors.centerIn: parent
-                color: "#3daee9"
+                color: screen.colours.act
                 Text {
                     anchors.centerIn: parent
                     text: G.initial(screen.people.length ? screen.people[screen.person].name : "")
-                    color: "#fcfcfc"; font.pixelSize: 30; font.bold: true
+                    color: screen.colours.text; font.pixelSize: 40 * screen.u; font.bold: true
                     visible: !photo.there
                 }
             }
@@ -298,8 +394,8 @@ Rectangle {
                 objectName: "picture"
                 visible: false
                 source: screen.people.length && screen.pictureFolder ? screen.pictureFolder + screen.people[screen.person].account : ""
-                sourceSize.width: 144
-                sourceSize.height: 144
+                sourceSize.width: 256
+                sourceSize.height: 256
                 fillMode: Image.PreserveAspectCrop
                 onStatusChanged: photo.load()
             }
@@ -309,7 +405,7 @@ Rectangle {
                 id: photo
                 objectName: "photo"
                 property bool there: false
-                width: 72; height: 72
+                width: face.width; height: width
                 anchors.centerIn: parent
                 function load() {
                     if (file.status === Image.Ready && available) loadImage(file.source);
@@ -318,58 +414,63 @@ Rectangle {
                 }
                 onAvailableChanged: load()
                 onImageLoaded: load()
+                onWidthChanged: requestPaint()
                 onPaint: {
                     var c = getContext("2d");
                     c.reset();
                     if (!there) return;
-                    c.beginPath(); c.arc(36, 36, 36, 0, 2 * Math.PI); c.clip();
-                    var scale = 72 / Math.min(file.implicitWidth, file.implicitHeight);
+                    c.beginPath(); c.arc(width / 2, width / 2, width / 2, 0, 2 * Math.PI); c.clip();
+                    var scale = width / Math.min(file.implicitWidth, file.implicitHeight);
                     var w = file.implicitWidth * scale, h = file.implicitHeight * scale;
-                    c.drawImage(file.source, (72 - w) / 2, (72 - h) / 2, w, h);
+                    c.drawImage(file.source, (width - w) / 2, (width - h) / 2, w, h);
                 }
             }
         }
         Text {
             objectName: "name"
+            // With several people the chosen button above says it.
+            visible: screen.people.length <= 1
             text: screen.people.length ? screen.people[screen.person].name : "No account to sign in to"
-            color: "#fcfcfc"; font.pixelSize: 17; font.bold: true
-            anchors.horizontalCenter: parent.horizontalCenter
+            color: screen.colours.text; font.pixelSize: 26 * screen.u; font.bold: true
+            width: parent.width
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
         }
 
         // The three ways to sign in, grey where one cannot be used now.
         Row {
             objectName: "methods"
             visible: screen.reachable && !G.signedIn(screen.view)
-            spacing: 26
             anchors.horizontalCenter: parent.horizontalCenter
             Repeater {
                 model: G.pictures(screen.view)
                 delegate: Column {
                     id: way
                     required property var modelData
+                    readonly property bool off: modelData.tone === "off"
                     objectName: "method-" + modelData.method
-                    width: 104
-                    spacing: 5
-                    opacity: modelData.tone === "off" ? 0.4 : 1
+                    width: 156 * screen.u
+                    spacing: 4 * screen.u
                     Accessible.role: Accessible.StaticText
                     Accessible.name: modelData.title + ": " + modelData.detail
                     MethodPicture {
                         objectName: "picture-" + way.modelData.method
                         kind: way.modelData.method
-                        ink: way.modelData.tone === "done" ? "#27ae60" : way.modelData.tone === "failed" ? "#ed1515"
-                            : way.modelData.tone === "off" ? "#a1a9b1" : "#f8982a"
-                        width: 52; height: 52
+                        ink: way.modelData.tone === "done" ? screen.colours.done : way.modelData.tone === "failed" ? screen.colours.failed
+                            : way.off ? screen.colours.off : screen.colours.ready
+                        width: 64 * screen.u; height: width
+                        opacity: way.off ? 0.6 : 1
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     Text {
                         text: way.modelData.title
-                        color: "#fcfcfc"; font.pixelSize: 13; font.bold: true
+                        color: way.off ? screen.colours.off : screen.colours.text; font.pixelSize: 18 * screen.u; font.bold: !way.off
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     Text {
                         text: way.modelData.detail
-                        color: way.modelData.tone === "failed" ? "#ff8a80" : "#c8cdd2"
-                        font.pixelSize: 12
+                        color: way.modelData.tone === "failed" ? screen.colours.failed : way.off ? screen.colours.off : screen.colours.quiet
+                        font.pixelSize: 16 * screen.u
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
@@ -385,72 +486,81 @@ Rectangle {
                 required property var modelData
                 severity: modelData.severity
                 text: modelData.text
+                size: 16 * screen.u
                 // As wide as its text, up to the column's width.
-                width: Math.min(measure.advanceWidth + 44, middle.width)
+                width: Math.min(measure.advanceWidth + 4 * size, middle.width)
                 anchors.horizontalCenter: parent.horizontalCenter
-                TextMetrics { id: measure; font.pixelSize: 13; text: modelData.text }
+                TextMetrics { id: measure; font.pixelSize: 16 * screen.u; text: modelData.text }
             }
         }
 
         Text {
             objectName: "question"
-            visible: G.asking(screen.view)
+            visible: text !== "" && G.asking(screen.view)
             text: G.prompt(screen.view)
-            color: "#fcfcfc"; font.pixelSize: 14
+            color: screen.colours.text; font.pixelSize: 18 * screen.u
             width: parent.width
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
         }
         Row {
-            spacing: 6
+            topPadding: 6 * screen.u
+            spacing: 8 * screen.u
             visible: G.asking(screen.view) || screen.greetd.phase === "refused"
             anchors.horizontalCenter: parent.horizontalCenter
             TextField {
                 id: field
                 objectName: "field"
                 visible: G.asking(screen.view)
-                width: 260
+                width: 340 * screen.u
+                height: 50 * screen.u
+                leftPadding: 16 * screen.u
+                font.pixelSize: 20 * screen.u
                 echoMode: screen.greetd.secret ? TextInput.Password : TextInput.Normal
                 placeholderText: G.placeholder(screen.view)
-                placeholderTextColor: "#a1a9b1"
-                color: "#fcfcfc"
-                background: Rectangle { color: "#31363b"; border.color: "#4d5459"; radius: 3 }
+                placeholderTextColor: screen.colours.fieldHint
+                color: screen.colours.fieldText
+                selectionColor: screen.colours.act
+                background: Rectangle { color: screen.colours.field; radius: 6 * screen.u; border { width: field.activeFocus ? 3 : 1; color: field.activeFocus ? screen.colours.focus : screen.colours.line } }
                 onAccepted: screen.submit()
                 Keys.priority: Keys.BeforeItem
                 Keys.onPressed: function (event) { screen.present = true; event.accepted = false; }
             }
-            Button {
+            Quiet {
+                id: go
                 objectName: "go"
                 text: screen.greetd.phase === "refused" ? "Try again" : "→"
+                Accessible.name: screen.greetd.phase === "refused" ? "Try again" : "Sign in"
                 onClicked: screen.submit()
-                height: field.implicitHeight
+                height: 50 * screen.u
                 width: screen.greetd.phase === "refused" ? implicitWidth : height
-                palette.button: "#3daee9"
-                palette.buttonText: "#fcfcfc"
+                leftPadding: screen.greetd.phase === "refused" ? 18 * screen.u : 0
+                font.pixelSize: (screen.greetd.phase === "refused" ? 18 : 30) * screen.u
+                font.bold: true
+                background: Rectangle {
+                    radius: 6 * screen.u
+                    color: go.down ? "#155a94" : screen.colours.act
+                    border { width: go.visualFocus ? 3 : 0; color: screen.colours.focus }
+                }
             }
         }
-        Button {
+        Quiet {
             objectName: "lookAgain"
             text: "Look at the camera again"
             visible: G.offerLookAgain(screen.view, screen.faceOver, field.text !== "")
             anchors.horizontalCenter: parent.horizontalCenter
             onClicked: screen.lookAgain()
-            palette.button: "#31363b"
-            palette.buttonText: "#fcfcfc"
         }
     }
 
-    Button {
+    Quiet {
         objectName: "password"
         text: screen.password ? "Sign in with Eggkeep instead" : "Sign in with password"
         visible: (screen.password && screen.reachable && !G.signedIn(screen.view)) || G.offerPassword(screen.view)
         anchors.left: parent.left
         anchors.bottom: parent.bottom
-        anchors.margins: 14
-        height: desktopMenu.height
+        anchors.margins: 24 * screen.u
         onClicked: screen.password ? screen.useEggkeep() : screen.usePassword()
-        palette.button: "#31363b"
-        palette.buttonText: "#fcfcfc"
     }
 
     ComboBox {
@@ -459,16 +569,28 @@ Rectangle {
         model: screen.desktops
         currentIndex: screen.desktop
         onActivated: function (index) { screen.desktop = index; }
+        // With one desktop there is nothing to choose.
+        visible: screen.desktops.length > 1
         displayText: "Desktop: " + currentText
-        width: 260
+        width: 290 * screen.u
+        height: 44 * screen.u
+        font.pixelSize: 16 * screen.u
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.margins: 14
-        palette.button: "#31363b"
-        palette.buttonText: "#fcfcfc"
-        palette.window: "#31363b"
-        palette.text: "#fcfcfc"
-        palette.base: "#31363b"
-        palette.highlight: "#3daee9"
+        anchors.margins: 24 * screen.u
+        leftPadding: 16 * screen.u
+        contentItem: Text { text: desktopMenu.displayText; font: desktopMenu.font; color: screen.colours.text; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+        background: Rectangle {
+            radius: 6 * screen.u
+            color: screen.colours.panel
+            border { width: desktopMenu.visualFocus ? 3 : 1; color: desktopMenu.visualFocus ? screen.colours.focus : screen.colours.line }
+        }
+        palette.window: screen.colours.panel
+        palette.text: screen.colours.text
+        palette.base: screen.colours.panel
+        palette.dark: screen.colours.text
+        palette.highlight: screen.colours.act
+        palette.highlightedText: screen.colours.text
+        palette.buttonText: screen.colours.text
     }
 }
