@@ -1,10 +1,11 @@
 //! The Agent Link: the QML plugin `io.github.Eggkeep.AgentLink` through which Eggkeep's
 //! Plasma screens (the greeter, the part in KDE's lock screen) reach the Eggkeep Agent, because
-//! QML cannot speak D-Bus itself (ADR-0028). It gives QML five objects: `AgentLink`, that follows a
+//! QML cannot speak D-Bus itself (ADR-0028). It gives QML six objects: `AgentLink`, that follows a
 //! sign-in attempt and hands the shared Auth Prompt its state as JSON, `AgentSettings`, through
 //! which the settings page reads and changes the caller's own settings (#322), `PasskeyRequest`, through
 //! which the prompt window shows and answers a waiting passkey request (#646), `LoginPage`, through which the settings page
-//! changes the login screen (ADR-0039), and `Greetd`, through which
+//! changes the login screen (ADR-0039), `Power`, through which the greeter restarts the computer and shuts it down
+//! (#965), and `Greetd`, through which
 //! Eggkeep's greeter talks to greetd, the login service that runs PAM and starts the desktop
 //! (ADR-0028, amendment of 2026-11-22).
 //!
@@ -24,6 +25,7 @@ mod link;
 mod login;
 mod pages;
 mod passkey;
+mod power;
 mod sessions;
 mod settings;
 #[cfg(test)]
