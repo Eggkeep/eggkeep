@@ -221,6 +221,9 @@ TestCase {
         var screen = askingWithFace("PIN (or look at the camera and press Enter): ");
         screen.begin();
         tryVerify(function () { return findChild(screen, "lookAgain").visible; }, 2000);
+        // Visible is not yet in its place: the column moves its items before the next picture, and on a busy computer
+        // the click came first and missed.
+        verify(waitForItemPolished(findChild(screen, "lookAgain").parent));
         mouseClick(findChild(screen, "lookAgain"));
         compare(screen.greetd.calls, ["begin alex", "cancel", "begin alex"]);
         // The new attempt has its own face check, so the button goes until that one is over.
