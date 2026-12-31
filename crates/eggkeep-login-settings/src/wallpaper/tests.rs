@@ -16,16 +16,12 @@ fn file(bytes: &[u8]) -> File {
 }
 
 #[test]
-fn a_png_and_a_jpeg_are_taken_and_everybody_may_read_them() {
+fn a_png_and_a_jpeg_are_taken() {
     let (_dir, store) = store();
     assert!(!store.is_set());
     for picture in [PNG, b"\xff\xd8\xff\xe0 a photo"] {
         store.set(file(picture)).unwrap();
         assert_eq!(fs::read(store.path()).unwrap(), picture);
-        assert_eq!(
-            fs::metadata(store.path()).unwrap().permissions().mode() & 0o777,
-            0o644
-        );
     }
 }
 

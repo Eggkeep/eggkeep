@@ -109,12 +109,18 @@ fn what_is_set_is_read_from_both_services() {
         picture: path.to_string(),
     };
     assert_eq!(block_on(read(&page)), there);
-    let (page, _log, _daemon, _others) = world("/nowhere/.face");
-    assert_eq!(
-        block_on(read(&page)).picture,
-        "",
-        "a file that is not there is no picture"
-    );
+}
+
+#[test]
+fn a_picture_that_is_not_there_is_none() {
+    let there = tempfile::NamedTempFile::new().unwrap();
+    let state = |picture: &str| State {
+        picture: picture.to_string(),
+        ..State::default()
+    };
+    let path = there.path().to_str().unwrap();
+    assert_eq!(state(path).with_a_real_picture().picture, path);
+    assert_eq!(state("/nowhere/.face").with_a_real_picture().picture, "");
 }
 
 #[test]

@@ -124,14 +124,21 @@ async fn read(connection: &Connection) -> State {
         let proxy =
             zbus::Proxy::new(connection, ACCOUNTS, path, "org.freedesktop.Accounts.User").await;
         if let Ok(proxy) = proxy {
-            let file: String = proxy.get_property("IconFile").await.unwrap_or_default();
-            // AccountsService names a file in the home directory also when there is none.
-            if Path::new(&file).is_file() {
-                state.picture = file;
-            }
+            state.picture = proxy.get_property("IconFile").await.unwrap_or_default();
         }
     }
     state
+}
+
+impl State {
+    /// Without a picture whose file is not there: AccountsService names one in the home directory also when there is
+    /// none (`a_picture_that_is_not_there_is_none`).
+    fn with_a_real_picture(mut self) -> Self {
+        if !Path::new(&self.picture).is_file() {
+            self.picture.clear();
+        }
+        self
+    }
 }
 
 /// The word for `result` of a call that failed (`an_error_is_told_by_its_name`).
@@ -251,6 +258,7 @@ impl LoginPage {
                 };
                 (read(&connection).await, result)
             });
+            let state = state.with_a_real_picture();
             let _ = qt_thread.queue(move |mut object| {
                 object.as_mut().set_installed(state.installed);
                 object.as_mut().set_enabled(state.enabled);

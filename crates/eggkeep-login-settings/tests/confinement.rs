@@ -104,6 +104,18 @@ fn the_service_runs_no_program_and_has_no_rights() {
 }
 
 #[test]
+fn the_login_screen_may_read_the_wallpaper_and_only_the_service_may_write_it() {
+    let unit = read("systemd/eggkeep-login-settings.service");
+    for line in [
+        "UMask=0022",
+        "StateDirectoryMode=0755",
+        "StateDirectory=eggkeep-login-screen",
+    ] {
+        assert!(unit.lines().any(|l| l == line), "{line}");
+    }
+}
+
+#[test]
 fn the_two_steps_take_no_input() {
     for unit in ["on", "off"] {
         let text = read(&format!("systemd/eggkeep-login-screen-{unit}.service"));

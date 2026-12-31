@@ -5,9 +5,9 @@
 //!
 //! C4 component: `wallpaperStore`
 
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 /// The most bytes a wallpaper may have: 20 MB. A photo of a phone has less.
@@ -110,21 +110,15 @@ impl Store {
     }
 }
 
-/// Copies `from` to a new file at `to`, readable by everybody, and counts the bytes again: the file may grow while it
-/// is read.
+/// Copies `from` to a new file at `to` and counts the bytes again: the file may grow while it is read. Who may read the
+/// copy is the unit's decision (`UMask=` in `eggkeep-login-settings.service`): the login screen runs as another account.
 fn copy(from: File, to: &Path) -> Result<(), Refused> {
     let _ = fs::remove_file(to);
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(to)?;
+    let mut out = File::create_new(to)?;
     let copied = io::copy(&mut from.take(LIMIT + 1), &mut out)?;
     if copied > LIMIT {
         return Err(Refused::TooLarge);
     }
-    // The unit's umask would take the others' right to read away.
-    out.set_permissions(Permissions::from_mode(0o644))?;
     out.flush()?;
     Ok(out.sync_all()?)
 }
