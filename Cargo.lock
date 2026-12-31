@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-agent"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "argon2",
  "async-io",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-ctap"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-io",
  "ciborium",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-ctl"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-io",
  "eggkeep-agent",
@@ -448,14 +448,14 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-dbus"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "eggkeep-face-helper"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "rustix",
  "tempfile",
@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-kpxc-bridge"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "eggkeep-dbus",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-login-settings"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-io",
  "eggkeep-dbus",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-tpm-provider"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "eggkeep-dbus",
  "eggkeep-tpm-provider",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "pam-eggkeep"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "eggkeep-dbus",
  "libc",

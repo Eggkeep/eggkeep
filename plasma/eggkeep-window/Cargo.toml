@@ -1,7 +1,7 @@
 [package]
 name = "eggkeep-window"
 description = "Opens one QML window and runs it: shared by Eggkeep's greeter, passkey window and setup wizard"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2021"
 rust-version = "1.85"
 license = "LGPL-3.0-or-later"
