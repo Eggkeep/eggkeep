@@ -1,74 +1,92 @@
 #!/usr/bin/env bash
-# Build the release artifacts for one crate tag and write them to dist/:
-# the binaries (bin and cdylib targets), a source archive, a CycloneDX SBOM
-# and SHA256SUMS. Used by the release workflow; runs the same way locally.
+# Builds the files of a release. All of Eggkeep has one version and one tag, such as eggkeep-v0.1.0-alpha.1
+# (GOVERNANCE.md, Releases). Used by the release workflow; it runs the same way on your own computer, and it
+# signs and publishes nothing.
 #
-#   scripts/ci/release-build.sh <tag>      e.g. agent-v0.1.0
+#   scripts/ci/release-build.sh packages <tag>     on each supported Ubuntu release: builds and checks its
+#                                                  packages and writes release/eggkeep-<version>-ubuntu<release>.tar
+#   scripts/ci/release-build.sh bundle <tag>       once, with those files of every release in release/: adds the
+#                                                  source archive, the SBOM and SHA256SUMS, and writes dist/
 #
-# Fails closed: unknown tag prefix, a tag version that differs from the crate
-# version, a dirty tree or a crate with no binary targets stops the build.
+# One .tar holds the packages of one Ubuntu release, so that a person downloads one file. The name of a package has
+# a ~ in it, which GitHub changes in the names of a release's files; inside the .tar it stays.
+#
+# Fails closed: a tag that is no eggkeep tag, a version that differs anywhere, a changed tree, a package
+# that does not pass its checks, or an Ubuntu release that is missing stops it.
 set -euo pipefail
+umask 022
 
-tag="${1:?usage: release-build.sh <tag>  e.g. agent-v0.1.0}"
+die() { echo "release-build: $*" >&2; exit 1; }
+what="${1:-}"
+tag="${2:-}"
+[[ "$what" =~ ^(packages|bundle)$ && -n "$tag" ]] || { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
-for tool in jq cargo-cyclonedx; do
-  command -v "$tool" >/dev/null || { echo "$tool is not installed" >&2; exit 1; }
+# The Ubuntu releases a release is for. The bundle needs every one of them.
+supported="24.04 26.04"
+
+[[ "$tag" =~ ^eggkeep-v([0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?)$ ]] \
+  || die "'$tag' is not a release tag such as eggkeep-v0.1.0-alpha.1"
+version="${BASH_REMATCH[1]}"
+for manifest in Cargo.toml plasma/Cargo.toml; do
+  other="$(cargo metadata --manifest-path "$manifest" --format-version 1 --no-deps --locked |
+    jq -r --arg v "$version" '.packages[] | select(.version != $v) | "\(.name) \(.version)"')"
+  [[ -z "$other" ]] || die "$tag says $version, but in $manifest: $other"
+done
+[[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the working tree has changes; a release comes from a clean checkout"
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+export SOURCE_DATE_EPOCH
+# The same files give the same archive: fixed order, times and owner.
+pack() { tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf "$1" -C "$2" "$3"; }
+
+if [[ "$what" == packages ]]; then
+  # shellcheck source=/dev/null
+  . /etc/os-release
+  [[ " $supported " == *" ${VERSION_ID:-} "* ]] || die "Ubuntu ${VERSION_ID:-?} is not one of: $supported"
+  name="eggkeep-$version-ubuntu$VERSION_ID"
+  rm -rf "release/$name" "release/$name.tar"
+  mkdir -p "release/$name"
+  bash packaging/deb/build-debs.sh --release --out "$root/release/$name"
+  bash packaging/deb/test-debs.sh "$root/release/$name"
+  pack "release/$name.tar" release "$name"
+  rm -rf "release/$name"
+  echo "Built release/$name.tar"
+  exit 0
+fi
+
+for tool in jq cargo-cyclonedx sha256sum; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+rm -rf dist
+mkdir dist
+for release in $supported; do
+  file="eggkeep-$version-ubuntu$release.tar"
+  [[ -f "release/$file" ]] || die "release/$file is missing"
+  # Only the packages of this version and this Ubuntu release, and all of them the same version.
+  want="_${version/-/\~}-1~ubuntu${release}_amd64.deb"
+  listed="$(tar -tf "release/$file" | grep -v '/$')"
+  [[ -n "$listed" && -z "$(grep -vF -- "$want" <<<"$listed")" ]] || die "release/$file holds something else than packages of $version for Ubuntu $release"
+  cp "release/$file" dist/
 done
 
-prefix="${tag%-v*}"
-version="${tag##*-v}"
-case "$prefix" in
-  agent)        crate=eggkeep-agent ;;
-  ctl)          crate=eggkeep-ctl ;;
-  pam)          crate=pam-eggkeep ;;
-  tpm-provider) crate=eggkeep-tpm-provider ;;
-  kpxc-bridge)  crate=eggkeep-kpxc-bridge ;;
-  face-helper)  crate=eggkeep-face-helper ;;
-  *) echo "Unknown tag prefix '$prefix' in '$tag'" >&2; exit 1 ;;
-esac
+# Exactly the tagged commit, with the architecture notes that it pins.
+git archive --format=tar.gz --prefix="eggkeep-$version/" -o "dist/eggkeep-$version-source.tar.gz" HEAD
 
-crate_version="$(cargo metadata --format-version 1 --no-deps --locked |
-  jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version')"
-if [[ "$crate_version" != "$version" ]]; then
-  echo "Tag $tag says $version but $crate is $crate_version" >&2
-  exit 1
-fi
-
-if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
-  echo "Working tree is dirty; release builds come from a clean checkout" >&2
-  exit 1
-fi
-
-rm -rf dist
-mkdir -p dist
-
-# Binaries: every bin or cdylib artifact of this crate, as cargo reports them.
-mapfile -t artifacts < <(
-  cargo build --release --locked -p "$crate" --message-format=json |
-    jq -r --arg c "$crate" '
-      select(.reason == "compiler-artifact" and .target.name != null)
-      | select(.package_id | test("[/#]" + $c + "[@#]"))
-      | select(any(.target.kind[]; . == "bin" or . == "cdylib"))
-      | (.executable // (.filenames[] | select(endswith(".so"))))'
-)
-if [[ "${#artifacts[@]}" -eq 0 ]]; then
-  echo "$crate has no bin or cdylib target; nothing to release" >&2
-  exit 1
-fi
-cp "${artifacts[@]}" dist/
-
-# Source archive of exactly the tagged commit.
-git archive --format=tar.gz --prefix="$tag/" -o "dist/$tag-source.tar.gz" HEAD
-
-# SBOM: every dependency of this crate at the exact version in Cargo.lock.
-cargo cyclonedx --manifest-path "crates/$crate/Cargo.toml" --format json \
-  --spec-version 1.5 --all --override-filename "$tag.cdx"
-# cargo-cyclonedx 0.5.9 writes one SBOM per workspace member, whatever the
-# manifest path; keep this crate's and remove the rest.
-mv "crates/$crate/$tag.cdx.json" dist/
-find crates -maxdepth 2 -name "$tag.cdx.json" -delete
+# SBOM: every dependency of every program at the exact version in the two lock files. cargo-cyclonedx writes one
+# file per crate; they are put together, and what several use is listed once.
+parts=()
+for tree in . plasma; do
+  (cd "$tree" && cargo cyclonedx --format json --spec-version 1.5 --all --override-filename "release-sbom")
+  while IFS= read -r -d '' f; do parts+=("$f"); done < <(find "$tree" -name release-sbom.json -not -path './plasma/*' -not -path '*/target/*' -print0)
+done
+[[ ${#parts[@]} -gt 1 ]] || die "no SBOM was made"
+jq -s --arg version "$version" '
+  .[0] * {
+    metadata: (.[0].metadata * {component: {type: "application", "bom-ref": "eggkeep", name: "eggkeep", version: $version, purl: "pkg:github/Eggkeep/eggkeep@\($version)"}}),
+    components: ([.[] | .metadata.component, (.components // [])[]] | unique_by(."bom-ref")),
+    dependencies: ([.[].dependencies // [] | .[]] | group_by(.ref) | map({ref: .[0].ref, dependsOn: ([.[].dependsOn // [] | .[]] | unique)}))
+  } | del(.metadata.component.components, .serialNumber)' "${parts[@]}" > "dist/eggkeep-$version.cdx.json"
+rm -f "${parts[@]}"
+[[ "$(jq '.components | length' "dist/eggkeep-$version.cdx.json")" -gt 50 ]] || die "the SBOM lists too few parts"
 
 (cd dist && sha256sum -- * > SHA256SUMS)
 echo "Built $tag:"

@@ -23,7 +23,8 @@ These need an ADR before they change, because they are hard or impossible to rev
 | Licence | LGPL-3.0-or-later |
 | Project and organisation name | Eggkeep, github.com/Eggkeep |
 | D-Bus names | `io.github.Eggkeep.*` |
-| Crate and package names | Not published; `publish = false` until decided |
+| Crate and package names | `eggkeep-*`, `libpam-eggkeep`; crates are not published to crates.io in 1.0 (`publish = false`) |
+| Version numbers | One version for all of Eggkeep, first `0.1.0-alpha.1` ([#969](https://github.com/Eggkeep/eggkeep/issues/969)) |
 | Reset model | Destructive, no recovery key ([ADR-0003](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0003-destructive-reset.md)) |
 
 ## Repository topology
@@ -31,7 +32,7 @@ These need an ADR before they change, because they are hard or impossible to rev
 One monorepo, one crate per container, kept splittable:
 
 1. Containers talk only through `eggkeep-dbus` or over D-Bus, never through each other's internals.
-2. Each crate is versioned and tagged on its own (`agent-v0.1.0`).
+2. All crates and packages have one version, because they are only made to work together. A crate that leaves the monorepo gets a version of its own.
 3. CI is filtered by path, one job per crate. Deferred until the crates hold real code: it then needs one aggregate required check, because a required check whose workflow a path filter skips stays pending and blocks the merge.
 4. Every issue carries a `container:` label.
 
@@ -53,4 +54,6 @@ Changes to upstream components (credentialsd, libwebauthn, Howdy, fprintd, KeePa
 
 ## Releases
 
-A release is a crate tag (`agent-v0.1.0`) on a commit on `main`. The release workflow publishes it only after it has verified that commit's quality-gate attestation, built the binaries, a source archive and a CycloneDX SBOM, signed build provenance and an SBOM attestation, and verified both ([ADR-0006](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md)). How users verify a release: [SECURITY.md](SECURITY.md#verifying-a-release). Until an external audit, every release is marked pre-release.
+A release is one tag for all of Eggkeep, such as `eggkeep-v0.1.0-alpha.1`, on a commit on `main`. First come alphas for testers, then betas, then the version itself. In a pull request before the tag, the version changes in `Cargo.toml` and in the manifests of `plasma/`; the workflow refuses a tag that says something else. A pre-release has the packages for Ubuntu 24.04 and 26.04, and [a guide for testers](docs/testers.md).
+
+The release workflow publishes it only after it has verified that commit's quality-gate attestation and the maintainer's certification, built the packages, a source archive and a CycloneDX SBOM, signed build provenance and an SBOM attestation, and verified both ([ADR-0006](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0006-attested-quality-gates-and-releases.md)). How users verify a release: [SECURITY.md](SECURITY.md#verifying-a-release). Until an external audit, every release is marked pre-release. Started by hand, the same workflow is a rehearsal: it builds everything and signs and publishes nothing.

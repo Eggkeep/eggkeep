@@ -19,3 +19,4 @@ lcov.info
 
 # Release builds (scripts/ci/release-build.sh)
 /dist/
+/release/
