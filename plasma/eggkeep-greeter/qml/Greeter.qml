@@ -26,8 +26,8 @@ Rectangle {
     // milliseconds it asks; the tests shorten it.
     property string powerAsked: ""
     property int powerWait: 5000
-    // The Keyboard object of the Agent Link: capsLock; look(). null without it. And how often the screen looks, in
-    // milliseconds; the tests shorten it.
+    // The Keyboard object of the Agent Link: capsLock, layoutsJson, options; look(). null without it. And how often the
+    // screen looks, in milliseconds; the tests shorten it.
     property var keyboard: null
     property int lampWait: 200
     // What the Agent says about the sign-in that runs, as AgentLink's stateJson gives it; empty when it says nothing.
@@ -220,10 +220,10 @@ Rectangle {
         onTriggered: screen.powerAsked = ""
     }
 
-    // Looks at the lamp of Caps Lock while a hidden answer is typed. Nothing tells the screen when the lamp changes.
+    // Looks at the lamps of the keyboard while an answer is typed. Nothing tells the screen when they change.
     Timer {
         interval: screen.lampWait
-        running: screen.keyboard !== null && G.hiddenAnswer(screen.view)
+        running: screen.keyboard !== null && G.asking(screen.view)
         repeat: true
         triggeredOnStart: true
         onTriggered: screen.keyboard.look()
@@ -592,7 +592,50 @@ Rectangle {
         }
     }
 
+    // Which keyboard layout is in use and which keys change it, above the button for the password: a hidden answer does
+    // not show that its letters are other ones. It takes the space beside the panel and breaks its lines there.
+    Rectangle {
+        id: layout
+        objectName: "layout"
+        readonly property var names: JSON.parse((screen.keyboard && screen.keyboard.layoutsJson) || "[]")
+        visible: names.length > 0 && G.asking(screen.view)
+        anchors.left: parent.left
+        anchors.bottom: passwordButton.top
+        anchors.leftMargin: 24 * screen.u
+        anchors.bottomMargin: 10 * screen.u
+        width: Math.max(layoutName.width, layoutKeys.visible ? layoutKeys.width : 0) + 24 * screen.u
+        height: layoutLines.height + 16 * screen.u
+        radius: 6 * screen.u
+        color: screen.colours.panel
+        // Up to the panel in the middle, less the margins and its own edges.
+        readonly property real room: (screen.width - middle.width - 72 * screen.u) / 2 - (24 + 24 + 12) * screen.u
+        Column {
+            id: layoutLines
+            anchors.centerIn: parent
+            Text {
+                id: layoutName
+                objectName: "layoutName"
+                text: G.layoutName(layout.names)
+                color: screen.colours.text
+                font.pixelSize: 16 * screen.u
+                width: Math.min(implicitWidth, layout.room)
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                id: layoutKeys
+                objectName: "layoutKeys"
+                text: G.layoutKeys(screen.keyboard ? screen.keyboard.options : "")
+                visible: text !== ""
+                color: screen.colours.quiet
+                font.pixelSize: 16 * screen.u
+                width: Math.min(implicitWidth, layout.room)
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
     Quiet {
+        id: passwordButton
         objectName: "password"
         text: screen.password ? "Sign in with Eggkeep instead" : "Sign in with password"
         visible: (screen.password && screen.reachable && !G.signedIn(screen.view)) || G.offerPassword(screen.view)

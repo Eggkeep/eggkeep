@@ -5,7 +5,7 @@
 //! which the settings page reads and changes the caller's own settings (#322), `PasskeyRequest`, through
 //! which the prompt window shows and answers a waiting passkey request (#646), `LoginPage`, through which the settings page
 //! changes the login screen (ADR-0039), `Power`, through which the greeter restarts the computer and shuts it down
-//! (#965), `Keyboard`, which says whether Caps Lock is on (#973), and `Greetd`, through which
+//! (#965), `Keyboard`, which says whether Caps Lock is on (#973) and which keyboard layout is in use (#974), and `Greetd`, through which
 //! Eggkeep's greeter talks to greetd, the login service that runs PAM and starts the desktop
 //! (ADR-0028, amendment of 2026-11-22).
 //!

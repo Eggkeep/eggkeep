@@ -515,7 +515,8 @@ TestCase {
                 screen.width = size[0];
                 screen.height = size[1];
                 screen.attemptJson = JSON.stringify(States.STATES[state].attempt || {});
-                screen.keyboard = createTemporaryObject(fakeKeyboard, test, { capsLock: true, lamp: true }); // one card more
+                screen.keyboard = createTemporaryObject(fakeKeyboard, test, { capsLock: true, lamp: true, // one card more
+                    layoutsJson: '["US (dvorak-alt-intl)","DK","DE (nodeadkeys)"]', options: "grp:alt_shift_toggle" });
                 waitForRendering(screen);
                 var restart = findChild(screen, "restart"), shutDown = findChild(screen, "shutDown");
                 if (!restart.visible) continue;
@@ -529,6 +530,12 @@ TestCase {
                         verify(!other.visible || !overlap(b, other, screen), name + where);
                     });
                 });
+                var layout = findChild(screen, "layout");
+                verify(layout.visible === G.asking(screen.view), "the layout" + where);
+                ["panel", "password", "brand"].forEach(function (name) {
+                    var other = findChild(screen, name);
+                    verify(!layout.visible || !other.visible || !overlap(layout, other, screen), "the layout and " + name + where);
+                });
             }
         });
     }
@@ -539,6 +546,8 @@ TestCase {
         QtObject {
             property bool capsLock: false
             property bool lamp: false
+            property string layoutsJson: ""
+            property string options: ""
             function look() { capsLock = lamp; }
         }
     }
@@ -590,6 +599,30 @@ TestCase {
         tryVerify(function () { return saysCapsLock(screen); });
         screen.keyboard.lamp = false;
         tryVerify(function () { return !saysCapsLock(screen); });
+    }
+
+    // A screen in state `index` with a keyboard that may have these layouts and has these options.
+    function layoutSaid(index, layouts, options) {
+        var screen = screenIn(index);
+        screen.keyboard = createTemporaryObject(fakeKeyboard, test, { layoutsJson: layouts, options: options });
+        var box = findChild(screen, "layout");
+        return box.visible ? [findChild(box, "layoutName").text, findChild(box, "layoutKeys").visible ? findChild(box, "layoutKeys").text : ""] : [];
+    }
+
+    function test_the_layout_in_use_is_said() {
+        compare(layoutSaid(0, '["DK"]', ""), ["Keyboard: DK", ""]);
+        compare(layoutSaid(0, '["DK"]', "compose:ralt,grp:alt_shift_toggle"), ["Keyboard: DK", "Alt+Shift changes it."]);
+        compare(layoutSaid(6, '["US (intl)"]', "grp:win_space_toggle"), ["Keyboard: US (intl)", "Super+Space changes it."]);
+        compare(layoutSaid(0, '["DK"]', "grp:an_option_we_do_not_know"), ["Keyboard: DK", ""]);
+        compare(layoutSaid(1, '["DK"]', ""), [], "nothing is typed");
+        compare(layoutSaid(2, '["DK"]', ""), [], "signed in");
+    }
+
+    function test_an_unknown_layout_is_not_guessed() {
+        compare(layoutSaid(0, '["DK","DE"]', "grp:alt_shift_toggle"), ["Keyboard: DK or DE", "Alt+Shift changes it."]);
+        compare(layoutSaid(0, '[]', ""), []);
+        compare(layoutSaid(0, "", ""), []);
+        verify(!findChild(screenIn(0), "layout").visible, "nobody to ask");
     }
 
     function test_signed_in_starts_the_chosen_desktop() {

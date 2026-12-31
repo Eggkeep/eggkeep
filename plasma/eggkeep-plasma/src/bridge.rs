@@ -243,6 +243,8 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qproperty(bool, caps_lock)]
+        #[qproperty(QString, layouts_json)]
+        #[qproperty(QString, options)]
         type Keyboard = super::KeyboardRust;
 
         #[qinvokable]

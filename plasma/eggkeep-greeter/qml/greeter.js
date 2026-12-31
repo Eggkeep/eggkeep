@@ -147,6 +147,35 @@ var POWER_FAILED = "The computer could not be restarted or shut down.";
 // Said while Caps Lock is on and the answer is hidden, because nobody would see the wrong letters (#966).
 var CAPS_LOCK = "Caps Lock is on.";
 
+// The line that names the keyboard layout, from the names of those that may be in use (#974); "" when none is known.
+function layoutName(layouts) {
+    return layouts.length === 0 ? "" : "Keyboard: " + layouts.join(" or ");
+}
+
+// The keys that change the layout, by the option of the keyboard that says so. Of the many there are, the ones that
+// desktops offer first; for another one nothing is said.
+var LAYOUT_KEYS = {
+    "grp:alt_shift_toggle": "Alt+Shift",
+    "grp:ctrl_shift_toggle": "Ctrl+Shift",
+    "grp:ctrl_alt_toggle": "Ctrl+Alt",
+    "grp:win_space_toggle": "Super+Space",
+    "grp:alt_space_toggle": "Alt+Space",
+    "grp:ctrl_space_toggle": "Ctrl+Space",
+    "grp:shifts_toggle": "Both Shift keys",
+    "grp:alts_toggle": "Both Alt keys",
+    "grp:ctrls_toggle": "Both Ctrl keys",
+    "grp:caps_toggle": "Caps Lock",
+    "grp:sclk_toggle": "Scroll Lock",
+    "grp:menu_toggle": "The menu key",
+    "grp:toggle": "The right Alt key"
+};
+function layoutKeys(options) {
+    var known = (options || "").split(",").filter(function (o) { return LAYOUT_KEYS[o] !== undefined; });
+    if (known.length === 0) return "";
+    var keys = LAYOUT_KEYS[known[0]];
+    return keys + (keys.indexOf("Both") === 0 ? " change it." : " changes it.");
+}
+
 // The word that pam_eggkeep takes for "I want to use my account password" (PASSWORD_WORD in crates/eggkeep-dbus).
 var PASSWORD_WORD = "password";
 
