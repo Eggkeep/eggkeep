@@ -14,6 +14,7 @@
 //   attempt    what the Agent says about the sign-in that runs: `available` and `active` methods, `outcomes`
 //              per method and `result` (the state of the Auth Prompt, see prompt.js); {} when it says nothing
 //   password   whether the person chose to sign in with the account password
+//   powerFailed  whether the last restart or shutdown was refused
 .pragma library
 
 var UNAVAILABLE = "Eggkeep is not running. Sign in with your account password. "
@@ -40,6 +41,9 @@ function cards(s) {
     });
     if (s.password && !signedIn(s)) {
         out.push({ severity: "warning", text: PASSWORD_WARNING });
+    }
+    if (s.powerFailed) {
+        out.push({ severity: "severe", text: POWER_FAILED });
     }
     if (faceWaits(s)) {
         out.push({ severity: "success", text: FACE_SEEN });
@@ -127,6 +131,9 @@ var PASSWORD_WARNING = "With your password your passkeys stay locked. A website 
 
 // Said when the camera knew the person before anybody touched the computer (faceWaits).
 var FACE_SEEN = "Your face is recognised. Press a key or move the mouse to sign in.";
+
+// Said when logind refused a restart or a shutdown (#964).
+var POWER_FAILED = "The computer could not be restarted or shut down.";
 
 // The word that pam_eggkeep takes for "I want to use my account password" (PASSWORD_WORD in crates/eggkeep-dbus).
 var PASSWORD_WORD = "password";

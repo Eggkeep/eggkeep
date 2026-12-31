@@ -18,6 +18,8 @@ Three pictures show the ways to sign in: the PIN, a finger and the face. One tha
 
 **The button "Sign in with password"** at the bottom left sends the word `password`, which a person can also type, and says that the passkeys stay locked then: the account password opens no unlock window ([ADR-0029](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0029-biometric-unlock-tpm-policy.md)). The same button goes back.
 
+**The buttons "Restart" and "Shut down"** at the bottom right work without signing in, as on other login screens. The first press only asks, and the button then says "Press again" for five seconds, because somebody else may still be signed in and would lose what they have not saved. systemd-logind, the service that knows the sessions, does both; the greeter starts no program for it. A button is there only when logind says that it would do it.
+
 **The person's picture** is the one that KDE's page *Users* sets. Ubuntu's service for accounts keeps it in `/var/lib/AccountsService/icons`. Without one the first letter of the name is shown.
 
 **Size and colours.** Every size follows the height and width of the screen, because cage enlarges nothing: on a laptop with many small pixels fixed sizes gave letters of less than two millimetres. The colours stand in one place in `Greeter.qml`, and a test measures that text has a contrast of at least 4.5 to its ground, and pictures, borders and the field at least 3, as the [Web Content Accessibility Guidelines](https://www.w3.org/TR/WCAG21/#contrast-minimum) ask. They are fixed, because nobody has signed in yet whose colour scheme could be asked.
