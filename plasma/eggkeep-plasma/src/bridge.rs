@@ -1,7 +1,7 @@
-//! The cxx-qt bridge declarations of the `AgentLink`, `AgentSettings`, `PasskeyRequest`, `LoginPage` and `Greetd` QML objects, and nothing else. cxx-qt's macro
+//! The cxx-qt bridge declarations of the `AgentLink`, `AgentSettings`, `PasskeyRequest`, `LoginPage`, `Power` and `Greetd` QML objects, and nothing else. cxx-qt's macro
 //! expands it into `unsafe` glue between Rust and C++ inside this crate, so this is the one module
 //! of the crate allowed `unsafe` code (ADR-0028; listed in `scripts/ci/unsafe-allowlist.txt`).
-//! The Rust behind the objects is in `link`, `settings`, `passkey`, `login` and `greeter`, under `deny(unsafe_code)`.
+//! The Rust behind the objects is in `link`, `settings`, `passkey`, `login`, `power` and `greeter`, under `deny(unsafe_code)`.
 #![allow(unsafe_code)]
 
 // cxx-qt wants the Rust type directly beside the bridge (`super::T`); it is defined in `link`.
@@ -9,6 +9,7 @@ pub use crate::greeter::GreetdRust;
 pub use crate::link::AgentLinkRust;
 pub use crate::login::LoginPageRust;
 pub use crate::passkey::PasskeyRequestRust;
+pub use crate::power::PowerRust;
 pub use crate::settings::AgentSettingsRust;
 
 /// The QML side of the Agent Link and of the greeter's link to greetd.
@@ -214,6 +215,27 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for LoginPage {}
+
+    #[auto_cxx_name]
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(bool, can_restart)]
+        #[qproperty(bool, can_shut_down)]
+        #[qproperty(bool, failed)]
+        type Power = super::PowerRust;
+
+        #[qinvokable]
+        fn refresh(self: Pin<&mut Power>);
+
+        #[qinvokable]
+        fn restart(self: Pin<&mut Power>);
+
+        #[qinvokable]
+        fn shut_down(self: Pin<&mut Power>);
+    }
+
+    impl cxx_qt::Threading for Power {}
 
     #[auto_cxx_name]
     extern "RustQt" {
