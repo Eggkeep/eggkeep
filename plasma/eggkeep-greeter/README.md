@@ -20,6 +20,10 @@ Three pictures show the ways to sign in: the PIN, a finger and the face. One tha
 
 **The person's picture** is the one that KDE's page *Users* sets. Ubuntu's service for accounts keeps it in `/var/lib/AccountsService/icons`. Without one the first letter of the name is shown.
 
+**Size and colours.** Every size follows the height and width of the screen, because cage enlarges nothing: on a laptop with many small pixels fixed sizes gave letters of less than two millimetres. The colours stand in one place in `Greeter.qml`, and a test measures that text has a contrast of at least 4.5 to its ground, and pictures, borders and the field at least 3, as the [Web Content Accessibility Guidelines](https://www.w3.org/TR/WCAG21/#contrast-minimum) ask. They are fixed, because nobody has signed in yet whose colour scheme could be asked.
+
+**The logo's line,** "Your secret never leaves the nest", is about the key that the PIN opens. It is made in the computer's security chip (the TPM) and never leaves it. Passkeys that a person chose to make copyable are not in the chip.
+
 **A wallpaper** that an administrator chose on the page *Login page* in System Settings is in `/var/lib/eggkeep-login-screen/wallpaper`. The greeter draws it a little darker, so that the white text can be read. A file that is no picture is left out, and the plain colour stays.
 
 The greeter has three parts:

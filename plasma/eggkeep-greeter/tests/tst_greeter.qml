@@ -44,8 +44,10 @@ TestCase {
         verify(G.asking(view(0)));
         compare(G.placeholder(view(0)), "PIN");
         var screen = screenIn(0);
-        compare(findChild(screen, "question").text, "Type your PIN, touch the fingerprint reader or look at the camera.");
-        verify(findChild(screen, "question").visible);
+        verify(!findChild(screen, "question").visible, "the pictures and the field say it");
+        verify(!findChild(screenIn(6), "question").visible, "the field says Password");
+        compare(G.prompt({ phase: "asking", question: "New password:" }), "New password:", "another question of PAM is shown");
+        compare(G.prompt({ phase: "asking", question: "Account password (or touch the fingerprint sensor and press Enter): " }), "Your PIN is locked. Type your account password.");
         verify(findChild(screen, "field").visible);
     }
 
@@ -213,7 +215,7 @@ TestCase {
         var screen = screenIn(9);
         screen.attemptJson = JSON.stringify(States.STATES[9].attempt);
         verify(findChild(screen, "methods").visible);
-        compare(findChild(screen, "question").text, "Type your PIN.");
+        verify(!findChild(screen, "question").visible, "the pictures and the field say it");
     }
 
     function test_the_pictures_follow_the_question_where_the_agent_says_nothing() {
@@ -338,6 +340,73 @@ TestCase {
         tryVerify(function () { return !Qt.colorEqual(colour(36, 30), "#27ae60"); });
         screen.pictureFolder = Qt.resolvedUrl("pictures/");
         tryVerify(function () { return Qt.colorEqual(colour(36, 36), "#27ae60"); });
+    }
+
+    // The contrast of two colours as the Web Content Accessibility Guidelines measure it.
+    function contrast(a, b) {
+        function light(c) {
+            var v = [c.r, c.g, c.b].map(function (x) { return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+        }
+        var x = light(a) + 0.05, y = light(b) + 0.05;
+        return Math.max(x, y) / Math.min(x, y);
+    }
+
+    // 4.5 for text, 3 for pictures, borders and the ground of a field (WCAG 2.1, AA).
+    function test_everything_can_be_told_apart_from_its_ground() {
+        var c = screenIn(0).colours;
+        for (var text of ["text", "quiet", "off", "failed", "done"]) verify(contrast(c[text], c.panel) >= 4.5, text);
+        verify(contrast(c.fieldText, c.field) >= 4.5);
+        verify(contrast(c.fieldHint, c.field) >= 4.5);
+        verify(contrast(c.text, c.act) >= 4.5, "white on the blue button");
+        for (var other of ["field", "ready", "line", "focus"]) verify(contrast(c[other], c.panel) >= 3, other);
+    }
+
+    function test_no_text_is_smaller_than_16_at_a_usual_height_and_all_grows_with_the_screen() {
+        var screen = screenIn(0);
+        screen.width = 1920;
+        screen.height = 1200;
+        verify(screen.u > 1.6);
+        var small = [];
+        (function look(item) {
+            if (item.visible && item.text && item.font && item.font.pixelSize < 16 * screen.u - 0.5) small.push(item.text + " " + item.font.pixelSize);
+            for (var i = 0; i < item.children.length; i++) look(item.children[i]);
+        })(screen);
+        compare(small, []);
+        verify(findChild(screen, "field").height >= 44 * screen.u);
+        verify(findChild(screen, "password").height >= 44 * screen.u);
+    }
+
+    function test_the_corners_can_be_read_on_a_white_wallpaper() {
+        var screen = screenIn(0);
+        screen.wallpaper = Qt.resolvedUrl("pictures/white");
+        tryCompare(findChild(screen, "wallpaper"), "visible", true);
+        waitForRendering(screen);
+        var motto = findChild(screen, "motto"), image = grabImage(screen);
+        var at = motto.mapToItem(screen, motto.width + 12, motto.height / 2);
+        verify(contrast(screen.colours.quiet, image.pixel(Math.round(at.x), Math.round(at.y))) >= 4.5);
+        at = findChild(screen, "today").mapToItem(screen, -12, findChild(screen, "today").height / 2);
+        verify(contrast(screen.colours.quiet, image.pixel(Math.round(at.x), Math.round(at.y))) >= 4.5);
+    }
+
+    function test_the_logo_and_its_line_are_there() {
+        var screen = screenIn(0);
+        tryCompare(findChild(screen, "logo"), "status", Image.Ready);
+        compare(findChild(screen, "motto").text, "Your secret never leaves the nest.");
+    }
+
+    function test_nothing_covers_anything_on_a_small_screen() {
+        for (var state = 0; state < States.STATES.length; state++) {
+            var screen = screenIn(state);
+            screen.width = 1280;
+            screen.height = 720;
+            screen.attemptJson = JSON.stringify(States.STATES[state].attempt || {});
+            waitForRendering(screen);
+            var panel = findChild(screen, "panel");
+            verify(panel.y >= 0 && panel.y + panel.height <= 720, States.STATES[state].name + ": " + panel.y + " " + panel.height);
+            var brand = findChild(screen, "brand");
+            verify(brand.x + brand.width <= panel.x || brand.y + brand.height <= panel.y, "the logo beside " + States.STATES[state].name);
+        }
     }
 
     function test_a_wallpaper_is_shown_and_a_broken_one_is_not() {

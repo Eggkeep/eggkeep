@@ -27,13 +27,15 @@ Rectangle {
                     reachable: modelData.reachable !== false
                     desktop: modelData.desktop || 0
                     clock: "09:41"
+                    today: "Thursday 31 December"
+                    u: 0.62
                     quitWhenStarted: false
                     pictureFolder: ""
                     wallpaper: ""
                     attemptJson: JSON.stringify(modelData.attempt || {})
                     password: modelData.password === true
                 }
-                Text { text: modelData.name; color: "#a1a9b1"; font.pixelSize: 12; x: 10; y: 8 }
+                Text { text: modelData.name; color: "#a1a9b1"; font.pixelSize: 12; anchors.horizontalCenter: parent.horizontalCenter; y: 86 }
             }
         }
     }
