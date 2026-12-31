@@ -106,7 +106,7 @@ This removes all the packages, takes Eggkeep out of every sign-in file and bring
 sudo apt purge 'eggkeep*' libpam-eggkeep
 ```
 
-A [file with portable passkeys](passkey-file.md) is yours and stays.
+A [file with portable passkeys](passkey-file.md) is yours and stays. So do the few programs that `apt` fetched from Ubuntu with Eggkeep, such as `greetd`. `sudo apt autoremove` takes away those that nothing else needs, and shows you the list before it does.
 
 ## Report a problem
 
@@ -119,7 +119,7 @@ An issue is public. Say what you did, what you expected and what happened, and a
 dpkg-query -W eggkeep
 lsb_release -ds
 eggkeep-ctl status
-journalctl -b --no-pager -u 'eggkeep*' | tail -n 50
+sudo journalctl -b --no-pager -u 'eggkeep*' | tail -n 50
 ```
 
 **Read the output before you post it.** The log holds the name of your computer and may name your account and websites. It never holds a PIN, a password or a key. Take out what you do not want others to see.
