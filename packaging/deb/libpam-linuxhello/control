@@ -1,11 +1,11 @@
 Package: libpam-linuxhello
 Version: @VERSION@
 Architecture: amd64
-Maintainer: Linux Hello maintainers <https://github.com/LinuxHello/linux-hello/issues>
+Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/eggkeep/issues>
 Section: admin
 Priority: optional
 Depends: @SHLIBS@, linuxhello (= @VERSION@), libpam-runtime
-Homepage: https://linuxhello.github.io/
+Homepage: https://eggkeep.github.io/
 Description: PIN-rooted, biometric-unlocked sign-in for the Linux desktop (PAM module)
  Linux Hello lets you prove who you are with a PIN, a fingerprint or your face
  instead of the account password.

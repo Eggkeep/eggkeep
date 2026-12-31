@@ -177,12 +177,12 @@ for suite in noble resolute; do
   check "$suite: apt accepts our repository with the installed key" \
     'installed_apt "$dir/repo" update && cp "$key_file" "$dir/installed.gpg" && apt "$dir/repo" $suite installed download linuxhello'
   check "$suite: the address is ours, and the key counts for it only" \
-    'grep -qx "URIs: https://linuxhello.github.io/linux-hello/apt/" "$source_file" && grep -qx "Suites: $suite" "$source_file" &&
+    'grep -qx "URIs: https://eggkeep.github.io/eggkeep/apt/" "$source_file" && grep -qx "Suites: $suite" "$source_file" &&
      grep -qx "Signed-By: /usr/share/keyrings/$name.gpg" "$source_file" && [[ ! -e "$root/etc/apt/trusted.gpg.d" && ! -e "$root/etc/apt/trusted.gpg" ]]'
   # apt reads the file as it is; --print-uris names what it would fetch and uses no network.
   check "$suite: apt understands the address file" \
     'fresh; apt "$dir/repo" $suite ours update; APT_CONFIG="$dir/apt/config" apt-get -o Dir::Etc::sourcelist="$source_file" update --print-uris > "$dir/said" 2>&1 &&
-     says "https://linuxhello.github.io/linux-hello/apt/dists/$suite/InRelease" && ! grep -qE "^(W|E|N):" "$dir/said"'
+     says "https://eggkeep.github.io/eggkeep/apt/dists/$suite/InRelease" && ! grep -qE "^(W|E|N):" "$dir/said"'
 done
 check "everybody can read the key and the address" '[[ "$(stat -c %a "$key_file" "$source_file" | sort -u)" == 644 ]]'
 check "the package holds no secret key" \

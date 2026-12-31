@@ -23,7 +23,7 @@ umask 022 # dpkg-deb refuses to build from folders that only their owner can rea
 die() { echo "build-keyring-deb: $*" >&2; exit 1; }
 
 package=linuxhello-archive-keyring
-address=https://linuxhello.github.io/linux-hello/apt/
+address=https://eggkeep.github.io/eggkeep/apt/
 keyring=/usr/share/keyrings/$package.gpg
 template=/usr/share/$package/linuxhello.sources
 sources=/etc/apt/sources.list.d/linuxhello.sources
@@ -90,7 +90,7 @@ EOF
 cat > "$tree/usr/share/doc/$package/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: linux-hello
-Source: https://github.com/LinuxHello/linux-hello
+Source: https://github.com/Eggkeep/eggkeep
 
 Files: *
 Copyright: The Linux Hello contributors
@@ -103,10 +103,10 @@ cat > "$tree/DEBIAN/control" <<EOF
 Package: $package
 Version: $full
 Architecture: all
-Maintainer: Linux Hello maintainers <https://github.com/LinuxHello/linux-hello/issues>
+Maintainer: Linux Hello maintainers <https://github.com/Eggkeep/eggkeep/issues>
 Section: admin
 Priority: optional
-Homepage: https://linuxhello.github.io/
+Homepage: https://eggkeep.github.io/
 Description: key and address of Linux Hello's package repository
  With this package apt installs and updates Linux Hello from the project's own
  package repository. The key counts for that address only.

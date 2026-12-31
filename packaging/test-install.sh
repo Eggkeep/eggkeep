@@ -66,12 +66,12 @@ for release in 24.04:noble 26.04:resolute; do
   suite=${release#*:}
   computer "${release%:*}" $'y\n'
   check "$suite: one yes installs, with the package source of this release first" \
-    'run && [[ "$(sed "s# /[^ ]*/# #" "$CALLS")" == "curl --proto =https --tlsv1.2 -fsSL -o linuxhello-archive-keyring.deb https://linuxhello.github.io/linux-hello/apt/linuxhello-archive-keyring_$suite.deb
+    'run && [[ "$(sed "s# /[^ ]*/# #" "$CALLS")" == "curl --proto =https --tlsv1.2 -fsSL -o linuxhello-archive-keyring.deb https://eggkeep.github.io/eggkeep/apt/linuxhello-archive-keyring_$suite.deb
 sudo apt-get install -y linuxhello-archive-keyring.deb
 sudo apt-get update
 sudo apt-get install -y linuxhello-desktop" ]]'
 done
-check "it says what it will do and how to remove it" 'says "adds the package source https://linuxhello.github.io/linux-hello/apt/" && says "--remove"'
+check "it says what it will do and how to remove it" 'says "adds the package source https://eggkeep.github.io/eggkeep/apt/" && says "--remove"'
 check "it leaves no downloaded file behind" 'f="$(sed -n "s/.* -o \([^ ]*\) .*/\1/p" "$CALLS")"; [[ -n $f && ! -e $f ]]'
 printf 'y\n' > "$LH_INSTALL_ROOT/dev/tty"; : > "$CALLS"
 check "a second run downloads no package source again" 'run && ! grep -q "^curl" "$CALLS" && grep -q "install -y linuxhello-desktop" "$CALLS"'

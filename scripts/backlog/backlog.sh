@@ -13,7 +13,7 @@
 # An issue with an open "blocked by" link on GitHub waits, whatever its labels say.
 set -euo pipefail
 
-REPO_SLUG="${REPO_SLUG:-LinuxHello/linux-hello}"
+REPO_SLUG="${REPO_SLUG:-Eggkeep/eggkeep}"
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 for c in gh jq; do command -v "$c" >/dev/null || die "$c not installed"; done
 
