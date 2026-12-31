@@ -139,7 +139,10 @@ fn a_picture_is_handed_over_as_an_open_file() {
     std::fs::write(&empty, "").unwrap();
     let mut results = Vec::new();
     for path in [good.clone(), empty, dir.path().join("none")] {
-        results.push(block_on(make(&page, Change::Wallpaper(path))));
+        results.push(match wallpaper_from(&path) {
+            Ok(change) => block_on(make(&page, change)),
+            Err(word) => word,
+        });
     }
     results.push(block_on(make(&page, Change::NoWallpaper)));
     results.push(block_on(make(&page, Change::Picture(good.clone()))));

@@ -71,8 +71,8 @@ struct State {
 enum Change {
     /// Eggkeep's login screen on or off.
     Enabled(bool),
-    /// This file becomes the wallpaper.
-    Wallpaper(PathBuf),
+    /// This open file becomes the wallpaper.
+    Wallpaper(File),
     /// No wallpaper.
     NoWallpaper,
     /// This file becomes the person's picture; an empty path takes it away.
@@ -152,15 +152,20 @@ fn word(error: &zbus::Error) -> String {
     }
 }
 
+/// The change that makes the file at `path` the wallpaper, or the word for `result` when this person may not read it
+/// (`a_picture_is_handed_over_as_an_open_file`).
+fn wallpaper_from(path: &Path) -> Result<Change, String> {
+    File::open(path)
+        .map(Change::Wallpaper)
+        .map_err(|_| "NotReadable".to_string())
+}
+
 /// Makes `change` and returns the word for `result`.
 async fn make(connection: &Connection, change: Change) -> String {
     let made = match change {
         Change::Enabled(on) => call(connection, "SetEnabled", &(on,)).await,
         Change::NoWallpaper => call(connection, "RemoveWallpaper", &()).await,
-        Change::Wallpaper(path) => match File::open(path) {
-            Ok(file) => call(connection, "SetWallpaper", &(Fd::from(&file),)).await,
-            Err(_) => return "NotReadable".to_string(),
-        },
+        Change::Wallpaper(file) => call(connection, "SetWallpaper", &(Fd::from(&file),)).await,
         Change::Picture(path) => match account(connection).await {
             Ok(user) => {
                 let path = path.to_string_lossy().into_owned();
@@ -202,39 +207,44 @@ fn path_of(file: &QUrl) -> PathBuf {
 impl LoginPage {
     /// Reads what is set now.
     pub fn refresh(self: Pin<&mut Self>) {
-        self.run(None);
+        self.run(false, || None);
     }
 
     /// Turns Eggkeep's login screen on or off, from the next start of the computer.
     pub fn change_enabled(self: Pin<&mut Self>, on: bool) {
-        self.run(Some(Change::Enabled(on)));
+        self.run(true, move || Some(Ok(Change::Enabled(on))));
     }
 
     /// Makes `file` the wallpaper.
     pub fn change_wallpaper(self: Pin<&mut Self>, file: &QUrl) {
         let path = path_of(file);
-        self.run(Some(Change::Wallpaper(path)));
+        self.run(true, move || Some(wallpaper_from(&path)));
     }
 
     /// Takes the wallpaper away.
     pub fn remove_wallpaper(self: Pin<&mut Self>) {
-        self.run(Some(Change::NoWallpaper));
+        self.run(true, || Some(Ok(Change::NoWallpaper)));
     }
 
     /// Makes the small copy at `pictureCopy` the person's picture.
     pub fn take_picture_copy(self: Pin<&mut Self>) {
         let path = PathBuf::from(self.rust().picture_copy.to_string());
-        self.run(Some(Change::Picture(path)));
+        self.run(true, move || Some(Ok(Change::Picture(path))));
     }
 
     /// Takes the person's picture away.
     pub fn remove_picture(self: Pin<&mut Self>) {
-        self.run(Some(Change::Picture(PathBuf::new())));
+        self.run(true, || Some(Ok(Change::Picture(PathBuf::new()))));
     }
 
-    /// Makes `change`, if there is one and no other runs, and then reads what is set.
-    fn run(mut self: Pin<&mut Self>, change: Option<Change>) {
-        if change.is_some() {
+    /// On a thread of its own: gets the change from `prepare`, which may look at files, makes it, and then reads what is
+    /// set. `changes` says whether there will be one; then nothing happens while another change runs.
+    fn run(
+        mut self: Pin<&mut Self>,
+        changes: bool,
+        prepare: impl FnOnce() -> Option<Result<Change, String>> + Send + 'static,
+    ) {
+        if changes {
             if self.rust().result.to_string() == "saving" {
                 return;
             }
@@ -248,12 +258,14 @@ impl LoginPage {
         }
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
+            let change = prepare();
             let (state, result) = futures_lite::future::block_on(async {
                 let Ok(connection) = Connection::system().await else {
                     return (State::default(), change.map(|_| "Failed".to_string()));
                 };
                 let result = match change {
-                    Some(change) => Some(make(&connection, change).await),
+                    Some(Ok(change)) => Some(make(&connection, change).await),
+                    Some(Err(word)) => Some(word),
                     None => None,
                 };
                 (read(&connection).await, result)
