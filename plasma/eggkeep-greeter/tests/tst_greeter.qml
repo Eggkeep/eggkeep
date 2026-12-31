@@ -51,6 +51,49 @@ TestCase {
         verify(findChild(screen, "field").visible);
     }
 
+    // What the screen of listenedTo announced.
+    property var told: []
+
+    // The screen of screenIn, which writes down what it announces instead of announcing it.
+    function listenedTo(index) {
+        var screen = screenIn(index);
+        told = [];
+        screen.tell = function (text) { told = told.concat([text]); };
+        return screen;
+    }
+
+    function test_a_screen_reader_gets_the_name_the_question_and_the_messages() {
+        var screen = screenIn(3);
+        compare(findChild(screen, "name").Accessible.role, Accessible.StaticText);
+        compare(findChild(screen, "name").Accessible.name, "Alex");
+        compare(findChild(screen, "card-0").Accessible.role, Accessible.AlertMessage);
+        compare(findChild(screen, "card-0").Accessible.name, "Wrong PIN.");
+        screen.greetd.question = "New password:";
+        compare(findChild(screen, "question").Accessible.role, Accessible.StaticText);
+        compare(findChild(screen, "question").Accessible.name, "New password:");
+    }
+
+    function test_each_new_message_is_announced_once() {
+        var screen = listenedTo(0);
+        screen.greetd.state = States.STATES[3];
+        compare(told, ["Wrong PIN."]);
+        screen.present = true;
+        screen.attemptJson = JSON.stringify({ available: ["pin"] });
+        compare(told, ["Wrong PIN."], "another change of the view says nothing again");
+        findChild(screen, "field").text = "1234";
+        compare(told, ["Wrong PIN."], "nothing that is typed is announced");
+        screen.reachable = false;
+        compare(told.length, 2, "only the new one of two cards");
+        verify(told[1] !== "Wrong PIN.");
+    }
+
+    function test_the_same_message_is_announced_again_after_it_was_gone() {
+        var screen = listenedTo(3);
+        screen.greetd.state = States.STATES[0];
+        screen.greetd.state = States.STATES[3];
+        compare(told, ["Wrong PIN."]);
+    }
+
     function test_an_info_line_is_a_blue_card_and_hides_the_field() {
         compare(cardTexts(1), ["info: Touch the fingerprint sensor or look at the camera."]);
         compare(G.ring(view(1)), "busy");

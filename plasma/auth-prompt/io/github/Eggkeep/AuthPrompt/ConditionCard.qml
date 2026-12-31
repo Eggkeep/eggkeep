@@ -23,6 +23,10 @@ Rectangle {
     border.color: accent
     border.width: 1
 
+    // Without these a screen reader does not find the text.
+    Accessible.role: Accessible.AlertMessage
+    Accessible.name: text
+
     Rectangle {
         id: mark
         width: 16 * card.k
