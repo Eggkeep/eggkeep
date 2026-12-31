@@ -52,6 +52,7 @@ Tests of an earlier prototype in Chrome, Chromium and Firefox showed this behavi
 | `crates/pam-eggkeep` | PAM module: parallel face, fingerprint and PIN |
 | `crates/eggkeep-face-helper` | Face helper: runs Howdy for the Agent in a service of its own, with the camera and nothing of the Agent's |
 | `crates/eggkeep-ctap` | Virtual CTAP authenticator: the helper that creates each user's virtual security key through `uhid` and passes a browser's requests to the Agent |
+| `crates/eggkeep-login-settings` | The service that turns Eggkeep's own login screen on and off and keeps its wallpaper, for the page *Login page* in System Settings |
 | `crates/eggkeep-tpm-provider` | Device-bound passkeys: TPM keys behind the virtual CTAP authenticator |
 | `crates/eggkeep-kpxc-bridge` | Portable passkeys from KeePassXC, behind the virtual CTAP authenticator |
 | `crates/eggkeep-ctl` | CLI |

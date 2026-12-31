@@ -3,7 +3,13 @@
 # QML, which Qt writes there.
 set -e
 
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl --system daemon-reload >/dev/null || true
+  systemctl reload dbus >/dev/null 2>&1 || true
+fi
+
 if [ "$1" = purge ]; then
+  rm -rf /var/lib/eggkeep-login-screen
   home=$(getent passwd _greetd | cut -d: -f6)
   if [ -n "$home" ]; then rm -rf "$home/.cache/eggkeep-greeter"; fi
 fi

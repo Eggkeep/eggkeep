@@ -1,0 +1,66 @@
+# AppArmor profile of the service behind the page "Login page" in System Settings (ADR-0039). Install as
+# /etc/apparmor.d/eggkeep-login-settings and load in enforce mode; the unit refuses to start otherwise (AGENTS.md
+# invariant 3). It grants the system bus for its own interface, for one question to polkit and for the start of two units
+# with fixed commands, the two files that say which login screen is shown, and the folder of the wallpaper. It runs no
+# program and has no network, no capability, no TPM and nothing of the Agent's.
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile eggkeep-login-settings /usr/libexec/eggkeep/eggkeep-login-settings flags=(attach_disconnected) {
+  include <abstractions/base>
+
+  /usr/libexec/eggkeep/eggkeep-login-settings mr,
+
+  # The system bus, over a unix socket only.
+  network unix stream,
+  deny unix (connect, send) peer=(addr=@**),
+  deny unix (listen) addr=@**,
+  /run/dbus/system_bus_socket rw,
+  dbus bind bus=system name=io.github.Eggkeep.LoginScreen1,
+  dbus (send, receive) bus=system path=/io/github/Eggkeep/LoginScreen1
+       interface=io.github.Eggkeep.LoginScreen1,
+  dbus (send, receive) bus=system path=/io/github/Eggkeep/LoginScreen1
+       interface=org.freedesktop.DBus.{Introspectable,Peer},
+  dbus send bus=system path=/org/freedesktop/DBus interface=org.freedesktop.DBus
+       member={Hello,RequestName,ReleaseName,AddMatch,RemoveMatch,GetNameOwner}
+       peer=(name=org.freedesktop.DBus),
+  # May the caller change the login screen?
+  dbus send bus=system path=/org/freedesktop/PolicyKit1/Authority
+       interface=org.freedesktop.PolicyKit1.Authority member=CheckAuthorization
+       peer=(name=org.freedesktop.PolicyKit1),
+  # The two steps. Which units it may start is polkit's rule (security/polkit/53-eggkeep-login.rules).
+  dbus send bus=system path=/org/freedesktop/systemd1
+       interface=org.freedesktop.systemd1.Manager member=StartUnit
+       peer=(name=org.freedesktop.systemd1),
+
+  # Which login screen is shown.
+  /etc/systemd/system/display-manager.service r,
+  /etc/greetd/config.toml r,
+
+  # The wallpaper.
+  /var/lib/eggkeep-login-screen/ r,
+  /var/lib/eggkeep-login-screen/{wallpaper,.wallpaper.new} rw,
+
+  # A new wallpaper arrives as an open file, and AppArmor checks its place again when it is handed over. The person's
+  # rights were checked when they opened it. The service itself cannot reach a home directory: its unit hides them
+  # (ProtectHome=), and its account has no rights there.
+  /{home,media,mnt,run/media,srv,tmp,usr/share,var/tmp}/** r,
+
+  # Rust's standard library asks the cgroup how many CPUs it may use.
+  /sys/fs/cgroup/ r,
+  /sys/fs/cgroup/**/cpu.max r,
+
+  # Its own confinement, which it checks when it starts.
+  @{PROC}/@{pid}/attr/{,apparmor/}current r,
+
+  deny ptrace,
+  deny @{PROC}/*/mem rw,
+  deny @{PROC}/kcore r,
+  deny network inet,
+  deny network inet6,
+  deny capability,
+  deny /dev/tpm* rwklx,
+  deny /root/** rwklx,
+  deny /var/lib/eggkeep/** rwklx,
+}

@@ -1,12 +1,13 @@
-//! The cxx-qt bridge declarations of the `AgentLink`, `AgentSettings`, `PasskeyRequest` and `Greetd` QML objects, and nothing else. cxx-qt's macro
+//! The cxx-qt bridge declarations of the `AgentLink`, `AgentSettings`, `PasskeyRequest`, `LoginPage` and `Greetd` QML objects, and nothing else. cxx-qt's macro
 //! expands it into `unsafe` glue between Rust and C++ inside this crate, so this is the one module
 //! of the crate allowed `unsafe` code (ADR-0028; listed in `scripts/ci/unsafe-allowlist.txt`).
-//! The Rust behind the objects is in `link`, `settings`, `passkey` and `greeter`, under `deny(unsafe_code)`.
+//! The Rust behind the objects is in `link`, `settings`, `passkey`, `login` and `greeter`, under `deny(unsafe_code)`.
 #![allow(unsafe_code)]
 
 // cxx-qt wants the Rust type directly beside the bridge (`super::T`); it is defined in `link`.
 pub use crate::greeter::GreetdRust;
 pub use crate::link::AgentLinkRust;
+pub use crate::login::LoginPageRust;
 pub use crate::passkey::PasskeyRequestRust;
 pub use crate::settings::AgentSettingsRust;
 
@@ -17,6 +18,9 @@ pub mod qobject {
         include!("cxx-qt-lib/qstring.h");
         /// Qt's string.
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qurl.h");
+        /// Qt's address of a file.
+        type QUrl = cxx_qt_lib::QUrl;
     }
 
     // QML names in camelCase (`stateJson`, `stateJsonChanged`), as Qt's own types use.
@@ -175,6 +179,41 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for PasskeyRequest {}
+
+    #[auto_cxx_name]
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(bool, installed)]
+        #[qproperty(bool, known)]
+        #[qproperty(bool, enabled)]
+        #[qproperty(bool, wallpaper)]
+        #[qproperty(QString, picture)]
+        #[qproperty(QString, picture_copy)]
+        #[qproperty(i32, version)]
+        #[qproperty(QString, result)]
+        type LoginPage = super::LoginPageRust;
+
+        #[qinvokable]
+        fn refresh(self: Pin<&mut LoginPage>);
+
+        #[qinvokable]
+        fn change_enabled(self: Pin<&mut LoginPage>, on: bool);
+
+        #[qinvokable]
+        fn change_wallpaper(self: Pin<&mut LoginPage>, file: &QUrl);
+
+        #[qinvokable]
+        fn remove_wallpaper(self: Pin<&mut LoginPage>);
+
+        #[qinvokable]
+        fn take_picture_copy(self: Pin<&mut LoginPage>);
+
+        #[qinvokable]
+        fn remove_picture(self: Pin<&mut LoginPage>);
+    }
+
+    impl cxx_qt::Threading for LoginPage {}
 
     #[auto_cxx_name]
     extern "RustQt" {

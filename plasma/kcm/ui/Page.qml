@@ -24,6 +24,8 @@ KCM.SimpleKCM {
     property string act: ""
     property bool actReady: true
     signal acted()
+    // Whether the page has something to show only while the Agent answers.
+    property bool needsAgent: true
     // What the pages say it with; the sections read the same.
     readonly property var facts: ({
         hasPin: Pin.isSet(agentSettings.pinJson), locked: Pin.lockedSentence(agentSettings.statusJson), codes: Status.codes(agentSettings.statusJson),
@@ -37,7 +39,7 @@ KCM.SimpleKCM {
     default property alias own: ownPart.data
 
     // The pages by the names of their descriptions, for the person who has to open one by hand.
-    readonly property var names: ({ kcm_eggkeep_pin: "PIN", kcm_eggkeep_fingerprint: "Fingerprint", kcm_eggkeep_face: "Face", kcm_eggkeep_passkeys: "Passkeys" })
+    readonly property var names: ({ kcm_eggkeep_pin: "PIN", kcm_eggkeep_fingerprint: "Fingerprint", kcm_eggkeep_face: "Face", kcm_eggkeep_passkeys: "Passkeys", kcm_eggkeep_login: "Login page" })
     function go(name) { agentSettings.openPage(name); }
 
     AgentLink {
@@ -63,12 +65,12 @@ KCM.SimpleKCM {
 
         StateBox {
             objectName: "state"
-            readonly property var shown: agentLink.reachable ? page.state : Status.state("bad", "Eggkeep is not running", "Sign-in with the face, a finger or the PIN is off. Your account password still works.")
+            readonly property var shown: agentLink.reachable || !page.needsAgent ? page.state : Status.state("bad", "Eggkeep is not running", "Sign-in with the face, a finger or the PIN is off. Your account password still works.")
             mood: shown ? shown.mood : "todo"
             headline: shown ? shown.headline : ""
             detail: shown ? shown.detail : ""
             picture: shown && agentLink.reachable ? page.statePicture : ""
-            readonly property bool here: agentLink.reachable && page.act !== ""
+            readonly property bool here: (agentLink.reachable || !page.needsAgent) && page.act !== ""
             action: here ? page.act : shown && shown.action ? shown.action : ""
             ready: !here || page.actReady
             onActed: here ? page.acted() : page.go(shown.page)
@@ -94,7 +96,7 @@ KCM.SimpleKCM {
             objectName: "own"
             Layout.fillWidth: true
             spacing: Kirigami.Units.largeSpacing
-            visible: agentLink.reachable
+            visible: agentLink.reachable || !page.needsAgent
         }
     }
 }

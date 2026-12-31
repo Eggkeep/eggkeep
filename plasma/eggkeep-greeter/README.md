@@ -20,6 +20,8 @@ Three pictures show the ways to sign in: the PIN, a finger and the face. One tha
 
 **The person's picture** is the one that KDE's page *Users* sets. Ubuntu's service for accounts keeps it in `/var/lib/AccountsService/icons`. Without one the first letter of the name is shown.
 
+**A wallpaper** that an administrator chose on the page *Login page* in System Settings is in `/var/lib/eggkeep-login-screen/wallpaper`. The greeter draws it a little darker, so that the white text can be read. A file that is no picture is left out, and the plain colour stays.
+
 The greeter has three parts:
 
 | Part | What it does |

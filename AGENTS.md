@@ -19,6 +19,7 @@ The maintainer (@atterdag) owns the architecture, the threat model and every mer
 | `crates/eggkeep-tpm-provider` | Provider for device-bound passkeys, behind the virtual CTAP authenticator | container `tpmProvider` |
 | `crates/eggkeep-kpxc-bridge` | Provider for portable passkeys from KeePassXC, behind the virtual CTAP authenticator | container `kpxcBridge` |
 | `crates/eggkeep-ctap` | Virtual CTAP authenticator with its privileged `uhid` helper ([ADR-0005](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0005-provider-path.md), option B) | container `ctapHelper` |
+| `crates/eggkeep-login-settings` | The service that turns Eggkeep's own login screen on and off and keeps its wallpaper, for the page *Login page* in System Settings ([ADR-0039](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0039-login-page-in-system-settings.md)) | container `loginSettings` |
 | `crates/eggkeep-ctl` | CLI | container `cli` |
 | `plasma/`, `security/`, `policy/` | Plasma integration; AppArmor, Tetragon, alerts; policy schema | `plasma`, `secProfiles`, `policyStore` |
 | `architecture/` | Submodule pinning [`Eggkeep/eggkeep-architecture`](https://github.com/Eggkeep/eggkeep-architecture): Arc42 sections, the C4 model `workspace.dsl`, ADRs, spikes ([ADR-0011](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0011-architecture-repository.md)) | — |

@@ -1,0 +1,16 @@
+// Lets the service behind the page "Login page" turn Eggkeep's own login screen on and off, on Ubuntu 24.04 only.
+//
+// It allows the same as ../53-eggkeep-login.rules, which explains it. The polkit of Ubuntu 24.04 (124) does not tell a
+// rule in which unit a process runs, so this one recognises the service by its account alone, as
+// 51-eggkeep-prompt.rules does (#666). On a newer polkit the unit must be the service's.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "eggkeep-login" &&
+        ((subject.no_new_privileges === undefined && !subject.system_unit) ||
+         subject.system_unit == "eggkeep-login-settings.service") &&
+        action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("verb") == "start" &&
+        (action.lookup("unit") == "eggkeep-login-screen-on.service" ||
+         action.lookup("unit") == "eggkeep-login-screen-off.service")) {
+        return polkit.Result.YES;
+    }
+});

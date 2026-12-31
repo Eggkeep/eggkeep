@@ -1,0 +1,7 @@
+# D-Bus activation of the service behind the page "Login page" in System Settings (ADR-0039).
+# The group name is case-sensitive: dbus-daemon silently ignores a file whose group is not exactly "D-BUS Service".
+[D-BUS Service]
+Name=io.github.Eggkeep.LoginScreen1
+Exec=/bin/false
+User=root
+SystemdService=eggkeep-login-settings.service

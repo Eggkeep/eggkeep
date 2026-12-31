@@ -25,6 +25,8 @@ Rectangle {
     // Where the pictures that people chose for themselves are: Ubuntu's service for accounts keeps them there, one file
     // per account, readable by everybody. KDE's page Users sets them.
     property string pictureFolder: "file:///var/lib/AccountsService/icons/"
+    // The wallpaper that an administrator chose on the page "Login page" (ADR-0039); without one the plain colour stays.
+    property url wallpaper: "file:///var/lib/eggkeep-login-screen/wallpaper"
     // The time shown at the top right; the demo fixes it.
     property string clock: Qt.formatTime(new Date(), "hh:mm")
     // Whether the window may close itself once greetd agreed to start the desktop.
@@ -70,6 +72,21 @@ Rectangle {
     color: "#1d2433"
     width: 1024
     height: 640
+
+    Image {
+        id: back
+        objectName: "wallpaper"
+        anchors.fill: parent
+        source: screen.wallpaper
+        // Not larger than the screen, however large the picture is.
+        sourceSize.width: screen.width
+        sourceSize.height: screen.height
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        visible: status === Image.Ready
+        // Darker, so that white text can be read on any picture.
+        Rectangle { anchors.fill: parent; color: "#1d2433"; opacity: 0.55 }
+    }
 
     // Starts a sign-in for the chosen person.
     function begin() {

@@ -6,4 +6,12 @@ set -e
 
 if [ "$1" = remove ]; then /usr/sbin/eggkeep-greetd disable; fi
 
+# Never take a profile from a program that still runs: it would go on without confinement.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl stop eggkeep-login-settings.service >/dev/null 2>&1 || true
+  if ! systemctl is-active -q eggkeep-login-settings.service && aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -R /etc/apparmor.d/eggkeep-login-settings 2>/dev/null || true
+  fi
+fi
+
 exit 0

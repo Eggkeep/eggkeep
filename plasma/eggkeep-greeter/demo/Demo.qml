@@ -29,6 +29,7 @@ Rectangle {
                     clock: "09:41"
                     quitWhenStarted: false
                     pictureFolder: ""
+                    wallpaper: ""
                     attemptJson: JSON.stringify(modelData.attempt || {})
                     password: modelData.password === true
                 }

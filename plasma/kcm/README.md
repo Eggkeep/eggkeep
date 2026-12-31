@@ -2,7 +2,7 @@
 
 This folder holds Eggkeep's pages in KDE's System Settings, where a person sees whether Eggkeep runs, sets or changes their PIN, adds a finger or their face, and chooses where each sign-in method works ([#322](https://github.com/Eggkeep/eggkeep/issues/322)). Eggkeep is a program that lets a person sign in on a Linux desktop with their face, a finger or a PIN; the *Agent* is its system service that runs those checks.
 
-System Settings shows one entry, *Eggkeep*, in its *System* group. It opens a list of six pages, as KDE's own *Touchscreen* does, and each page has one subject ([#786](https://github.com/Eggkeep/eggkeep/issues/786)):
+System Settings shows one entry, *Eggkeep*, in its *System* group. It opens a list of seven pages, as KDE's own *Touchscreen* does, and each page has one subject ([#786](https://github.com/Eggkeep/eggkeep/issues/786)):
 
 | Page | What it is for |
 | :-- | :-- |
@@ -12,6 +12,7 @@ System Settings shows one entry, *Eggkeep*, in its *System* group. It opens a li
 | Face | Record and test the face; add another picture for a person who is not always recognised; delete the face |
 | Passkeys | The passkeys that stay in this computer: the websites, and after the PIN the accounts. The part for passkeys a person can copy to another computer shows only where it is used |
 | Where Each Method Works | A tick box for the PIN, the fingerprint and the face in each place (logging in, unlocking, administrator tasks, passkeys), with a padlock where the administrator decides. The row for administrator tasks holds for `sudo` and for KDE's password window. There is no box where one could change nothing: a passkey never takes the face, and only an administrator can allow it for administrator tasks. Changes wait until **Apply**, which asks for one PIN for all of them. A method this computer does not have has no box, and the policy keeps what it says about it |
+| Login page | Eggkeep's own login screen on or off from the next start of the computer, its wallpaper, and the person's own picture. The first two are for everybody on the computer, so a small service asks for an administrator ([ADR-0039](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0039-login-page-in-system-settings.md)). This page works also while the Agent does not run, so that the earlier login screen can always be brought back |
 
 Every page has the same order ([#911](https://github.com/Eggkeep/eggkeep/issues/911)). A box at the top says how things stand and holds the button that most people came for. Then comes what the person has, in a frame. Rare actions, such as starting over, and links to answers come last.
 
@@ -19,7 +20,7 @@ Where something may puzzle a person, such as a locked PIN or a second window in 
 
 A line on the overview opens another page in the same way: the Agent Link sends the running System Settings one message on the person's own bus, and starts nothing. Where that does not work, as in `kcmshell6`, the page says which page to choose.
 
-**State:** what the parts of the pages do is built and tested in the desktop test VM, when they were still on one long page. The six pages are built and tested with a stand-in for the Agent.
+**State:** what the parts of the pages do is built and tested in the desktop test VM, when they were still on one long page. The pages are built and tested with a stand-in for the Agent.
 
 The face is built and tested against a stand-in for the Agent, but not yet in the test VM with a camera (#323). Howdy is the program that recognises a face with an infrared camera. The page says whether the person's face is set up and lets them do three things:
 
