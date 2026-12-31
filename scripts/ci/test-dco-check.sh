@@ -64,5 +64,16 @@ expect a_lightweight_tag_certifies_nothing 1 bash "$check" certified "$own"
 git tag -a other-tag -m 'not a certification' "$own"
 expect a_tag_with_another_name_certifies_nothing 1 bash "$check" certified "$own"
 
+# A bot signs off its own commits (Dependabot does). That certifies nothing: a person or a tag does.
+git reset -q --hard "$nobody"
+bot_signed=$(commit $'Bump a crate (#6)\n\nSigned-off-by: dependabot[bot] <support@example.org>')
+expect a_bots_own_sign_off_is_not_a_certification 1 bash "$check" certified "$bot_signed"
+git reset -q --hard "$nobody"
+both=$(commit $'Bump a crate (#7)\n\nSigned-off-by: dependabot[bot] <support@example.org>\nSigned-off-by: Some Person <person@example.org>')
+expect a_persons_sign_off_next_to_a_bots_is_certified 0 bash "$check" certified "$both"
+expect a_bots_sign_off_still_passes_on_main 0 bash "$check" main "$nobody" "$bot_signed"
+git tag -a dco-certified-3 -m 'certified' "$bot_signed"
+expect a_tag_covers_a_bots_commit 0 bash "$check" certified "$bot_signed"
+
 echo "$pass passed, $fail failed"
 ((fail == 0))
