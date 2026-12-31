@@ -36,9 +36,9 @@ executables="$lib/eggkeep-agent $lib/eggkeep-tpm-provider $lib/eggkeep-face-help
 
 services="$(one eggkeep)" || { bad "the services package is there" "no single eggkeep_*.deb in $dir"; echo "$pass passed, $fail failed"; exit 1; }
 version="$(dpkg-deb --field "$services" Version)"
-[[ $version =~ \+git[0-9]{14}\.[0-9a-f]{7}- ]] \
-  && ok "the version has the commit's time, so a later build of one day is newer" \
-  || bad "the version has the commit's time, so a later build of one day is newer" "$version"
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~(alpha|beta|rc)\.[0-9]+)?(\+git[0-9]{14}\.[0-9a-f]{7})?-1~ubuntu2[46]\.04$ ]] \
+  && ok "the version is a release's, or has the commit's time, so a later build of one day is newer" \
+  || bad "the version is a release's, or has the commit's time, so a later build of one day is newer" "$version"
 
 # The settings page needs Plasma 6, which Ubuntu 24.04 does not have.
 packages="eggkeep libpam-eggkeep eggkeep-passkeys eggkeep-qml eggkeep-greeter eggkeep-setup eggkeep-desktop"

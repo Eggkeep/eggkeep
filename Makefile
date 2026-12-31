@@ -61,6 +61,7 @@ hygiene:
 	bash packaging/deb/test-eggkeep-desktop.sh
 	bash packaging/deb/test-build-apt-repo.sh
 	bash packaging/test-install.sh
+	bash scripts/ci/test-release.sh
 	bash scripts/ci/test-dco-check.sh
 
 no-tpm-in-agent:
