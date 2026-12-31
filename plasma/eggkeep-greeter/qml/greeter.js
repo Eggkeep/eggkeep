@@ -15,6 +15,7 @@
 //              per method and `result` (the state of the Auth Prompt, see prompt.js); {} when it says nothing
 //   password   whether the person chose to sign in with the account password
 //   powerFailed  whether the last restart or shutdown was refused
+//   capsLock   whether Caps Lock is on
 .pragma library
 
 var UNAVAILABLE = "Eggkeep is not running. Sign in with your account password. "
@@ -48,6 +49,9 @@ function cards(s) {
     if (faceWaits(s)) {
         out.push({ severity: "success", text: FACE_SEEN });
     }
+    if (s.capsLock && hiddenAnswer(s)) {
+        out.push({ severity: "warning", text: CAPS_LOCK });
+    }
     if (s.phase === "refused" && !hasError(s)) {
         out.push({ severity: "severe", text: "Not signed in." });
     }
@@ -71,6 +75,11 @@ function ring(s) {
 // Whether the field is shown: only while PAM asks.
 function asking(s) {
     return s.phase === "asking";
+}
+
+// Whether PAM asks for something that is not shown while it is typed.
+function hiddenAnswer(s) {
+    return asking(s) && s.secret === true;
 }
 
 // The grey word inside the field.
@@ -134,6 +143,9 @@ var FACE_SEEN = "Your face is recognised. Press a key or move the mouse to sign 
 
 // Said when logind refused a restart or a shutdown (#964).
 var POWER_FAILED = "The computer could not be restarted or shut down.";
+
+// Said while Caps Lock is on and the answer is hidden, because nobody would see the wrong letters (#966).
+var CAPS_LOCK = "Caps Lock is on.";
 
 // The word that pam_eggkeep takes for "I want to use my account password" (PASSWORD_WORD in crates/eggkeep-dbus).
 var PASSWORD_WORD = "password";

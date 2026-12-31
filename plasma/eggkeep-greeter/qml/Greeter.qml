@@ -26,6 +26,10 @@ Rectangle {
     // milliseconds it asks; the tests shorten it.
     property string powerAsked: ""
     property int powerWait: 5000
+    // The Keyboard object of the Agent Link: capsLock; look(). null without it. And how often the screen looks, in
+    // milliseconds; the tests shorten it.
+    property var keyboard: null
+    property int lampWait: 200
     // What the Agent says about the sign-in that runs, as AgentLink's stateJson gives it; empty when it says nothing.
     property string attemptJson: ""
     // Where the pictures that people chose for themselves are: Ubuntu's service for accounts keeps them there, one file
@@ -73,7 +77,8 @@ Rectangle {
         attempt: JSON.parse(attemptJson || "{}"),
         password: password,
         present: present,
-        powerFailed: power !== null && power.failed
+        powerFailed: power !== null && power.failed,
+        capsLock: keyboard !== null && keyboard.capsLock
     })
 
     color: colours.ground
@@ -213,6 +218,15 @@ Rectangle {
         id: powerTimer
         interval: screen.powerWait
         onTriggered: screen.powerAsked = ""
+    }
+
+    // Looks at the lamp of Caps Lock while a hidden answer is typed. Nothing tells the screen when the lamp changes.
+    Timer {
+        interval: screen.lampWait
+        running: screen.keyboard !== null && G.hiddenAnswer(screen.view)
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: screen.keyboard.look()
     }
 
     Timer {
