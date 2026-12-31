@@ -10,6 +10,16 @@ The greeter works with *greetd*, a small login service. greetd runs PAM (Pluggab
 
 greetd runs the greeter under *cage*, a compositor that shows one program on the whole screen, as greetd's own user `_greetd`. Its configuration, `/etc/greetd/config.toml`, says so in one line. With the package that line is `command = "/usr/libexec/eggkeep/eggkeep-login-screen"`, a short script that gives cage the keyboard layout of the computer from `/etc/default/keyboard` and then runs `cage -s -- eggkeep-greeter`. Without it cage has an American keyboard, and an account password with other letters or signs could not be typed. The prototype's installer writes the `cage` line itself and still has that keyboard.
 
+## What a person sees
+
+Three pictures show the ways to sign in: the PIN, a finger and the face. One that cannot be used now is grey. After a restart, for example, only the PIN is lit, because the others count only once it was typed. The greeter learns this from the Agent, which tells the account of the login screen about the sign-in that runs, and from PAM's question where the Agent says nothing.
+
+**A finger or a face signs in without Enter.** PAM can only wait for an answer, so when the Agent reports a match the greeter sends the empty answer that a person would give by pressing Enter. `pam_eggkeep` then asks the Agent itself whether there was a match, so the greeter decides nothing. A finger counts at once. A face counts only after a key, a click or a movement of the mouse, because somebody who has just signed out still sits in front of the camera and would be signed in again.
+
+**The button "Sign in with password"** at the bottom left sends the word `password`, which a person can also type, and says that the passkeys stay locked then: the account password opens no unlock window ([ADR-0029](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0029-biometric-unlock-tpm-policy.md)). The same button goes back.
+
+**The person's picture** is the one that KDE's page *Users* sets. Ubuntu's service for accounts keeps it in `/var/lib/AccountsService/icons`. Without one the first letter of the name is shown.
+
 The greeter has three parts:
 
 | Part | What it does |
@@ -22,9 +32,9 @@ The coloured cards come from the shared [Auth Prompt](../auth-prompt/) module. N
 
 ## What it shows
 
-The picture below shows the greeter in the nine states of the login board D of the [UI proposals](https://github.com/Eggkeep/eggkeep-architecture/blob/main/notes/ui-proposals-2026-11.md), drawn from a fake greetd. Read it left to right, top to bottom: the question, a finger or face being checked, success, a wrong PIN, not recognised, a lockout, Eggkeep not running, a condition before sign-in, and a line after sign-in with another desktop.
+The picture below shows the greeter in the twelve states of the login board D of the [UI proposals](https://github.com/Eggkeep/eggkeep-architecture/blob/main/notes/ui-proposals-2026-11.md), drawn from a fake greetd. Read it left to right, top to bottom: the question, a finger or face being checked, success, a wrong PIN, not recognised, a lockout, Eggkeep not running, a condition before sign-in, and a line after sign-in with another desktop.
 
-![The Eggkeep Greeter in nine states, from the PIN question to starting GNOME](demo/states.png)
+![The Eggkeep Greeter in twelve states, from the PIN question to starting GNOME](demo/states.png)
 
 What to notice: the question above the field is PAM's own text, a red card is an error line from PAM and a blue card an information line, and the ring around the picture turns red after an error and green on success.
 
@@ -52,7 +62,7 @@ builds the greeter and the plugin, installs them (`/usr/bin/eggkeep-greeter`, th
 plasma/eggkeep-greeter/tests/run.sh
 ```
 
-first checks that the window's QML and JavaScript start no program and open nothing (`tests/starts-no-program.sh`), then runs the Qt Quick tests in `tests/tst_greeter.qml` without a screen: what the greeter shows in each of the nine states, and what it asks greetd to do (answer, start again, start the desktop). It needs `qt6-declarative-dev-tools`, `qml6-module-qttest` and `qml6-module-qtquick-controls` on Ubuntu; CI runs it in the `plasma` job. The Rust tests of the protocol run with `cargo test` in `plasma/`.
+first checks that the window's QML and JavaScript start no program and open nothing (`tests/starts-no-program.sh`), then runs the Qt Quick tests in `tests/tst_greeter.qml` without a screen: what the greeter shows in each of the twelve states, and what it asks greetd to do (answer, start again, start the desktop). It needs `qt6-declarative-dev-tools`, `qml6-module-qttest` and `qml6-module-qtquick-controls` on Ubuntu; CI runs it in the `plasma` job. The Rust tests of the protocol run with `cargo test` in `plasma/`.
 
 ```sh
 QT_QPA_PLATFORM=offscreen python3 plasma/eggkeep-greeter/demo/render.py states.png

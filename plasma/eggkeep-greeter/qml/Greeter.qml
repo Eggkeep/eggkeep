@@ -1,5 +1,6 @@
 // The Eggkeep Greeter's screen: the person's picture and name, PAM's question above the field,
-// PAM's info and error lines as coloured cards, the desktop menu and the clock (login board D of
+// pictures of the ways to sign in, PAM's info and error lines as coloured cards, the button for the account
+// password, the desktop menu and the clock (login board D of
 // the UI proposals; ADR-0028, amendment of 2026-11-22). Part of the greeter (C4 component greeter).
 //
 // `greetd` is the Greetd object of the Agent Link plugin, or any object with the same properties
@@ -19,6 +20,11 @@ Rectangle {
     required property var greetd
     // Whether the Eggkeep Agent answered Ping.
     property bool reachable: true
+    // What the Agent says about the sign-in that runs, as AgentLink's stateJson gives it; empty when it says nothing.
+    property string attemptJson: ""
+    // Where the pictures that people chose for themselves are: Ubuntu's service for accounts keeps them there, one file
+    // per account, readable by everybody. KDE's page Users sets them.
+    property string pictureFolder: "file:///var/lib/AccountsService/icons/"
     // The time shown at the top right; the demo fixes it.
     property string clock: Qt.formatTime(new Date(), "hh:mm")
     // Whether the window may close itself once greetd agreed to start the desktop.
@@ -34,6 +40,17 @@ Rectangle {
     // Whether the face check of the running attempt is over (G.offerLookAgain), and after how many
     // milliseconds it is; the tests shorten it.
     property bool faceOver: false
+    // Whether the person chose the account password (the button at the bottom left).
+    property bool password: false
+    // Whether the word for it was sent in this attempt, so that it is sent once only.
+    property bool passwordSaid: false
+    // Whether the empty answer was sent for a finger or a face in this attempt, so that it is sent once only.
+    property bool entered: false
+    // Whether somebody touched the computer since the login screen opened (G.enterByItself), and for how many
+    // milliseconds a movement of the mouse does not count; the tests shorten it.
+    property bool present: false
+    property int stillMoving: G.STILL_MOVING_MS
+    property bool movementCounts: false
     property int faceWindow: G.FACE_WINDOW_MS
 
     readonly property var people: JSON.parse(greetd.peopleJson || "[]")
@@ -44,7 +61,10 @@ Rectangle {
         secret: greetd.secret,
         lines: JSON.parse(greetd.linesJson || "[]"),
         reachable: reachable,
-        desktop: desktops[desktop] || ""
+        desktop: desktops[desktop] || "",
+        attempt: JSON.parse(attemptJson || "{}"),
+        password: password,
+        present: present
     })
 
     color: "#1d2433"
@@ -54,6 +74,8 @@ Rectangle {
     // Starts a sign-in for the chosen person.
     function begin() {
         answered = false;
+        entered = false;
+        passwordSaid = false;
         faceOver = false;
         faceTimer.restart();
         if (people.length > 0) greetd.begin(people[person].account);
@@ -63,12 +85,16 @@ Rectangle {
     function choose(index) {
         if (index === person) return;
         person = index;
+        password = false;
+        field.text = "";
         greetd.cancel();
         begin();
     }
 
     function submit() {
         if (greetd.phase === "asking") {
+            // The word can still be typed; then the screen shows the same as after the button.
+            if (G.eggkeepAsks(view) && G.isPasswordWord(field.text)) { usePassword(); return; }
             answered = true;
             greetd.answer(field.text);
             field.text = "";
@@ -77,8 +103,52 @@ Rectangle {
         }
     }
 
+    // Signs in with the account password: Eggkeep's question gets the word that asks for it.
+    function usePassword() {
+        field.text = "";
+        password = true; // onViewChanged then sends the word
+    }
+    function sayPassword() {
+        if (password && !passwordSaid && G.eggkeepAsks(view)) {
+            passwordSaid = true;
+            answered = true;
+            greetd.answer(G.PASSWORD_WORD);
+        }
+    }
+    // And back: a new attempt, in which every method runs again.
+    function useEggkeep() {
+        password = false;
+        field.text = "";
+        greetd.cancel();
+        begin();
+    }
+
+    // Presses Enter for the person when a finger or a face was recognised (G.enterByItself).
+    function enterIfRecognised() {
+        if (entered || !G.enterByItself(view, present)) return;
+        entered = true;
+        answered = true;
+        field.text = "";
+        greetd.answer("");
+    }
+    onViewChanged: { sayPassword(); enterIfRecognised(); }
+
+    Timer {
+        interval: screen.stillMoving
+        running: true
+        onTriggered: screen.movementCounts = true
+    }
+    // Below everything else, so the buttons keep their clicks. A click on them counts through what they do.
+    MouseArea {
+        anchors.fill: parent
+        hoverEnabled: true
+        onPositionChanged: if (screen.movementCounts) screen.present = true
+        onPressed: { screen.present = true; field.forceActiveFocus(); }
+    }
+
     // Starts a new attempt, so that the camera looks again.
     function lookAgain() {
+        present = true;
         greetd.cancel();
         begin();
     }
@@ -202,6 +272,43 @@ Rectangle {
                     anchors.centerIn: parent
                     text: G.initial(screen.people.length ? screen.people[screen.person].name : "")
                     color: "#fcfcfc"; font.pixelSize: 30; font.bold: true
+                    visible: !photo.there
+                }
+            }
+            // The person's own picture, cut to a circle. Without one the first letter stays.
+            Image {
+                id: file
+                objectName: "picture"
+                visible: false
+                source: screen.people.length && screen.pictureFolder ? screen.pictureFolder + screen.people[screen.person].account : ""
+                sourceSize.width: 144
+                sourceSize.height: 144
+                fillMode: Image.PreserveAspectCrop
+                onStatusChanged: photo.load()
+            }
+            // Always visible, and empty without a picture: a canvas that is not shown neither loads nor paints. It loads
+            // the picture itself, and not while it paints, because then it never hears that it was loaded.
+            Canvas {
+                id: photo
+                objectName: "photo"
+                property bool there: false
+                width: 72; height: 72
+                anchors.centerIn: parent
+                function load() {
+                    if (file.status === Image.Ready && available) loadImage(file.source);
+                    there = file.status === Image.Ready && isImageLoaded(file.source);
+                    requestPaint();
+                }
+                onAvailableChanged: load()
+                onImageLoaded: load()
+                onPaint: {
+                    var c = getContext("2d");
+                    c.reset();
+                    if (!there) return;
+                    c.beginPath(); c.arc(36, 36, 36, 0, 2 * Math.PI); c.clip();
+                    var scale = 72 / Math.min(file.implicitWidth, file.implicitHeight);
+                    var w = file.implicitWidth * scale, h = file.implicitHeight * scale;
+                    c.drawImage(file.source, (72 - w) / 2, (72 - h) / 2, w, h);
                 }
             }
         }
@@ -210,6 +317,48 @@ Rectangle {
             text: screen.people.length ? screen.people[screen.person].name : "No account to sign in to"
             color: "#fcfcfc"; font.pixelSize: 17; font.bold: true
             anchors.horizontalCenter: parent.horizontalCenter
+        }
+
+        // The three ways to sign in, grey where one cannot be used now.
+        Row {
+            objectName: "methods"
+            visible: screen.reachable && !G.signedIn(screen.view)
+            spacing: 26
+            anchors.horizontalCenter: parent.horizontalCenter
+            Repeater {
+                model: G.pictures(screen.view)
+                delegate: Column {
+                    id: way
+                    required property var modelData
+                    objectName: "method-" + modelData.method
+                    width: 104
+                    spacing: 5
+                    opacity: modelData.tone === "off" ? 0.4 : 1
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: modelData.title + ": " + modelData.detail
+                    MethodPicture {
+                        objectName: "picture-" + way.modelData.method
+                        kind: way.modelData.method
+                        ink: way.modelData.tone === "done" ? "#27ae60" : way.modelData.tone === "failed" ? "#ed1515"
+                            : way.modelData.tone === "off" ? "#a1a9b1" : "#f8982a"
+                        width: 52; height: 52
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+                    Text {
+                        text: way.modelData.title
+                        color: "#fcfcfc"; font.pixelSize: 13; font.bold: true
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+                    Text {
+                        text: way.modelData.detail
+                        color: way.modelData.tone === "failed" ? "#ff8a80" : "#c8cdd2"
+                        font.pixelSize: 12
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
         }
 
         Repeater {
@@ -229,7 +378,7 @@ Rectangle {
         Text {
             objectName: "question"
             visible: G.asking(screen.view)
-            text: screen.greetd.question
+            text: G.prompt(screen.view)
             color: "#fcfcfc"; font.pixelSize: 14
             width: parent.width
             wrapMode: Text.WordWrap
@@ -250,6 +399,8 @@ Rectangle {
                 color: "#fcfcfc"
                 background: Rectangle { color: "#31363b"; border.color: "#4d5459"; radius: 3 }
                 onAccepted: screen.submit()
+                Keys.priority: Keys.BeforeItem
+                Keys.onPressed: function (event) { screen.present = true; event.accepted = false; }
             }
             Button {
                 objectName: "go"
@@ -272,14 +423,28 @@ Rectangle {
         }
     }
 
+    Button {
+        objectName: "password"
+        text: screen.password ? "Sign in with Eggkeep instead" : "Sign in with password"
+        visible: (screen.password && screen.reachable && !G.signedIn(screen.view)) || G.offerPassword(screen.view)
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 14
+        height: desktopMenu.height
+        onClicked: screen.password ? screen.useEggkeep() : screen.usePassword()
+        palette.button: "#31363b"
+        palette.buttonText: "#fcfcfc"
+    }
+
     ComboBox {
+        id: desktopMenu
         objectName: "desktops"
         model: screen.desktops
         currentIndex: screen.desktop
         onActivated: function (index) { screen.desktop = index; }
         displayText: "Desktop: " + currentText
         width: 260
-        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 14
         palette.button: "#31363b"

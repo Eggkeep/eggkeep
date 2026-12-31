@@ -2,7 +2,8 @@
 # On the first installation, and on one after a removal: asks in a dialog (debconf) where to use Eggkeep: sudo and, where they are
 # installed, the Plasma lock screen and the login screen SDDM. All are ticked, and without a person to ask
 # all are turned on. Where Google Chrome is installed it also asks whether Chrome should leave new passkeys to
-# Eggkeep. "dpkg-reconfigure eggkeep-desktop" asks again. Nothing is asked or changed on an upgrade, so that what the administrator turned off
+# Eggkeep, and where the package eggkeep-greeter is there, whether Eggkeep's own login screen should take the
+# place of the one in use (#790). "dpkg-reconfigure eggkeep-desktop" asks again. Nothing is asked or changed on an upgrade, so that what the administrator turned off
 # stays off. The one exception is an upgrade from a version that could not do SDDM yet: there SDDM
 # follows sudo and the lock screen. A failure is said and is no failure of the installation: the
 # account password works as before.
@@ -24,9 +25,14 @@ next_step() {
     echo '  Open "Set up Eggkeep" from the application menu,'
     echo '  or log out and in again: then it opens by itself.'
     on=$(eggkeep-pam status | awk '$2 == "enabled" {
-      name = $1; if (name == "unlock") name = "the lock screen"; if (name == "sddm") name = "the login screen"
+      name = $1; if (name == "unlock") name = "the lock screen"; if (name == "sddm") name = "the login screen SDDM"; if (name == "login") name = "the text console"
       printf "%s%s", sep, name; sep = ", " }') || on=""
     if [ -n "$on" ]; then printf '\n  Already turned on for: %s.\n' "$on"; fi
+    if [ $switched = yes ]; then
+      echo
+      echo '  From the next restart you see the login screen of Eggkeep.'
+      echo '  To go back: sudo eggkeep-greetd disable'
+    fi
     case "$on" in *sudo*|*"lock screen"*)
       echo
       echo '  IMPORTANT, once you have a PIN: sudo and the lock screen then want your PIN,'
@@ -45,6 +51,16 @@ next_step() {
 sddm() {
   [ -e /etc/pam.d/sddm ] || return 0
   eggkeep-pam enable sddm || echo "eggkeep-desktop: SDDM stays as it was" >&2
+}
+
+# Whether this computer shows a login screen, and Eggkeep's own is installed. dpkg has unpacked every package
+# of one installation before it sets the first one up, so the command is there although it may not work yet.
+can_switch() { [ -L "${EK_DISPLAY_MANAGER:-/etc/systemd/system/display-manager.service}" ] && command -v eggkeep-greetd >/dev/null; }
+
+# Puts Eggkeep's own login screen in the place of the one in use, from the next restart on.
+switch_login_screen() {
+  if eggkeep-pam enable login && eggkeep-greetd switch; then switched=yes
+  else echo "eggkeep-desktop: the login screen stays as it was" >&2; fi
 }
 
 # Asks where to use Eggkeep, and turns it on there and off elsewhere.
@@ -71,10 +87,23 @@ ask() {
     db_input high eggkeep-desktop/chrome-passkeys || true
     chrome=asked
   fi
+  # The login screen changes only for somebody who says yes. Without a person to ask, debconf gives the marked
+  # answer, and that must not count, unless an administrator gave it beforehand: then it is marked as seen.
+  own=no
+  if can_switch; then
+    own=asked
+    if [ "$1" = again ]; then
+      case "$(eggkeep-greetd status)" in enabled*": greetd") now=true ;; *) now=false ;; esac
+      db_set eggkeep-desktop/own-login-screen "$now"
+    fi
+    db_fget eggkeep-desktop/own-login-screen seen; before=$RET
+    db_input high eggkeep-desktop/own-login-screen || [ "$before" = true ] || own=no
+  fi
   db_go || true
   db_get eggkeep-desktop/use-for
   chosen=$RET
   if [ $chrome = asked ]; then db_get eggkeep-desktop/chrome-passkeys; chrome=$RET; fi
+  if [ $own = asked ]; then db_get eggkeep-desktop/own-login-screen; own=$RET; fi
   db_stop
   for context in $(echo "$values" | tr -d ,); do
     case ", $chosen, " in
@@ -87,10 +116,18 @@ ask() {
     # A "no" at the first installation leaves alone what somebody set by hand.
     false) if [ "$1" = again ]; then eggkeep-chrome disable || true; fi ;;
   esac
+  case "$own $1" in
+    "true again") switch_login_screen ;;
+    "false again") eggkeep-greetd disable || echo "eggkeep-desktop: the login screen stays as it was" >&2 ;;
+    # greetd may not be set up yet. The trigger eggkeep-next-step runs when everything is.
+    true*) : > "$own_note" ;;
+  esac
 }
 
 # Tests point the two paths at files of their own.
 note=${EK_RUN:-/run}/eggkeep-desktop.install
+own_note=${EK_RUN:-/run}/eggkeep-desktop.login-screen
+switched=no
 # Installed for the first time, or again after a removal (see the preinst).
 new=no
 if [ "$1" = configure ] && { [ -z "$2" ] || [ -e "$note" ]; }; then new=yes; fi
@@ -120,7 +157,10 @@ fi
 
 # $2 of "triggered" is the list of triggers, separated by spaces.
 if [ "$1" = triggered ]; then
-  case " $2 " in *" eggkeep-next-step "*) next_step ;; esac
+  case " $2 " in *" eggkeep-next-step "*)
+    if [ -e "$own_note" ]; then rm -f "$own_note"; switch_login_screen; fi
+    next_step ;;
+  esac
 fi
 
 exit 0

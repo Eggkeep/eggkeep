@@ -27,3 +27,18 @@ Description: Let only Eggkeep save new passkeys, and not Google Chrome too?
  everybody on this computer, and Chrome then says that it is managed by your
  organisation. Your passwords and passkeys in Chrome stay. To go back, run:
  sudo eggkeep-chrome disable
+
+Template: eggkeep-desktop/own-login-screen
+Type: boolean
+Default: true
+Description: Use Eggkeep's own login screen, from the next restart?
+ At the login screen you have now, such as SDDM, you must press Enter before
+ you touch the fingerprint reader, and it shows few of Eggkeep's messages.
+ Eggkeep's own login screen waits for your finger or your face from the start
+ and says what it needs. It looks different from KDE's.
+ .
+ To go back, run this and restart: sudo eggkeep-greetd disable
+ .
+ If a login screen ever does not work, press Ctrl+Alt+F3 and sign in there with
+ your user name and your PIN, or with the word "password" and then your
+ password.
