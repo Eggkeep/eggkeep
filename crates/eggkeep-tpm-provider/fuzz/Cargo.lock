@@ -71,14 +71,14 @@ dependencies = [
 
 [[package]]
 name = "eggkeep-dbus"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "eggkeep-tpm-provider"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "eggkeep-dbus",
  "rustix",

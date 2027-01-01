@@ -71,7 +71,7 @@ It fails for a commit that is not on `main` or has no attestation, and for one w
 | The newest pre-release (alpha, beta) | Yes, best effort: the fix comes with the next one |
 | Older pre-releases | No |
 
-The first release is `0.1.0-alpha.1`; [the releases page](https://github.com/Eggkeep/eggkeep/releases) shows whether it is out. From version 1.0 on, the latest minor release receives security fixes.
+The first release is `0.1.0-alpha.2`; [the releases page](https://github.com/Eggkeep/eggkeep/releases) shows whether it is out. From version 1.0 on, the latest minor release receives security fixes.
 
 ## Security model
 
