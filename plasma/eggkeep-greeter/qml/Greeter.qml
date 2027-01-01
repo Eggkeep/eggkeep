@@ -81,6 +81,20 @@ Rectangle {
         capsLock: keyboard !== null && keyboard.capsLock
     })
 
+    // The messages, and those that were announced already: the cards are made anew at every change of the view, so a card
+    // that appears does not say whether its message is new.
+    readonly property var cards: G.cards(view)
+    property var announced: []
+    onCardsChanged: {
+        var texts = cards.map(function (c) { return c.text; });
+        G.newTexts(announced, texts).forEach(function (text) { screen.tell(text); });
+        announced = texts;
+    }
+    // Has a screen reader say a message at once. Qt before 6.8 (Ubuntu 24.04) cannot; there the message can only be read.
+    property var tell: function (text) {
+        if (screen.Accessible.announce) screen.Accessible.announce(text, Accessible.Assertive);
+    }
+
     color: colours.ground
     width: 1024
     height: 640
@@ -467,6 +481,8 @@ Rectangle {
         }
         Text {
             objectName: "name"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             // With several people the chosen button above says it.
             visible: screen.people.length <= 1
             text: screen.people.length ? screen.people[screen.person].name : "No account to sign in to"
@@ -520,9 +536,11 @@ Rectangle {
 
         Repeater {
             objectName: "cards"
-            model: G.cards(screen.view)
+            model: screen.cards
             delegate: ConditionCard {
                 required property var modelData
+                required property int index
+                objectName: "card-" + index
                 severity: modelData.severity
                 text: modelData.text
                 size: 16 * screen.u
@@ -535,6 +553,8 @@ Rectangle {
 
         Text {
             objectName: "question"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             visible: text !== "" && G.asking(screen.view)
             text: G.prompt(screen.view)
             color: screen.colours.text; font.pixelSize: 18 * screen.u

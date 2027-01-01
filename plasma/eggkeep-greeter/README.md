@@ -22,6 +22,8 @@ Three pictures show the ways to sign in: the PIN, a finger and the face. One tha
 
 **"Caps Lock is on."** stands above the field while the answer is hidden and Caps Lock is on, because a password would then be refused without a reason that anybody could see. The greeter learns it from the lamp of the key, which Linux shows as a file in `/sys/class/leds`, and looks five times a second. With a keyboard that has no such lamp it says nothing.
 
+**For a screen reader** the screen names the person, the question, the ways to sign in, the buttons and the messages, and it announces each new message once. What is typed is never announced. Announcing needs Qt 6.8 or later: on Ubuntu 24.04, which has Qt 6.4, a message can be read but is not announced. No screen reader is started at the login screen yet ([#967](https://github.com/Eggkeep/eggkeep/issues/967)).
+
 **The keyboard layout** stands at the bottom left while an answer is typed, for example "Keyboard: DK", because a hidden answer does not show that its letters are other ones. The computer's layouts are in `/etc/default/keyboard`. When there are several, the line below says which keys change them, such as Alt+Shift, which the login screen sets when the computer has set none. Qt does not say which layout is in use, so the start script asks for the Scroll Lock lamp to be lit while another than the first is (the option `grp_led:scroll`), and the greeter reads that lamp. It cannot tell the second from the third, and then names both: "Keyboard: DK or DE". After the sign-in the desktop has its own settings.
 
 **The person's picture** is the one that KDE's page *Users* sets. Ubuntu's service for accounts keeps it in `/var/lib/AccountsService/icons`. Without one the first letter of the name is shown.

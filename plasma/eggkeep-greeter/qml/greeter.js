@@ -61,6 +61,11 @@ function cards(s) {
     return out;
 }
 
+// The texts that are in `now` and were not in `before`: what a screen reader has not said yet.
+function newTexts(before, now) {
+    return now.filter(function (text) { return before.indexOf(text) < 0; });
+}
+
 // The ring around the picture: busy (blue, dashed) while signing in, success (green), error (red)
 // after an error line, off (grey) while Eggkeep is not running.
 function ring(s) {
