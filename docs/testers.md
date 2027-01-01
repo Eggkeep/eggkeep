@@ -44,7 +44,7 @@ Ubuntu 24.04 gets less: no pages in System Settings, because they need Plasma 6,
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
-   It must say `OK`. This does not show who made the file. To see that it was really made by this project from its public source, follow [Verifying a release](../SECURITY.md#verifying-a-release). That needs `gh`, GitHub's command-line program, in version 2.49 or newer; the one in Ubuntu 24.04 and 26.04 is too old, and the page says where to get a newer one.
+   It must say `OK`. This does not show who made the file. To see that it was really made by this project from its public source, follow [Verifying a release](../SECURITY.md#verifying-a-release). That needs `gh`, GitHub's command-line program, in version 2.68 or newer; the one in Ubuntu 24.04 and 26.04 is too old, and the page says where to get a newer one.
 3. **Unpack and install.** `apt` also fetches a few packages from Ubuntu, so you need a network connection. Use the names of the version that you downloaded:
 
    ```sh

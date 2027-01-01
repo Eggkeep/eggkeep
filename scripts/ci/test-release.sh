@@ -61,7 +61,7 @@ check "a release without one of the Ubuntu releases is refused" '! build bundle 
 packages 26.04 '0.1.0~alpha.1' 26.04; echo >> Cargo.toml
 check "a changed tree is refused" '! build bundle $tag'
 check "the text of the page names the version and the guide of that tag" 'scripts/ci/release-notes.sh $tag | grep -q "tar -xf eggkeep-0.1.0-alpha.1-ubuntu26.04.tar" && scripts/ci/release-notes.sh $tag | grep -q "blob/$tag/docs/testers.md"'
-check "the text of the page says which gh is needed and what the checksum does not prove" 'scripts/ci/release-notes.sh $tag | grep "version 2.49 or newer" | grep -q "not who made it"'
+check "the text of the page says which gh is needed and what the checksum does not prove" 'scripts/ci/release-notes.sh $tag | grep "version 2.68 or newer" | grep -q "not who made it"'
 check "and is made for nothing but a release tag" '! scripts/ci/release-notes.sh "eggkeep-v1\$(id)"'
 
 echo "$pass passed, $fail failed"
