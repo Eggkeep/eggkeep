@@ -45,8 +45,9 @@ check "the bundle has the packages, the source, the SBOM and the checksums" 'bui
 check "every file is in the checksums" '(cd dist && sha256sum --check --strict SHA256SUMS) && [ "$(wc -l < dist/SHA256SUMS)" = 4 ]'
 check "the SBOM names Eggkeep and lists each part once" '[ "$(jq -r ".metadata.component.name, (.components|length), ([.components[].\"bom-ref\"]|unique|length), ([.dependencies[]|select(.ref==\"lib1\")]|length)" dist/*.cdx.json | tr "\n" " ")" = "eggkeep 64 64 1 " ]'
 check "and says nothing about the folder it was built in" '! grep -q "$dir" dist/*.cdx.json && grep -q "path+file:///eggkeep/" dist/*.cdx.json'
+check "the SBOM has what the signing step asks for: a format, a version of it and a serial number" 'jq -e ".bomFormat and .specVersion and (.serialNumber|startswith(\"urn:uuid:\")) and .serialNumber != \"urn:x\"" dist/*.cdx.json'
 check "nothing is left in the tree" '[ -z "$(git status --porcelain)" ]'
-check "a second build gives the same source archive" 'a=$(sha256sum < dist/eggkeep-0.1.0-alpha.1-source.tar.gz) && build bundle $tag && [ "$a" = "$(sha256sum < dist/eggkeep-0.1.0-alpha.1-source.tar.gz)" ]'
+check "a second build gives the same files" 'a=$(cat dist/SHA256SUMS) && build bundle $tag && [ "$a" = "$(cat dist/SHA256SUMS)" ]'
 for bad in agent-v0.1.0 v0.1.0 eggkeep-v0.1 eggkeep-v0.1.0-alpha 'eggkeep-v0.1.0-alpha.1;x' eggkeep-v0.1.0-alpha.1-2; do
   check "the tag $bad is refused" '! build bundle "$bad"'
 done

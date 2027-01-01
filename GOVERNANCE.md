@@ -24,7 +24,7 @@ These need an ADR before they change, because they are hard or impossible to rev
 | Project and organisation name | Eggkeep, github.com/Eggkeep |
 | D-Bus names | `io.github.Eggkeep.*` |
 | Crate and package names | `eggkeep-*`, `libpam-eggkeep`; crates are not published to crates.io in 1.0 (`publish = false`) |
-| Version numbers | One version for all of Eggkeep, first `0.1.0-alpha.1` ([#969](https://github.com/Eggkeep/eggkeep/issues/969)) |
+| Version numbers | One version for all of Eggkeep, starting with `0.1.0-alpha.1` ([#969](https://github.com/Eggkeep/eggkeep/issues/969)). A version whose release failed is not used again: `0.1.0-alpha.1` has a tag and no release |
 | Reset model | Destructive, no recovery key ([ADR-0003](https://github.com/Eggkeep/eggkeep-architecture/blob/main/adr/0003-destructive-reset.md)) |
 
 ## Repository topology

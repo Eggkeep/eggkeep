@@ -37,7 +37,7 @@ Ubuntu 24.04 gets less: no pages in System Settings, because they need Plasma 6,
 
 ## Install
 
-1. **Download** two files from the [releases page](https://github.com/Eggkeep/eggkeep/releases): the one with your Ubuntu version in its name, such as `eggkeep-0.1.0-alpha.1-ubuntu26.04.tar`, and `SHA256SUMS`.
+1. **Download** two files from the [releases page](https://github.com/Eggkeep/eggkeep/releases): the one with your Ubuntu version in its name, such as `eggkeep-0.1.0-alpha.2-ubuntu26.04.tar`, and `SHA256SUMS`.
 2. **Check them,** in the folder that you downloaded them to. This finds a damaged download:
 
    ```sh
@@ -48,8 +48,8 @@ Ubuntu 24.04 gets less: no pages in System Settings, because they need Plasma 6,
 3. **Unpack and install.** `apt` also fetches a few packages from Ubuntu, so you need a network connection. Use the names of the version that you downloaded:
 
    ```sh
-   tar -xf eggkeep-0.1.0-alpha.1-ubuntu26.04.tar
-   sudo apt install ./eggkeep-0.1.0-alpha.1-ubuntu26.04/*.deb
+   tar -xf eggkeep-0.1.0-alpha.2-ubuntu26.04.tar
+   sudo apt install ./eggkeep-0.1.0-alpha.2-ubuntu26.04/*.deb
    ```
 
 4. **Answer the questions.** The first box asks where to use Eggkeep; all places are ticked. The second offers Eggkeep's own login screen, and yes is marked. If you have Google Chrome, a third asks whether Chrome should leave new passkeys to Eggkeep.
@@ -61,6 +61,7 @@ These are the things we would like to hear about most, because they depend on th
 
 - After a restart: sign in with the PIN. A finger and your face count only after that.
 - Sign out, and sign in with a finger or your face.
+- Type with Caps Lock on at the login screen. It says so, and names the keyboard layout.
 - Restart and shut down from the login screen. The buttons are at the bottom right, and each asks you to press again.
 - Lock the screen and open it, also after the computer has slept.
 - `sudo -k; sudo true` in a terminal, with the PIN and with a finger.
@@ -72,7 +73,7 @@ These are the things we would like to hear about most, because they depend on th
 - **Hardware:** Eggkeep has run on one real laptop so far. Every other computer, reader, camera and security chip is new.
 - **Other desktops** than KDE Plasma. The PIN works in `sudo`. The lock screens of GNOME and others were not tried.
 - **Ubuntu 24.04** on a real computer. It was tried in virtual machines only.
-- **Eggkeep's own login screen** does not show whether Caps Lock is on ([#966](https://github.com/Eggkeep/eggkeep/issues/966)) and has no screen reader ([#967](https://github.com/Eggkeep/eggkeep/issues/967)). If it recognises your face, any movement of the mouse signs you in, also one towards *Shut down*. SDDM, Kubuntu's login screen, stays possible.
+- **Eggkeep's own login screen** has no screen reader ([#967](https://github.com/Eggkeep/eggkeep/issues/967)). If it recognises your face, any movement of the mouse signs you in, also one towards *Shut down*. SDDM, Kubuntu's login screen, stays possible.
 - **KDE Wallet** stays closed after a sign-in with the PIN, a finger or your face, and asks for your password when a program needs it.
 - **Websites that accept only a built-in authenticator** do not offer Eggkeep, because it looks to them like a security key ([why](../README.md#websites-see-eggkeep-as-a-security-key)).
 - **Accounts from a company directory** sign in with their password only.
