@@ -35,7 +35,7 @@ Then restart and sign in with your account password. A window leads you through 
 | \`eggkeep-$version.cdx.json\` | The list of every library inside, in CycloneDX format |
 | \`SHA256SUMS\` | The checksums of these files |
 
-Every file was built and signed by GitHub from the public source. To check that:
+Every file was built and signed by GitHub from the public source. The checksum above shows only that your download is complete, not who made it. To check that too, you need GitHub's program \`gh\` in version 2.68 or newer. Ubuntu's own package is older; [get a newer one from GitHub](https://github.com/cli/cli/blob/trunk/docs/install_linux.md). Then:
 
 \`\`\`sh
 gh attestation verify eggkeep-$version-ubuntu26.04.tar --repo Eggkeep/eggkeep \\
